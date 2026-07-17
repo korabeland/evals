@@ -14,6 +14,10 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 - **The results log is append-only.** Never rewrite, migrate, or destructively edit historical rows.
 - **Plain over framework.** This is a learning project; the owner must be able to read the whole thing end-to-end. Prefer fewer, plainer components. Zero-touch extensibility is a directional goal, not an acceptance test.
 
+## Communication
+
+- Use conversational plain English where possible — explanations should help Korab build a mental model of how the eval suite works, not just report what was done.
+
 ## Environment
 
 - Models served locally via Ollama on an Apple Silicon Mac; cloud API models are also eval targets.

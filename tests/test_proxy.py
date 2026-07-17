@@ -321,3 +321,41 @@ def test_non_streaming_json_body():
             assert snap["calls"] == 1
             assert snap["prompt_tokens"] == 5
             assert snap["completion_tokens"] == 13
+
+
+# ---------------------------------------------------------------------------
+# 9. include_usage injection: the one sanctioned request mutation
+# ---------------------------------------------------------------------------
+
+def test_v1_stream_gets_include_usage_injected():
+    """A /v1 streaming chat POST without stream_options reaches the upstream
+    WITH include_usage injected — and everything else passes through untouched."""
+    responder = content_length_responder(b'{"ok":true}')
+    with stub_upstream(responder) as (port, received):
+        with proxy_for(port) as proxy:
+            # Streaming /v1 chat without stream_options -> injected.
+            call(proxy, path="/v1/chat/completions",
+                 body=b'{"model":"m","messages":[],"stream":true}')
+            sent = json.loads(received[0]["body"])
+            assert sent["stream_options"] == {"include_usage": True}
+
+            # Client already asked -> body forwarded as-is, not doubled up.
+            original = b'{"model":"m","stream":true,"stream_options":{"include_usage":true}}'
+            call(proxy, path="/v1/chat/completions", body=original)
+            assert received[1]["body"] == original
+
+            # Non-streaming /v1 call -> untouched.
+            original = b'{"model":"m","messages":[],"stream":false}'
+            call(proxy, path="/v1/chat/completions", body=original)
+            assert received[2]["body"] == original
+
+            # Native /api path -> untouched even when streaming.
+            original = b'{"model":"m","messages":[],"stream":true}'
+            call(proxy, path="/api/chat", body=original)
+            assert received[3]["body"] == original
+
+            # Existing stream_options keys survive the merge.
+            call(proxy, path="/v1/completions",
+                 body=b'{"model":"m","stream":true,"stream_options":{"chunk_size":1}}')
+            sent = json.loads(received[4]["body"])
+            assert sent["stream_options"] == {"chunk_size": 1, "include_usage": True}

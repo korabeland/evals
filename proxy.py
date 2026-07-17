@@ -169,6 +169,38 @@ def _extract_usage(body):
     return found
 
 
+def _ensure_v1_usage(path, method, body):
+    """The ONE sanctioned request mutation: make /v1 streams report usage.
+
+    Verified live (2026-07-17): Ollama's OpenAI-compat /v1 path emits NO
+    usage data on streamed responses unless the client asks via
+    stream_options.include_usage — and the /v1-routed harnesses (Pi,
+    Qwen-Code) don't ask. Without this, two of three harnesses would log
+    blank token counts and the cross-harness tok/s comparison collapses.
+
+    Injecting the flag stays harness-neutral because it applies uniformly
+    to ALL /v1 streaming chat/completion POSTs, whoever sent them. The
+    response gains one extra standard SSE chunk (empty choices + usage),
+    which OpenAI-compatible clients handle. Everything else — any other
+    path, non-streaming calls, unparseable bodies — passes through
+    untouched, and any hiccup here falls back to the original body.
+    """
+    if method != "POST" or not (
+            path.endswith("/chat/completions") or path.endswith("/completions")):
+        return body
+    try:
+        obj = json.loads(body)
+        if not isinstance(obj, dict) or obj.get("stream") is not True:
+            return body
+        opts = obj.get("stream_options")
+        if isinstance(opts, dict) and opts.get("include_usage"):
+            return body  # client already asked; nothing to do
+        obj["stream_options"] = {**(opts or {}), "include_usage": True}
+        return json.dumps(obj).encode("utf-8")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return body
+
+
 class _ProxyHandler(BaseHTTPRequestHandler):
     """Forwards one client request to the upstream and streams the reply back.
 
@@ -192,6 +224,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # so reading exactly that many bytes is the whole story.
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        body = _ensure_v1_usage(self.path, self.command, body)
 
         # Rebuild headers for the upstream: end-to-end headers pass through,
         # hop-by-hop are dropped (see _HOP_BY_HOP), then we set our own

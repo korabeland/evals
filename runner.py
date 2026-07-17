@@ -56,6 +56,7 @@ PROXY_PORT = 11435
 HARNESS_TIMEOUT_S = 600
 
 MEMORY_POLL_INTERVAL_S = 2.0  # /api/ps cadence while a harness runs
+MIN_DECODE_SPLIT_S = 0.1  # below this, the TTFB split is noise (see _metric_fields)
 API_TIMEOUT_S = 3.0  # per-request cap on the tags/ps side-channel calls
 
 # The one sanctioned home-directory write in the whole suite: the runner keeps
@@ -267,8 +268,15 @@ def _metric_fields(snap: dict) -> dict:
     The prefill/decode split leans on the plan's sanctioned approximation:
     TTFB of a streamed response ≈ time-to-first-token ≈ prefill time. So
     prefill rate = prompt_tokens / sum(TTFBs) and decode rate =
-    completion_tokens / (wall - sum(TTFBs)), each left blank when its
-    denominator isn't positive (non-streamed calls, empty bodies).
+    completion_tokens / (wall - sum(TTFBs)).
+
+    Degenerate-split fallback (seen live on the first Ollama Cloud run):
+    when responses arrive in one burst — TTFB ≈ the whole call — the split's
+    decode denominator collapses toward zero and the "rate" explodes into
+    the hundreds of thousands. The origin's rule for non-streamed delivery
+    applies: report ONE BLENDED end-to-end rate (completion / wall) in the
+    decode column and leave prefill blank. Both shapes are the same
+    end-to-end wall-clock definition; the split is just unavailable.
     """
     if snap.get("calls", 0) == 0:
         return {}
@@ -283,12 +291,34 @@ def _metric_fields(snap: dict) -> dict:
         "total_tokens": prompt + completion,
         "wall_time_s": round(wall, 3),
     }
-    if ttfb_sum > 0:
-        fields["prefill_tokens_per_sec"] = round(prompt / ttfb_sum, 2)
     decode_time = wall - ttfb_sum
-    if decode_time > 0:
+    if decode_time >= MIN_DECODE_SPLIT_S:
+        # Real streamed split: TTFB ≈ prefill, remainder ≈ decode.
+        if ttfb_sum > 0:
+            fields["prefill_tokens_per_sec"] = round(prompt / ttfb_sum, 2)
         fields["decode_tokens_per_sec"] = round(completion / decode_time, 2)
+    elif wall > 0:
+        # Burst delivery — blended end-to-end rate, no split.
+        fields["decode_tokens_per_sec"] = round(completion / wall, 2)
     return fields
+
+
+def _compute_cost(entry, prompt_tokens, completion_tokens):
+    """cost_usd for METERED backends only — tokens × the entry's price table.
+
+    Subscription-flat backends (local, ollama-cloud) deliberately log a
+    blank: a notional dollar figure in an append-only log invites future
+    misreading (origin doc, "Cloud backends & cost"). No metered provider
+    is configured by default; this exists so the escape hatch is real.
+    """
+    if entry.backend != "metered":
+        return None
+    if entry.input_price_per_mtok is None or entry.output_price_per_mtok is None:
+        return None
+    if not prompt_tokens and not completion_tokens:
+        return None
+    return round(((prompt_tokens or 0) * entry.input_price_per_mtok
+                  + (completion_tokens or 0) * entry.output_price_per_mtok) / 1e6, 6)
 
 
 def _load_pack_tasks(pack_info, task_filter: str | None):
@@ -419,6 +449,8 @@ def run(
                 row.update(_metric_fields(proxy.metrics.snapshot()))
                 if peak_mb is not None:
                     row["peak_memory_mb"] = peak_mb
+                row["cost_usd"] = _compute_cost(
+                    entry, row.get("prompt_tokens"), row.get("completion_tokens"))
 
                 if outcome == "timeout":
                     verdict = Verdict("fail", "timeout")

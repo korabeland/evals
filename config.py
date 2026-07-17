@@ -29,6 +29,11 @@ class ModelEntry:
     context_length: int | None = None
     temperature: float | None = None
     thinking: str | None = None
+    # Metered-backend price table (USD per million tokens). Only meaningful
+    # when backend == "metered"; cost_usd stays blank without both prices.
+    # Subscription-flat backends (local, ollama-cloud) never set these.
+    input_price_per_mtok: float | None = None
+    output_price_per_mtok: float | None = None
 
 
 @dataclass
@@ -84,6 +89,8 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             context_length=fields.get("context_length"),
             temperature=fields.get("temperature"),
             thinking=fields.get("thinking"),
+            input_price_per_mtok=fields.get("input_price_per_mtok"),
+            output_price_per_mtok=fields.get("output_price_per_mtok"),
         )
     return models
 

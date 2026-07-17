@@ -50,3 +50,12 @@ backend = "local"
 context_length = 32768
 temperature = 0.7
 thinking = "medium"
+
+# Reference bar: a big open model on Ollama Cloud (subscription-flat, so
+# cost_usd stays blank). The signed-in local daemon proxies :cloud tags to
+# ollama.com itself — same localhost pipe, same proxy, same metrics; only
+# peak_memory_mb is blank (no local VRAM) and tok/s is network-inclusive.
+["gpt-oss-120b-cloud"]
+tag = "gpt-oss:120b-cloud"
+backend = "ollama-cloud"
+temperature = 0.7

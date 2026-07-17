@@ -21,6 +21,7 @@ import types
 
 import pytest
 
+import config
 import resultslog
 import runner
 import workspace
@@ -484,3 +485,47 @@ def test_memory_preflight_silent_on_lookup_failure(monkeypatch, capsys):
     monkeypatch.setattr(runner, "_fetch_json", boom)
     runner._memory_preflight("http://x", ["anything"])  # must not raise
     assert capsys.readouterr().err == ""
+
+
+# ---------------------------------------------------------------------------
+# Metered cost computation (U10) — the escape hatch, unit-tested only
+# ---------------------------------------------------------------------------
+
+def _entry(backend, in_price=None, out_price=None):
+    return config.ModelEntry(
+        name="m", tag="m:latest", backend=backend,
+        input_price_per_mtok=in_price, output_price_per_mtok=out_price)
+
+
+def test_cost_computed_for_metered_with_prices():
+    e = _entry("metered", in_price=3.0, out_price=15.0)
+    # 1M input at $3 + 200k output at $15 = 3.0 + 3.0
+    assert runner._compute_cost(e, 1_000_000, 200_000) == 6.0
+
+
+def test_cost_blank_for_subscription_flat_backends():
+    for backend in ("local", "ollama-cloud"):
+        e = _entry(backend, in_price=3.0, out_price=15.0)  # prices ignored
+        assert runner._compute_cost(e, 1000, 1000) is None
+
+
+def test_cost_blank_when_price_table_incomplete():
+    e = _entry("metered", in_price=3.0)  # no output price
+    assert runner._compute_cost(e, 1000, 1000) is None
+
+
+def test_cost_blank_without_token_counts():
+    e = _entry("metered", in_price=3.0, out_price=15.0)
+    assert runner._compute_cost(e, None, None) is None
+
+
+def test_metric_fields_blended_rate_on_burst_delivery():
+    """Cloud burst shape: TTFB ≈ whole wall → blended rate, no bogus split."""
+    snap = {
+        "calls": 1, "prompt_tokens": 5000, "completion_tokens": 70,
+        "wall_time_s": 2.0, "first_token_latencies": [1.9999],
+        "errored_calls": 0,
+    }
+    fields = runner._metric_fields(snap)
+    assert "prefill_tokens_per_sec" not in fields
+    assert fields["decode_tokens_per_sec"] == pytest.approx(35.0, abs=0.1)

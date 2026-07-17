@@ -84,12 +84,12 @@ Resolved 2026-07-17 (grilling session). Settles the R9 storage-format question.
 | Group | Columns |
 |---|---|
 | Identity / dimensions | `run_id`, `timestamp` (ISO 8601), `model_tag` (full tag incl. quantization), `model_digest` (Ollama content hash — the only thing proving two dated runs used the same weights when a `:latest` tag has moved), `backend_type` (`local`\|`cloud`), `backend_name`, `harness` (`pi`\|`qwen-code`\|`goose`\|`direct`), `harness_version`, `task_pack`, `task_pack_version`, `task`, `repetition_index` |
-| Run parameters | `context_length`, `seed` (fixed → reproducible repetitions; blank → independent samples), `suite_commit` (git SHA of the eval suite that produced the row — the R9 version field that ties every result to the exact grader/adapter code) |
+| Run parameters | `context_length`, `temperature`, `thinking` (reasoning level/budget — for these reasoning models it moves results more than temperature does), `seed` (fixed → reproducible repetitions; blank → independent samples), `suite_commit` (git SHA of the eval suite that produced the row — the R9 version field that ties every result to the exact grader/adapter code), `sampling_params` (compact `k=v;k=v` blob for the long tail — top_p, top_k, repeat_penalty, num_predict, etc.; blank/default when untouched — the permanent escape valve so a new sampling knob never forces a schema change) |
 | Outcome | `status` (`pass`\|`fail`\|`error` — harness errors kept distinct from task failures per R12), `failure_reason` (blank on pass) |
 | Performance / cost | `prompt_tokens`, `completion_tokens`, `total_tokens` (split so the speed bench's prefill-vs-decode fits without new columns), `wall_time_s`, `prefill_tokens_per_sec`, `decode_tokens_per_sec` (local), `peak_memory_mb` (local), `cost_usd` (cloud) |
 | Benchmark / ops | `condition` (generic slot for the speed bench's prompt-size sweep, e.g. `prompt_size=512`; blank for coding tasks), `notes` (free text; also where a hand-correction is annotated) |
 
-Deliberately excluded: temperature/top-p/full sampling params and per-tool-call detail — rarely varied in a personal suite; `notes` or one added column absorbs them if that ever changes. Going wider trades the raw readability the format was chosen for against columns that sit blank forever.
+Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by.
 
 ---
 

@@ -93,6 +93,30 @@ Deliberately excluded as first-class columns: the sampling long-tail (top_p, top
 
 ---
 
+## Grading mechanism
+
+Resolved 2026-07-17 (grilling session). Settles the R6 grading question for the v1 coding pack. Graders are original (the reference repo is unlicensed — see Dependencies) and harness-neutral (the load-bearing design rule: no harness-specific shaping lives in the task-pack).
+
+**Core principle (from the Pi smoke test):** a grader observes the *workspace filesystem*, never the model's transcript. In that test the agent claimed success and *did* write the file — into a self-invented sibling directory. Any grader that trusts the model's account would have scored that a pass; one that checks the expected path catches it.
+
+- **Behavioral by default — run the code.** After the harness run completes, the grader executes the produced artifact (imports it, or runs it as a subprocess with known inputs) and checks what it *does*. "Pass" = the code works, robust to *how* the agent solved it. File-state inspection (asserting on file content/existence without executing) is reserved for the occasional task where behavior genuinely isn't the point (e.g. "create this config file").
+- **Correctness via assertion tests as the norm.** Each task has a hidden test with hand-written expected values (`assert solution(input) == known_output`, plus edge cases). Self-documenting and pins the specific behaviors that matter, without the whitespace/ordering/precision fragility of byte-diffing two implementations. A **golden reference** (write a correct solution once, run both, compare) stays available per-task for any task whose input space is too large/awkward to hand-derive — expected to be the exception.
+- **Python-only for v1, as a `coding-python` pack.** All five v1 tasks are Python; grading is a plain assert script / `pytest` in one environment. Language is a *pack-level* dimension: a future JS pack is new self-contained content (R8), not a runner change — the pack is named `coding-python` so no one is tempted to cram another language in and contaminate the cross-model comparison.
+- **Stdlib-only for v1.** Tasks are constrained so a correct solution needs nothing beyond the Python standard library — hermetic grading, no install step in the hot path, nothing that drifts and silently changes a result months later (protecting R9's March-vs-June comparability). Real agent capability (parsing, data transforms, file I/O, a CLI) is fully exercisable in stdlib.
+  - **Known, deliberate gap:** stdlib-only measures *core competence* — reasoning, instruction-following, putting output in the right place — but **not** whether a model knows real-world library APIs (small local models are prone to hallucinating library functions). That is a separate, real daily-driver skill. It is deferred on purpose: a future "real-world library" pack (its own pinned deps, per R8) covers it *once you know which models clear the stdlib bar* — walk before run. Logged here so adding it is a deliberate step, not a forgotten one.
+- **Artifact contract — how the Pi caveat is caught mechanically.** Each task declares an exact artifact path and interface (e.g. `solution.py` exposing `top_words(text, n)`, or "write `output.csv`"). This contract is part of the harness-neutral task prompt the agent receives, and the grader asserts against that exact path. Output written to the wrong location auto-fails as `no_artifact` — no transcript-reading anywhere in the loop.
+
+**Outcome taxonomy** (feeds the log's `status` + `failure_reason` columns; honors R12's fail-vs-error distinction):
+
+- `status = error` means **the eval infrastructure failed — this row is not a valid measurement** and should be re-run, not counted: harness crash, Ollama unreachable, a bug in the grader itself.
+- `status = fail` means **the model didn't deliver the task**, with `failure_reason` recording which: `wrong_answer` (ran, assertions failed), `no_artifact` (nothing produced, or wrong path), `timeout` (exceeded the cap), `crash` (syntax error / unhandled exception on run).
+- `status = pass` — assertions all passed.
+- **Timeout is mandatory** because behavioral grading executes model-written code that can hang: a fixed, generous per-task wall-clock cap (e.g. 2–3 min, tuned once after first runs) → `fail` / `timeout`.
+
+**Boundary:** the *isolation mechanism* itself (temp dirs vs git worktrees, and per-harness token extraction) remains a separate open item under Outstanding Questions (affects R3). Grading assumes it runs in whatever isolated workspace R3 provides.
+
+---
+
 ## Acceptance Examples
 
 - AE1. **Covers R2, R12.** Given a sweep of 2 models × 3 harnesses, when Goose errors on one task with model A, the remaining combinations still run and the log shows the Goose/model-A failure with its reason.
@@ -148,7 +172,7 @@ Deliberately excluded as first-class columns: the sampling long-tail (top_p, top
 
 ### Deferred to Planning
 
-- [Affects R6][Technical] Exact grading mechanism per coding task (script-based assertion vs. output diffing) — the reference repo's graders are the starting point.
+- ~~[Affects R6][Technical] Exact grading mechanism per coding task~~ — RESOLVED 2026-07-17: behavioral grading (run the code) with hand-written assertion tests, stdlib-only Python, against a declared artifact path. Full detail in the new "Grading mechanism" section below.
 - [Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted from each harness's output.
 - ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.

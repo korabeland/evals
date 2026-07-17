@@ -1,0 +1,148 @@
+"""The grader-subprocess engine: loads a task manifest, runs its grade.py
+against a workspace, and translates the outcome into the pass/fail/error
+taxonomy.
+
+The engine stays ignorant of task internals - it only knows two contracts:
+the task.toml manifest shape, and the one-line JSON verdict a grade.py must
+print. Everything task-specific (what "correct" means) lives in the task's
+own grade.py, never here.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from config import ConfigError
+
+_VALID_STATUSES = {"pass", "fail", "error"}
+
+
+@dataclass
+class Task:
+    id: str
+    prompt_text: str
+    artifacts: list[str]
+    timeout_s: int
+    seed_paths: list[Path]
+    path: Path  # the task directory - where grade.py and task.toml live
+
+
+@dataclass
+class Verdict:
+    status: str
+    failure_reason: str
+
+
+def load_task(task_dir: str | Path) -> Task:
+    """Parse task.toml into a Task, resolving prompt/seed paths against the
+    task directory. Malformed or incomplete manifests raise ConfigError
+    naming the exact file, same convention as config.load_models.
+    """
+    task_dir = Path(task_dir)
+    manifest_path = task_dir / "task.toml"
+    try:
+        with manifest_path.open("rb") as f:
+            raw = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{manifest_path}: malformed TOML ({e})") from e
+    except FileNotFoundError as e:
+        raise ConfigError(f"{manifest_path}: task manifest not found") from e
+
+    try:
+        task_id = raw["id"]
+        prompt_file = raw["prompt"]
+        artifacts = raw["artifacts"]
+        timeout_s = raw["timeout_s"]
+        seeds = raw["seeds"]
+    except KeyError as e:
+        raise ConfigError(
+            f"{manifest_path}: missing required field {e.args[0]!r}"
+        ) from e
+
+    prompt_path = task_dir / prompt_file
+    try:
+        prompt_text = prompt_path.read_text()
+    except FileNotFoundError as e:
+        raise ConfigError(
+            f"{manifest_path}: prompt file {prompt_path} not found"
+        ) from e
+
+    return Task(
+        id=task_id,
+        prompt_text=prompt_text,
+        artifacts=artifacts,
+        timeout_s=timeout_s,
+        seed_paths=[task_dir / seed for seed in seeds],
+        path=task_dir,
+    )
+
+
+def grade(task: Task, workspace_dir: str | Path) -> Verdict:
+    """Run the task's grade.py against workspace_dir and return a Verdict.
+
+    grade.py runs as `python3 grade.py <workspace_dir>` with cwd=task.path,
+    in its own process group (start_new_session=True) so a timeout can kill
+    the whole tree - model-written code the grader executes can hang or
+    fork, and a lone-pid kill would leave orphans running.
+    """
+    grade_script = task.path / "grade.py"
+    proc = subprocess.Popen(
+        [sys.executable, str(grade_script), str(workspace_dir)],
+        cwd=task.path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, _stderr = proc.communicate(timeout=task.timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        return Verdict("fail", "timeout")
+
+    if proc.returncode != 0:
+        # A grader that crashes is an infra bug, not a model shortfall.
+        return Verdict("error", "grader_crash")
+
+    return _parse_verdict(stdout)
+
+
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    """SIGKILL the process's whole session/group, then reap it.
+
+    start_new_session=True made proc the leader of a fresh session, so its
+    pgid equals its pid; any children it spawned without their own
+    start_new_session inherit that pgid and die with it too.
+    """
+    try:
+        pgid = os.getpgid(proc.pid)
+        os.killpg(pgid, 9)  # SIGKILL
+    except ProcessLookupError:
+        pass  # already gone
+    proc.wait()
+
+
+def _parse_verdict(stdout: str) -> Verdict:
+    """A valid verdict is exactly one non-blank line of JSON on stdout with
+    a recognized status. Anything else (no output, extra lines, garbage,
+    an unrecognized status) is a grader bug, not a real verdict.
+    """
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        return Verdict("error", "grader_crash")
+
+    try:
+        data = json.loads(lines[0])
+    except json.JSONDecodeError:
+        return Verdict("error", "grader_crash")
+
+    if not isinstance(data, dict) or data.get("status") not in _VALID_STATUSES:
+        return Verdict("error", "grader_crash")
+
+    return Verdict(data["status"], data.get("failure_reason", ""))

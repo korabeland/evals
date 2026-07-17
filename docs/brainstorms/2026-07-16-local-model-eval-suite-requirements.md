@@ -51,8 +51,8 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 **Task content (v1)**
 
-- R6. A coding task-pack of five small tasks adapted from the reference repo's agent-problem-pack, each with deterministic pass/fail grading.
-- R7. Two direct-call benchmarks (no harness involved), ported from the reference repo: a speed/memory bench (prefill speed, decode tokens/sec, memory use across prompt sizes) and a tool-reasoning bench (does the model return a correct tool call without executing it). Benchmarks are invoked through the same runner CLI and model/backend selection as task-packs, but with no harness dimension — they call the model API directly.
+- R6. A coding task-pack of five small tasks modeled on (but not copied from — see license note in Dependencies) the reference repo's agent-problem-pack, each with deterministic pass/fail grading.
+- R7. Two direct-call benchmarks (no harness involved), original implementations of the reference repo's concepts (see license note in Dependencies): a speed/memory bench (prefill speed, decode tokens/sec, memory use across prompt sizes) and a tool-reasoning bench (does the model return a correct tool call without executing it). Benchmarks are invoked through the same runner CLI and model/backend selection as task-packs, but with no harness dimension — they call the model API directly.
 - R8. Task-packs are self-contained units (task definitions + grading logic together) so a new eval domain — general reasoning, assistant tasks — can be added later without touching the runner. Task definitions are harness-neutral: any harness-specific prompt shaping (e.g., packaging a task for Goose's non-interactive mode) is owned by that harness's adapter, never written into the task-pack — otherwise the cross-harness comparison the suite exists for is contaminated.
 
 **Results and reporting**
@@ -112,9 +112,9 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 ## Dependencies / Assumptions
 
 - Ollama installed and serving models locally on the Mac (confirmed current setup).
-- Pi, Qwen-Code, and Goose are installable and runnable headless on macOS/Apple Silicon — supported by research (Pi `--rpc`, Qwen-Code `-p`, Goose headless mode), but not yet smoke-tested on this machine.
+- Pi, Qwen-Code, and Goose are installable and runnable headless on macOS/Apple Silicon — **smoke-tested against Ollama (qwen3.6-35b-a3b) on 2026-07-17; all three passed** an agentic file-write task. Adapter-relevant config discovered: Pi needs a `~/.pi/agent/models.json` provider entry (`--provider ollama --model <tag> -p`); Qwen-Code uses `OPENAI_BASE_URL`/`OPENAI_API_KEY`/`OPENAI_MODEL` env vars and needs `--yolo` for headless tool execution; Goose uses `GOOSE_PROVIDER=ollama GOOSE_MODEL=<tag>` env vars with `goose run -t`. Caveat from the Pi run: the agent wrote its file to a self-invented sibling directory rather than the cwd — graders must assert against the workspace filesystem, never the transcript, and R3's isolation is load-bearing.
 - Goose's headless mode is non-interactive (a single initial prompt, no follow-up user messages) but still agentic — the model executes multi-step tool calls until done. Confirm this at the harness smoke-test: if Goose truly allowed only one model turn, the coding pack would be infeasible on it.
-- The reference repo's tasks are adaptable for personal use — license not yet verified (unverified assumption; check before copying task content verbatim).
+- The reference repo has **no license** (verified 2026-07-17: no LICENSE file, no README statement — default copyright applies). Task content and grading scripts must NOT be copied verbatim. Working decision: write original tasks and graders inspired by the repo's *structure* (5 small agent tasks, deterministic grading, speed/memory bench, tool-reasoning bench) — the ideas aren't copyrightable, the expression is, and authoring graders is part of the learning goal anyway.
 - Cloud-model evaluation requires API keys for the relevant providers; cost tracking assumes providers report or allow computing per-run token costs.
 
 ---

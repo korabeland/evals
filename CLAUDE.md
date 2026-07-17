@@ -25,10 +25,10 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 
 ## Current workflow state (update as things progress)
 
-- Next step: `/ce-plan` from the requirements doc.
-- Smoke-test all three harnesses against Ollama **before** designing the adapter interface.
+- Next step: `/ce-plan` from the requirements doc — all pre-plan blockers cleared 2026-07-17.
+- Harnesses smoke-tested against Ollama 2026-07-17: all three pass. Pi needs `~/.pi/agent/models.json` (exists) + `--provider ollama -p`; Qwen-Code needs `OPENAI_*` env vars + `--yolo`; Goose needs `GOOSE_PROVIDER`/`GOOSE_MODEL` env vars + `goose run -t`. Pi/Qwen binaries live in `~/.hermes/node/bin` (npm global prefix, not on default PATH); Goose in `/opt/homebrew/bin`.
 - Resolved 2026-07-17: the daily-driver choice is a (model, harness) pair — best local cell wins, pass rate ranks, tok/s tiebreaks; full rule in the requirements doc's F2.
-- Verify the license of rasbt/local-coding-agent-evals before adapting its task content.
+- License verified 2026-07-17: rasbt/local-coding-agent-evals has NO license — write original tasks/graders modeled on its structure, never copy content (see doc's Dependencies).
 
 ## Conventions
 

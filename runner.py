@@ -103,8 +103,9 @@ def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
     default when iogpu.wired_limit_mb is 0). A model that doesn't fit next to
     the pinned residents gets evicted-into / thrashed, and the resulting
     tok/s and memory rows measure the thrash, not the model. We WARN and
-    keep going — never auto-unpin: the pins belong to other projects, and
-    whether to `ollama stop` one is the operator's call.
+    keep going — never auto-unpin: the pins belong to Perian's residency
+    system, and requesting a release (via its model_release.py hook, which
+    stands its enforcers down for a TTL) is the operator's call.
 
     Disk size from /api/tags stands in for the weights' VRAM footprint
     (verified within ~1% for the nvfp4 models on this machine). Best-effort:
@@ -135,8 +136,10 @@ def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
                     f"{', '.join(sorted(resident))}) exceeds the ~"
                     f"{budget / 1024**3:.0f} GB GPU budget — expect eviction/"
                     f"thrashing; tok/s and memory rows for this model will be "
-                    f"suspect. Consider `ollama stop <model>` on a pinned "
-                    f"model first (they re-pin on next use by their owner).",
+                    f"suspect. Release the pinned crew model first: `python3 "
+                    f"~/.hermes/scripts/model_release.py release --requester "
+                    f"evals` (enforcers stand down for the TTL, re-pin after; "
+                    f"`clear` ends it early).",
                     file=sys.stderr)
     except Exception:
         pass

@@ -68,6 +68,31 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 ---
 
+## Results log format
+
+Resolved 2026-07-17 (grilling session). Settles the R9 storage-format question.
+
+**Format decisions**
+
+- **Single append-only CSV**, not SQLite. At this suite's scale (a full sweep ≈ 10 models × 3 harnesses × 5 tasks ≈ 150 rows; months of releases plus N=5 re-runs stay in the low thousands), storage performance is a non-issue, so the choice rests on ergonomics. CSV wins on raw readability and hand-correctability — you can `cat`/grep/eyeball the log and confirm the runner did what you think, which matters most early when the runner isn't yet trusted.
+- **Aggregation lives in code, not in the storage layer.** The report reads the whole log into memory each run (plain Python or pandas) and computes group-bys, filters, and pass-rate fractions itself. This is what makes CSV sufficient and keeps "how pass rate is computed across repetitions" visible as readable code (R13). Reversible: if the report ever outgrows in-code aggregation, a ~15-line CSV→SQLite converter is the escape hatch — but the format is sticky in practice because the append-only rule means a migration must carry every historical row faithfully, so this is decided now rather than deferred.
+- **Append-only, with one carve-out.** Never edit a row to change a *legitimate outcome* — that's the integrity rule the append-only design exists for. Hand-fixing a *demonstrably wrong* row (one a config bug or misconfiguration wrote) is allowed and expected; leaving known-bad rows in place would poison the raw view that CSV was chosen to preserve.
+- **Fixed wide schema, blank cells for N/A** — not a long/tidy `(run, metric, value)` layout, not per-row schema versioning. Keeps one run = one readable line. Backend-specific columns (cloud `cost_usd`; local `*_tokens_per_sec`, `peak_memory_mb`) exist from day one and are simply blank on the inapplicable side (matches AE2). New metrics later = add a column; old rows read as blank for it — a cost paid maybe twice a year, deliberately preferred over extensibility machinery the suite doesn't need (R13).
+
+**Columns** (front-loaded to minimize future schema churn; completeness concentrated on values that cannot be reconstructed after the fact):
+
+| Group | Columns |
+|---|---|
+| Identity / dimensions | `run_id`, `timestamp` (ISO 8601), `model_tag` (full tag incl. quantization), `model_digest` (Ollama content hash — the only thing proving two dated runs used the same weights when a `:latest` tag has moved), `backend_type` (`local`\|`cloud`), `backend_name`, `harness` (`pi`\|`qwen-code`\|`goose`\|`direct`), `harness_version`, `task_pack`, `task_pack_version`, `task`, `repetition_index` |
+| Run parameters | `context_length`, `seed` (fixed → reproducible repetitions; blank → independent samples), `suite_commit` (git SHA of the eval suite that produced the row — the R9 version field that ties every result to the exact grader/adapter code) |
+| Outcome | `status` (`pass`\|`fail`\|`error` — harness errors kept distinct from task failures per R12), `failure_reason` (blank on pass) |
+| Performance / cost | `prompt_tokens`, `completion_tokens`, `total_tokens` (split so the speed bench's prefill-vs-decode fits without new columns), `wall_time_s`, `prefill_tokens_per_sec`, `decode_tokens_per_sec` (local), `peak_memory_mb` (local), `cost_usd` (cloud) |
+| Benchmark / ops | `condition` (generic slot for the speed bench's prompt-size sweep, e.g. `prompt_size=512`; blank for coding tasks), `notes` (free text; also where a hand-correction is annotated) |
+
+Deliberately excluded: temperature/top-p/full sampling params and per-tool-call detail — rarely varied in a personal suite; `notes` or one added column absorbs them if that ever changes. Going wider trades the raw readability the format was chosen for against columns that sit blank forever.
+
+---
+
 ## Acceptance Examples
 
 - AE1. **Covers R2, R12.** Given a sweep of 2 models × 3 harnesses, when Goose errors on one task with model A, the remaining combinations still run and the log shows the Goose/model-A failure with its reason.
@@ -125,7 +150,7 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 - [Affects R6][Technical] Exact grading mechanism per coding task (script-based assertion vs. output diffing) — the reference repo's graders are the starting point.
 - [Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted from each harness's output.
-- [Affects R9][Technical] Log storage format (single CSV vs. SQLite) — choose whichever keeps R13's tinkerability.
+- ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.
 - [Affects R11][Technical] Cost computation source for cloud models (provider usage APIs vs. token-count × price-table).
 

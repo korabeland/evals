@@ -86,7 +86,7 @@ Resolved 2026-07-17 (grilling session). Settles the R9 storage-format question.
 | Identity / dimensions | `run_id`, `timestamp` (ISO 8601), `model_tag` (full tag incl. quantization), `model_digest` (Ollama content hash — the only thing proving two dated runs used the same weights when a `:latest` tag has moved), `backend_type` (`local`\|`cloud`), `backend_name`, `harness` (`pi`\|`qwen-code`\|`goose`\|`direct`), `harness_version`, `task_pack`, `task_pack_version`, `task`, `repetition_index` |
 | Run parameters | `context_length`, `temperature`, `thinking` (reasoning level/budget — for these reasoning models it moves results more than temperature does), `seed` (fixed → reproducible repetitions; blank → independent samples), `suite_commit` (git SHA of the eval suite that produced the row — the R9 version field that ties every result to the exact grader/adapter code), `sampling_params` (compact `k=v;k=v` blob for the long tail — top_p, top_k, repeat_penalty, num_predict, etc.; blank/default when untouched — the permanent escape valve so a new sampling knob never forces a schema change) |
 | Outcome | `status` (`pass`\|`fail`\|`error` — harness errors kept distinct from task failures per R12), `failure_reason` (blank on pass) |
-| Performance / cost | `prompt_tokens`, `completion_tokens`, `total_tokens` (split so the speed bench's prefill-vs-decode fits without new columns), `wall_time_s`, `prefill_tokens_per_sec`, `decode_tokens_per_sec` (local), `peak_memory_mb` (local), `cost_usd` (cloud) |
+| Performance / cost | `prompt_tokens`, `completion_tokens`, `total_tokens` (split so the speed bench's prefill-vs-decode fits without new columns), `wall_time_s`, `prefill_tokens_per_sec`, `decode_tokens_per_sec` (local + Ollama Cloud, network-inclusive), `peak_memory_mb` (local only — blank for remote/cloud backends), `cost_usd` (metered runs only — blank for subscription-flat backends; see "Cloud backends & cost") |
 | Benchmark / ops | `condition` (generic slot for the speed bench's prompt-size sweep, e.g. `prompt_size=512`; blank for coding tasks), `notes` (free text; also where a hand-correction is annotated) |
 
 Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by.
@@ -185,6 +185,24 @@ The daily-driver combo will **not** be prompted by a human in practice. A fronti
 
 ---
 
+## Cloud backends & cost
+
+Resolved 2026-07-17 (verified against live pricing/docs). Settles the R11 cloud-cost question and refines R5's backend model. Preference: **subscription-flat backends over per-token metered APIs.**
+
+**Backend taxonomy** (all selected per-model via config, per R5 — not a global mode):
+
+- **Local Ollama** — models served on the Mac. Full metrics: tok/s + `peak_memory_mb`. No cost.
+- **Ollama Cloud** — high-parameter open models (`:cloud` suffix, e.g. `deepseek-v3.1:671b`, `qwen3-vl:235b`, `gpt-oss:120b`) served by Ollama's hosted service. **Same API surface as local Ollama** (native `/api` + OpenAI-compat `/v1`, at `ollama.com`), so the logging proxy and metric extraction extend to it with *zero new mechanism* — same token fields, just forwarded to the remote host. Differences: no local VRAM to measure (`peak_memory_mb` blank), and tok/s is network-inclusive (consistent with the end-to-end wall-clock definition — it's what you'd feel). Cost is **subscription-flat** (Free / Pro $20-mo / Max $100-mo; GPU-time-within-quota, not per-token), so `cost_usd` is blank.
+- **Metered API (non-default)** — a genuinely per-token provider path remains possible; only these runs populate `cost_usd` (token counts × price table).
+
+**Reference bar.** R11's "how close is my local pick to a frontier model?" is answered in v1 by an **Ollama Cloud large open model** as the reference target — subscription-flat, reached through the same clean pipe, no metered-cost or auth friction.
+
+**Proprietary frontier via subscription-headless — deferred, with a known blocker.** Running Claude/GPT headless on a *subscription* works in that vendor's own client, but the three eval harnesses (Pi, Qwen-Code, Goose) expect **API keys**, not subscription **OAuth** — subscription auth is generally tied to the vendor's own tool. So "frontier on my subscription *inside a harness*" is not assumed to work in v1 (unverified per-harness; do not bank on it). If a harness turns out to support it, it's an additive backend later — the reference bar does not depend on it.
+
+**Cost representation decision (a).** Because preferred backends are subscription-flat, there is **no clean per-run dollar cost**; per-run dollars are tracked only on the non-default metered path. The daily-driver comparison rests on **pass-rate + tok/s** (already collected); cost collapses to coarse context (`backend_type` + which subscription tier / does it fit quota) — which is genuinely all a flat-subscription world offers. A *notional* token × price figure was rejected: baking a partly-fictional dollar number into an append-only log invites future misreading.
+
+---
+
 ## Acceptance Examples
 
 - AE1. **Covers R2, R12.** Given a sweep of 2 models × 3 harnesses, when Goose errors on one task with model A, the remaining combinations still run and the log shows the Goose/model-A failure with its reason.
@@ -232,7 +250,7 @@ The daily-driver combo will **not** be prompted by a human in practice. A fronti
 - Pi, Qwen-Code, and Goose are installable and runnable headless on macOS/Apple Silicon — **smoke-tested against Ollama (qwen3.6-35b-a3b) on 2026-07-17; all three passed** an agentic file-write task. Adapter-relevant config discovered: Pi needs a `~/.pi/agent/models.json` provider entry (`--provider ollama --model <tag> -p`); Qwen-Code uses `OPENAI_BASE_URL`/`OPENAI_API_KEY`/`OPENAI_MODEL` env vars and needs `--yolo` for headless tool execution; Goose uses `GOOSE_PROVIDER=ollama GOOSE_MODEL=<tag>` env vars with `goose run -t`. Caveat from the Pi run: the agent wrote its file to a self-invented sibling directory rather than the cwd — graders must assert against the workspace filesystem, never the transcript, and R3's isolation is load-bearing.
 - Goose's headless mode is non-interactive (a single initial prompt, no follow-up user messages) but still agentic — the model executes multi-step tool calls until done. Confirm this at the harness smoke-test: if Goose truly allowed only one model turn, the coding pack would be infeasible on it.
 - The reference repo has **no license** (verified 2026-07-17: no LICENSE file, no README statement — default copyright applies). Task content and grading scripts must NOT be copied verbatim. Working decision: write original tasks and graders inspired by the repo's *structure* (5 small agent tasks, deterministic grading, speed/memory bench, tool-reasoning bench) — the ideas aren't copyrightable, the expression is, and authoring graders is part of the learning goal anyway.
-- Cloud-model evaluation requires API keys for the relevant providers; cost tracking assumes providers report or allow computing per-run token costs.
+- Cloud-model evaluation uses subscription-flat backends by preference (Ollama Cloud verified 2026-07-17; subscription-headless frontier where a harness supports it — uncertain, see "Cloud backends & cost"), so per-run dollar cost is generally not tracked. A genuinely-metered API key path remains possible but is not the default.
 
 ---
 
@@ -244,7 +262,7 @@ The daily-driver combo will **not** be prompted by a human in practice. A fronti
 - ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17: fresh system-temp dir per run (keep-on-fail); metrics via a logging proxy in front of Ollama, sequential runs. Full detail in the new "Isolation & metrics" section below.
 - ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.
-- [Affects R11][Technical] Cost computation source for cloud models (provider usage APIs vs. token-count × price-table).
+- ~~[Affects R11][Technical] Cost computation source for cloud models~~ — RESOLVED 2026-07-17: preferred cloud backends are subscription-flat (Ollama Cloud; subscription-headless frontier where feasible), so there is no clean per-run dollar cost — `cost_usd` is populated only on genuinely-metered runs; comparison rests on pass-rate + tok/s. Full detail in the new "Cloud backends & cost" section.
 
 ## Deferred / Open Questions
 

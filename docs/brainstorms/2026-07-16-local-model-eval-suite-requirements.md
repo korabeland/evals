@@ -51,7 +51,7 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 **Task content (v1)**
 
-- R6. A coding task-pack of five small tasks modeled on (but not copied from — see license note in Dependencies) the reference repo's agent-problem-pack, each with deterministic pass/fail grading.
+- R6. A coding task-pack of five small tasks modeled on (but not copied from — see license note in Dependencies) the reference repo's agent-problem-pack, each with deterministic pass/fail grading. The concrete v1 five are specified in the "Coding task-pack (`coding-python`, v1)" section below.
 - R7. Two direct-call benchmarks (no harness involved), original implementations of the reference repo's concepts (see license note in Dependencies): a speed/memory bench (prefill speed, decode tokens/sec, memory use across prompt sizes) and a tool-reasoning bench (does the model return a correct tool call without executing it). Benchmarks are invoked through the same runner CLI and model/backend selection as task-packs, but with no harness dimension — they call the model API directly.
 - R8. Task-packs are self-contained units (task definitions + grading logic together) so a new eval domain — general reasoning, assistant tasks — can be added later without touching the runner. Task definitions are harness-neutral: any harness-specific prompt shaping (e.g., packaging a task for Goose's non-interactive mode) is owned by that harness's adapter, never written into the task-pack — otherwise the cross-harness comparison the suite exists for is contaminated.
 
@@ -113,7 +113,7 @@ Resolved 2026-07-17 (grilling session). Settles the R6 grading question for the 
 - `status = pass` — assertions all passed.
 - **Timeout is mandatory** because behavioral grading executes model-written code that can hang: a fixed, generous per-task wall-clock cap (e.g. 2–3 min, tuned once after first runs) → `fail` / `timeout`.
 
-**Boundary:** the *isolation mechanism* itself is settled in the next section ("Isolation & metrics"). Grading assumes it runs in whatever isolated workspace that provides.
+**Boundary:** the *isolation mechanism* itself is settled in the "Isolation & metrics" section. Grading assumes it runs in whatever isolated workspace that provides. The concrete tasks these graders run against are in "Coding task-pack (`coding-python`, v1)".
 
 ---
 
@@ -147,6 +147,41 @@ Resolved 2026-07-17 (grilling session). Settles the R3 sandboxing + metric-extra
 **tok/s definition:**
 
 - **Recorded tok/s is proxy-measured end-to-end wall-clock throughput** (`completion_tokens / generation-time`), one uniform definition for all three harnesses. Chosen over Ollama's intrinsic `eval_duration` speed for two reasons: (1) *comparability* — intrinsic timing exists only on the native path, so using it would measure Goose and Qwen-Code differently and silently break the cross-harness comparison the suite exists for; (2) *relevance* — the daily-driver question is "fast enough to not hate," and end-to-end latency is what you actually feel. With streaming (agent harnesses stream by default) the proxy can split time-to-first-token (≈ prefill) from inter-token time (≈ decode) to fill both schema columns; without streaming it reports one blended rate. Ollama's intrinsic speed may be captured as an optional secondary field on the native path later, but never mixed into the same column.
+
+---
+
+## Coding task-pack (`coding-python`, v1)
+
+Resolved 2026-07-17 (grilling session). Specifies the concrete five tasks R6 calls for. All are Python stdlib-only; graded behaviorally per the "Grading mechanism" section; run in a fresh temp dir per the "Isolation & metrics" section.
+
+**Design of the set:**
+
+- **Five tasks, as an empirically-grown starting point — not a fixed target.** Resolution comes from *difficulty spread* + repetitions (R14), not raw task count; guessing a larger set up front is speculative over-building (R13). The growth rule: **add tasks when real sweeps show two combos tying, or a capability gap you notice in practice** — data-driven, cheap under R8.
+- **Calibrated hybrid axis.** Capability-spread is the backbone (each task a distinct real skill, matching varied daily-driver work), with difficulty tuned across the five to ladder **floor → ceiling**. The floor task turns "can it tool-call at all" into a clean yes/no (the sub-15B gate); the ceiling task keeps strong combos from tying at 5/5; the middle three profile distinct skills. A combo's pass/fail *pattern* across the five is its daily-driver profile: can it act (1) → build (2) → modify safely (3) → verify (4) → sustain a scoped job (5).
+
+**The five tasks** (prompt wording below is indicative; artifact contract and grading are binding):
+
+| # | id | Capability | Difficulty | Artifact contract | Grading |
+|---|---|---|---|---|---|
+| 1 | `create_file` | Tool-use floor | Floor | write `output.txt` (workspace root) | exists at path AND content == `READY`; missing/misplaced → `fail`/`no_artifact` |
+| 2 | `implement_function` | Implement from spec | Easy–med | `wordcount.py` exposing `top_words(text, n)` | assert cases incl. a **tie-break** (ties → alphabetical) and **n > distinct** (spec-adherence probes) |
+| 3 | `edit_code` | Surgical edit | Med | seed `calc.py` (add/sub/mul) → add `divide` | `divide` works + raises `ValueError` on `/0` **AND existing ops still pass** (regression check = the real probe) |
+| 4 | `write_tests` | Comprehension + verification | Med–hard | seed `is_valid.py` (correct `is_valid_password`) → write `test_is_valid.py` | **mutation-graded:** model's tests pass on the correct impl AND fail on **3 seeded mutants** (drop length / digit / letter check). Kills `assert True`. |
+| 5 | `multi_step` | Directed orchestration / stamina | Ceiling | seed `sales.csv` → write `stats.py` (`total`, `top_product`) + `report.txt` | `stats.py` imports & both functions correct **AND** `report.txt` has the correct computed figures (two files + data read + cross-file dependency) |
+
+The five skills are genuinely distinct — **create / write / edit / verify / orchestrate** — so two combos are unlikely to tie across all five. Slots 3 and 4 both touch seeded code but probe different things (directed edit vs. inferring intended behavior). Calibration values (3 mutants in #4; two-file scope in #5) are chosen to be strict enough to discriminate yet plain enough to grade (R13). **Difficulty levels are a v1 guess — expect to re-tune after the first real sweep** shows where combos actually cluster.
+
+### Usage model — why prompts are written director-style (load-bearing)
+
+The daily-driver combo will **not** be prompted by a human in practice. A frontier model orchestrates: it decomposes the work, writes the prompts, and directs the local (model × harness) combo, which *executes* scoped instructions. This changes what the eval should measure:
+
+- **Prompts are written as a skilled director would write them** — unambiguous, explicit artifact contract, acceptance criteria stated — because that is the realistic input distribution the combo will see. This is not cosmetic: it makes pass/fail reflect *execution capability* rather than luck at interpreting a vague ask, which also **improves determinism** (prompt ambiguity removed as a confound).
+- **What is measured:** faithful, bounded execution of a precise spec. **What is deliberately not measured:** resolving vague requirements or planning a whole feature — the frontier does that, not the local combo.
+- **Over-reaching is a first-class failure mode** (doing more/different than instructed — the Pi-caveat misplacement, or "helpfully" refactoring uninvited code). Already probed by #1's exact-path/exact-content and #3's don't-break-existing regression check.
+- **Slot 5 is *directed* multi-step, not autonomous planning:** the frontier still hands the combo scoped chunks that take several tool calls, and the harness must carry a shaky small model through them (where Goose's tool-call repair vs. Pi's minimalism should show) — but the prompt specifies the steps; the combo doesn't invent the decomposition.
+- **No frontier model in the v1 eval loop.** A real frontier-in-the-loop (writing/reviewing/retrying prompts at run time) would reintroduce nondeterminism, add a per-run API dependency and cost, and mean evaluating the frontier's prompting as much as the local combo (against R13). The static director-quality prompts *approximate* the frontier deterministically — ~90% of the realism, none of the moving parts.
+
+**Do not "simplify" these prompts back to casual human asks** — that quietly breaks the eval's realism, because the combo would then be tested on an input distribution it will never see in use.
 
 ---
 

@@ -11,6 +11,7 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 ## Load-bearing design rules
 
 - **Task-packs are harness-neutral.** Any harness-specific prompt shaping lives in that harness's adapter, never in the task-pack — otherwise cross-harness comparison is contaminated.
+- **Task prompts are director-quality, not casual human asks.** The daily-driver combo is directed by a frontier model in real use, so prompts are written precise, unambiguous, with explicit artifact contracts. Never "simplify" them back to vague human phrasing — it breaks the eval's realism (see the doc's "Usage model" note).
 - **The results log is append-only.** Never rewrite, migrate, or destructively edit historical rows.
 - **Plain over framework.** This is a learning project; the owner must be able to read the whole thing end-to-end. Prefer fewer, plainer components. Zero-touch extensibility is a directional goal, not an acceptance test.
 
@@ -32,7 +33,8 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 - Resolved 2026-07-17: results log is a single append-only CSV, aggregation in code (not SQL), fixed wide schema with blank cells for N/A; full column list in the doc's "Results log format" section. Append-only carve-out: hand-fixing demonstrably-wrong rows is allowed, editing legitimate outcomes is not.
 - Resolved 2026-07-17: grading is behavioral (run the code) with hand-written assertion tests, stdlib-only Python (`coding-python` pack), against a declared artifact path; grader checks the filesystem, never the transcript. status=error means infra-invalid (re-run), status=fail means model didn't deliver (failure_reason: wrong_answer/no_artifact/timeout/crash). Full detail in the doc's "Grading mechanism" section. Known deferred gap: stdlib-only doesn't test real-world library API knowledge — a future library pack (pinned deps, R8) covers that.
 - Resolved 2026-07-17: isolation = fresh system-temp dir per run, keep-on-fail (delete on pass, keep + log path on fail). Metrics via a thin logging proxy in front of Ollama (harness-neutral by construction; harnesses point base-URL/host at it) — NOT per-harness output parsing. Runs execute sequentially (parallel would confound tok/s + memory via GPU contention). tok/s = proxy-measured end-to-end wall-clock throughput, one uniform definition across harnesses. Full detail in the doc's "Isolation & metrics" section.
-- Still open before/for planning: cloud cost source (R11 — provider API vs token × price table); the actual five coding tasks.
+- Resolved 2026-07-17: the five v1 coding tasks are specced — create · implement · edit · write-tests (mutation-graded) · multi-step; calibrated hybrid (floor→ceiling), five as an empirically-grown starting point. Prompts are director-quality because a frontier model orchestrates the combo in real use (see doc's "Coding task-pack" + "Usage model"). No frontier in the v1 eval loop.
+- Still open before/for planning: cloud cost source (R11 — provider API vs token × price table). All other pre-plan blockers cleared.
 
 ## Conventions
 

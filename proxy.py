@@ -307,8 +307,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 # be 3 syscalls per token-sized chunk).
                 self.wfile.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
                 self.wfile.flush()
-        except OSError:
-            # Upstream died mid-stream or the client hung up. Headers may
+        except (OSError, http.client.HTTPException):
+            # Upstream died mid-stream (IncompleteRead is an HTTPException,
+            # NOT an OSError — verified) or the client hung up. Headers may
             # already be on the wire, so a 502 is impossible — count the
             # call as errored and drop this connection. The upstream
             # connection is half-read and unusable — discard it too.

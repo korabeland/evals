@@ -1,8 +1,8 @@
 """Load the model registry (models.toml) and discover task-packs.
 
-Also holds the static harness registry (name -> adapter module path). The
-adapter modules themselves arrive in later units; this file just names them
-so the CLI can validate --harness values before anything is implemented.
+Also holds the static harness registry (name -> adapter module path) —
+the single place a new harness gets registered; the adapter modules live
+in harnesses/.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ class PackInfo:
     path: Path
 
 
-# Harness name -> import path. Modules land in later units (U5, U7); this
-# registry exists now so the CLI can validate --harness values up front.
+# Harness name -> import path. Adding a harness = one entry here plus its
+# adapter module in harnesses/ (see harnesses/__init__.py for the contract).
 HARNESSES: dict[str, str] = {
     "pi": "harnesses.pi",
     "qwen-code": "harnesses.qwen_code",
@@ -104,8 +104,8 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
 def discover_packs(tasks_dir: str | Path) -> dict[str, PackInfo]:
     """Scan tasks/*/pack.toml for task-packs, keyed by pack id.
 
-    Tolerates tasks_dir not existing yet (returns {}) since task-packs land
-    in a later unit (U3).
+    Tolerates tasks_dir not existing (returns {}) so cloud-only or
+    bench-only setups don't need a tasks/ tree.
     """
     tasks_dir = Path(tasks_dir)
     packs: dict[str, PackInfo] = {}

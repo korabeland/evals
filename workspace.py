@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+
+import grading
 from pathlib import Path
 
 
-def create(task) -> Path:
+def create(task: grading.Task) -> Path:
     """Make a fresh workspace for one run and seed it with the task's inputs.
 
     Seeds are copied in flat, by basename — a task that declares
@@ -26,9 +28,14 @@ def create(task) -> Path:
     the task prompt tells the agent to expect at the workspace root.
     """
     ws = Path(tempfile.mkdtemp(prefix="evalrun-"))
-    for seed in task.seed_paths:
-        seed = Path(seed)
-        shutil.copy(seed, ws / seed.name)
+    try:
+        for seed in task.seed_paths:
+            seed = Path(seed)
+            shutil.copy(seed, ws / seed.name)
+    except Exception:
+        # A half-seeded workspace is useless and untracked — don't leak it.
+        shutil.rmtree(ws, ignore_errors=True)
+        raise
     return ws
 
 

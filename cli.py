@@ -103,8 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     speed_parser.add_argument(
         "--sizes",
         metavar="N,N,...",
-        # Keep the literal in sync with speed_bench.DEFAULT_PROMPT_SIZES.
-        help="Comma-separated prompt sizes in words (default: 128,512,2048).",
+        help="Comma-separated prompt sizes in words (default: "
+        + ",".join(str(n) for n in speed_bench.DEFAULT_PROMPT_SIZES) + ").",
     )
 
     tool_parser = bench_subparsers.add_parser(

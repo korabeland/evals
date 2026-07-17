@@ -450,7 +450,11 @@ def run(
             print(
                 f"[{i}/{len(cells)}] {model_name} x {harness_name} x "
                 f"{task_obj.id} rep {rep} -> {row['status']}"
-                + (f" ({reason})" if reason else "")
+                + (f" ({reason})" if reason else ""),
+                # flush: stdout is block-buffered when piped, and an agent
+                # monitoring an overnight sweep through a pipe would see
+                # nothing until exit (verified live).
+                flush=True,
             )
     finally:
         proxy.stop()

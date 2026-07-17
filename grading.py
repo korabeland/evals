@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tomllib
@@ -122,7 +123,7 @@ def kill_process_group(proc: subprocess.Popen) -> None:
     """
     try:
         pgid = os.getpgid(proc.pid)
-        os.killpg(pgid, 9)  # SIGKILL
+        os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
         pass  # already gone
     proc.wait()

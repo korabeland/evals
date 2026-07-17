@@ -31,7 +31,8 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 - License verified 2026-07-17: rasbt/local-coding-agent-evals has NO license — write original tasks/graders modeled on its structure, never copy content (see doc's Dependencies).
 - Resolved 2026-07-17: results log is a single append-only CSV, aggregation in code (not SQL), fixed wide schema with blank cells for N/A; full column list in the doc's "Results log format" section. Append-only carve-out: hand-fixing demonstrably-wrong rows is allowed, editing legitimate outcomes is not.
 - Resolved 2026-07-17: grading is behavioral (run the code) with hand-written assertion tests, stdlib-only Python (`coding-python` pack), against a declared artifact path; grader checks the filesystem, never the transcript. status=error means infra-invalid (re-run), status=fail means model didn't deliver (failure_reason: wrong_answer/no_artifact/timeout/crash). Full detail in the doc's "Grading mechanism" section. Known deferred gap: stdlib-only doesn't test real-world library API knowledge — a future library pack (pinned deps, R8) covers that.
-- Still open before/for planning: isolation mechanism (temp dir vs git worktree) + per-harness token extraction (R3); cloud cost source (R11); the actual five coding tasks.
+- Resolved 2026-07-17: isolation = fresh system-temp dir per run, keep-on-fail (delete on pass, keep + log path on fail). Metrics via a thin logging proxy in front of Ollama (harness-neutral by construction; harnesses point base-URL/host at it) — NOT per-harness output parsing. Runs execute sequentially (parallel would confound tok/s + memory via GPU contention). tok/s = proxy-measured end-to-end wall-clock throughput, one uniform definition across harnesses. Full detail in the doc's "Isolation & metrics" section.
+- Still open before/for planning: cloud cost source (R11 — provider API vs token × price table); the actual five coding tasks.
 
 ## Conventions
 

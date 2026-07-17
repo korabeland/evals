@@ -113,7 +113,40 @@ Resolved 2026-07-17 (grilling session). Settles the R6 grading question for the 
 - `status = pass` — assertions all passed.
 - **Timeout is mandatory** because behavioral grading executes model-written code that can hang: a fixed, generous per-task wall-clock cap (e.g. 2–3 min, tuned once after first runs) → `fail` / `timeout`.
 
-**Boundary:** the *isolation mechanism* itself (temp dirs vs git worktrees, and per-harness token extraction) remains a separate open item under Outstanding Questions (affects R3). Grading assumes it runs in whatever isolated workspace R3 provides.
+**Boundary:** the *isolation mechanism* itself is settled in the next section ("Isolation & metrics"). Grading assumes it runs in whatever isolated workspace that provides.
+
+---
+
+## Isolation & metrics
+
+Resolved 2026-07-17 (grilling session). Settles the R3 sandboxing + metric-extraction question. Verified against the live Ollama API on this machine.
+
+**What isolation must guarantee (scoped deliberately):**
+
+- **(i) No cross-run contamination** — hard requirement; the same task runs many times (R14 repetitions, sweeps) and one run's leftover files must never fake another's result.
+- **(ii) No *accidental* host-file writes** — a confused relative path must land on scratch, not your real repos. Cheap mitigation, not hard enforcement.
+- **Out of scope for v1:** defending against *deliberate* absolute-path escape (the models are sometimes wrong, not adversarial), and git-diff baselines (grading asserts against a declared artifact path, so no tree-diff is needed). The Pi caveat — agent wrote to a self-invented sibling dir — is an *accidental* misplacement already caught by the artifact-path contract as `no_artifact`; it does not justify OS-level sandboxing.
+
+**Sandboxing mechanism:**
+
+- **A fresh system-temp dir per run** (`tempfile.mkdtemp()`), used as the harness's working directory. System temp keeps it safely off your repo tree (satisfies accidental-(ii)); a new dir per run satisfies (i). Not git worktrees (their change-detection value is moot under artifact-path grading) and not containers (heavier than the threat warrants) — the plainest thing that works (R13).
+- **Keep-on-fail lifecycle:** delete the workspace on `pass`; on `fail`/`error`, leave it and record its path in `notes`. Failures are the only runs worth inspecting, and the workspace is the only place the *why* lives (the log records that it failed, not the half-written files). Passing runs vanish so a 150-workspace sweep doesn't accumulate.
+- **Seeding:** a task declares its input files (e.g. `input.csv` for a filter task); the runner copies them into the fresh workspace before the harness starts. This lives in the harness-neutral task definition, never in an adapter.
+
+**Metric extraction — a logging proxy at the serving layer, not per-harness output parsing:**
+
+- All three harnesses are pointed at a **thin logging proxy in front of Ollama** via their existing base-URL/host config (adapter glue: Pi provider `baseUrl`, Qwen-Code `OPENAI_BASE_URL`, Goose `OLLAMA_HOST`). The proxy forwards each call and records token counts and timing. This is **harness-neutral by construction** — the harnesses don't know it exists, zero metric logic lives in the adapters, and a harness changing its stdout format cannot break metric capture. One small proxy is plainer *and* more robust than three independently-rotting output parsers (R13).
+- **Per-run metrics = summed across the many agentic calls** in that run (a task is a multi-step loop, not one call).
+- **Verified field availability (2026-07-17):** token counts are uniform on both Ollama endpoints — native `/api/chat` returns `prompt_eval_count`/`eval_count`; the OpenAI-compat `/v1` path returns `usage.{prompt,completion}_tokens`. Memory comes from `/api/ps` (`size_vram`). **Timing is *not* uniform:** the native path returns nanosecond `*_duration` fields, the `/v1` path returns none — so Ollama's intrinsic decode speed is unavailable for `/v1`-routed harnesses.
+- **Cloud models bypass the proxy/Ollama** — token counts come from the API response `usage`. Cost computation source (provider API vs token × price table) stays a separate open item (R11).
+
+**Sequential execution (coupled decision):**
+
+- **Runs execute one (model, harness, task, repetition) at a time, never in parallel.** Required for correctness, not just simplicity: Ollama serving two models at once makes them contend for the GPU, so tok/s and memory would measure *contention*, not the model. Sequential also makes proxy attribution trivial — every call in the current window belongs to the current run, no request tagging needed. Slower wall-clock than a parallel sweep, but a personal suite run overnight doesn't care, and parallelism would corrupt the very numbers being collected.
+
+**tok/s definition:**
+
+- **Recorded tok/s is proxy-measured end-to-end wall-clock throughput** (`completion_tokens / generation-time`), one uniform definition for all three harnesses. Chosen over Ollama's intrinsic `eval_duration` speed for two reasons: (1) *comparability* — intrinsic timing exists only on the native path, so using it would measure Goose and Qwen-Code differently and silently break the cross-harness comparison the suite exists for; (2) *relevance* — the daily-driver question is "fast enough to not hate," and end-to-end latency is what you actually feel. With streaming (agent harnesses stream by default) the proxy can split time-to-first-token (≈ prefill) from inter-token time (≈ decode) to fill both schema columns; without streaming it reports one blended rate. Ollama's intrinsic speed may be captured as an optional secondary field on the native path later, but never mixed into the same column.
 
 ---
 
@@ -173,7 +206,7 @@ Resolved 2026-07-17 (grilling session). Settles the R6 grading question for the 
 ### Deferred to Planning
 
 - ~~[Affects R6][Technical] Exact grading mechanism per coding task~~ — RESOLVED 2026-07-17: behavioral grading (run the code) with hand-written assertion tests, stdlib-only Python, against a declared artifact path. Full detail in the new "Grading mechanism" section below.
-- [Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted from each harness's output.
+- ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17: fresh system-temp dir per run (keep-on-fail); metrics via a logging proxy in front of Ollama, sequential runs. Full detail in the new "Isolation & metrics" section below.
 - ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.
 - [Affects R11][Technical] Cost computation source for cloud models (provider usage APIs vs. token-count × price-table).

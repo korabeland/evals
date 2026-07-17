@@ -1,0 +1,5 @@
+id = "edit_code"
+prompt = "prompt.md"
+artifacts = ["calc.py"]
+timeout_s = 180
+seeds = ["seed/calc.py"]

@@ -1,0 +1,5 @@
+id = "implement_function"
+prompt = "prompt.md"
+artifacts = ["wordcount.py"]
+timeout_s = 180
+seeds = []

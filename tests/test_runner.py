@@ -462,7 +462,7 @@ def test_memory_preflight_warns_when_model_wont_fit(monkeypatch, capsys):
     monkeypatch.setattr(runner, "_fetch_json", fake_fetch)
     runner._memory_preflight("http://x", ["big-model"])
     err = capsys.readouterr().err
-    assert "warning:" in err and "big-model" in err and "ollama stop" in err
+    assert "warning:" in err and "big-model" in err and "model_release.py" in err
 
 
 def test_memory_preflight_quiet_when_model_fits(monkeypatch, capsys):

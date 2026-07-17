@@ -17,6 +17,9 @@ from config import HARNESSES, ConfigError, load_models
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODELS_TOML = REPO_ROOT / "models.toml"
+DEFAULT_RESULTS_PATH = REPO_ROOT / "results.csv"
+
+DEFAULT_SPEED_PROMPT_SIZES = "128,512,2048"
 
 
 def validate_choices(requested: list[str], valid: list[str], kind: str) -> str | None:
@@ -79,6 +82,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repetitions per (model, harness, task) cell (default: 1).",
     )
 
+    bench_parser = subparsers.add_parser(
+        "bench",
+        help="Run a direct-call benchmark (harness=direct, no workspace).",
+    )
+    bench_subparsers = bench_parser.add_subparsers(
+        dest="bench_kind", required=True
+    )
+
+    speed_parser = bench_subparsers.add_parser(
+        "speed", help="Prefill/decode tok/s and peak memory across prompt sizes."
+    )
+    speed_parser.add_argument(
+        "--model",
+        required=True,
+        metavar="NAME",
+        help="Model registry name from models.toml.",
+    )
+    speed_parser.add_argument(
+        "--sizes",
+        metavar="N,N,...",
+        help=f"Comma-separated prompt sizes in words (default: {DEFAULT_SPEED_PROMPT_SIZES}).",
+    )
+
+    tool_parser = bench_subparsers.add_parser(
+        "tool", help="Tool-call correctness bench (no execution)."
+    )
+    tool_parser.add_argument(
+        "--model",
+        required=True,
+        metavar="NAME",
+        help="Model registry name from models.toml.",
+    )
+
     report_parser = subparsers.add_parser(
         "report", help="Print a comparison table from the results log."
     )
@@ -130,6 +166,55 @@ def cmd_run(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_bench(args: argparse.Namespace) -> int:
+    try:
+        models = load_models(DEFAULT_MODELS_TOML)
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+    error = validate_choices([args.model], list(models), "model")
+    if error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    entry = models[args.model]
+
+    if args.bench_kind == "speed":
+        try:
+            import benches.speed_bench as speed_bench
+        except ImportError:
+            print(
+                "error: speed bench not implemented yet (coming in a later unit)",
+                file=sys.stderr,
+            )
+            return 1
+
+        kwargs = {}
+        if args.sizes:
+            try:
+                kwargs["prompt_sizes"] = tuple(
+                    int(s) for s in args.sizes.split(",")
+                )
+            except ValueError:
+                print(
+                    f"error: --sizes must be a comma-separated list of "
+                    f"integers, got {args.sizes!r}",
+                    file=sys.stderr,
+                )
+                return 1
+        return speed_bench.run(entry, DEFAULT_RESULTS_PATH, **kwargs)
+
+    try:
+        import benches.tool_bench as tool_bench
+    except ImportError:
+        print(
+            "error: tool bench not implemented yet (coming in a later unit)",
+            file=sys.stderr,
+        )
+        return 1
+    return tool_bench.run(entry, DEFAULT_RESULTS_PATH)
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     try:
         import report
@@ -149,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "run":
         return cmd_run(args)
+    if args.command == "bench":
+        return cmd_bench(args)
     if args.command == "report":
         return cmd_report(args)
 

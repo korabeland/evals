@@ -1,0 +1,335 @@
+"""Tests for the direct-call benchmarks (unit U9) — no network.
+
+speed_bench and tool_bench each get their HTTP helper (_post_json /
+_fetch_json) monkeypatched with fixed responses so rows are deterministic.
+check_response fixtures pin the grading contract (fenced JSON accepted,
+numeric 5 == 5.0, everything else rejected) independent of any HTTP call.
+"""
+
+import json
+
+import pytest
+
+import cli
+import config
+import resultslog
+from benches import speed_bench, tool_bench
+
+# ---------------------------------------------------------------------------
+# check_response fixtures (plan-binding)
+# ---------------------------------------------------------------------------
+
+WEATHER_EXPECTED = {
+    "name": "get_weather",
+    "arguments": {"city": "Tokyo", "unit": "celsius"},
+}
+
+
+def test_check_response_bare_json_ok():
+    text = json.dumps(WEATHER_EXPECTED)
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert ok, reason
+
+
+def test_check_response_fenced_json_ok():
+    # Pinned decision: a JSON tool call wrapped in ```json fences is ACCEPTED.
+    text = "```json\n" + json.dumps(WEATHER_EXPECTED) + "\n```"
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert ok, reason
+
+
+def test_check_response_bare_fence_without_json_language_tag_ok():
+    text = "```\n" + json.dumps(WEATHER_EXPECTED) + "\n```"
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert ok, reason
+
+
+def test_check_response_wrong_tool_name_not_ok():
+    text = json.dumps({"name": "get_time", "arguments": WEATHER_EXPECTED["arguments"]})
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert not ok
+    assert "get_time" in reason
+
+
+def test_check_response_malformed_json_not_ok():
+    text = '{"name": "get_weather", "arguments": {'
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert not ok
+
+
+def test_check_response_prose_with_no_json_not_ok():
+    text = "Sure, I would check the weather for Tokyo in Celsius for you."
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert not ok
+    assert "no JSON" in reason
+
+
+def test_check_response_missing_arg_not_ok():
+    text = json.dumps({"name": "get_weather", "arguments": {"city": "Tokyo"}})
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert not ok
+    assert "missing" in reason
+
+
+def test_check_response_extra_arg_not_ok():
+    text = json.dumps(
+        {
+            "name": "get_weather",
+            "arguments": {"city": "Tokyo", "unit": "celsius", "days": 3},
+        }
+    )
+    ok, reason = tool_bench.check_response(text, WEATHER_EXPECTED)
+    assert not ok
+    assert "extra" in reason
+
+
+def test_check_response_numeric_int_vs_float_ok():
+    expected = {
+        "name": "convert_units",
+        "arguments": {"value": 5, "from_unit": "miles", "to_unit": "kilometers"},
+    }
+    text = json.dumps(
+        {
+            "name": "convert_units",
+            "arguments": {"value": 5.0, "from_unit": "miles", "to_unit": "kilometers"},
+        }
+    )
+    ok, reason = tool_bench.check_response(text, expected)
+    assert ok, reason
+
+
+# ---------------------------------------------------------------------------
+# Shared test helpers
+# ---------------------------------------------------------------------------
+
+
+def make_entry(**overrides):
+    fields = dict(
+        name="toy-model",
+        tag="toy-model:latest",
+        backend="local",
+        context_length=8192,
+        temperature=0.2,
+        thinking=None,
+    )
+    fields.update(overrides)
+    return config.ModelEntry(**fields)
+
+
+# ---------------------------------------------------------------------------
+# Speed bench
+# ---------------------------------------------------------------------------
+
+
+def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
+    entry = make_entry()
+    results_path = tmp_path / "results.csv"
+
+    def fake_post(url, payload):
+        assert url == speed_bench.DEFAULT_UPSTREAM + "/api/generate"
+        assert payload["model"] == "toy-model:latest"
+        assert payload["stream"] is False
+        assert payload["options"]["num_predict"] == speed_bench.NUM_PREDICT
+        n = len(payload["prompt"].split())
+        return {
+            "prompt_eval_count": n,
+            "eval_count": 128,
+            # prompt_eval_duration = n ms -> prefill rate = n / (n * 1e-3) = 1000 tok/s
+            "prompt_eval_duration": n * 1_000_000,
+            # eval_duration = 256 ms -> decode rate = 128 / 0.256 = 500 tok/s
+            "eval_duration": 128 * 2_000_000,
+            "total_duration": n * 1_000_000 + 128 * 2_000_000 + 500_000,
+        }
+
+    def fake_fetch(url):
+        assert url == speed_bench.DEFAULT_UPSTREAM + "/api/ps"
+        return {
+            "models": [{"name": "toy-model:latest", "size_vram": 4 * 1024 * 1024 * 1024}]
+        }
+
+    monkeypatch.setattr(speed_bench, "_post_json", fake_post)
+    monkeypatch.setattr(speed_bench, "_fetch_json", fake_fetch)
+
+    assert speed_bench.run(entry, results_path, prompt_sizes=(128, 512)) == 0
+
+    rows = resultslog.read(results_path)
+    assert [r["condition"] for r in rows] == ["prompt_size=128", "prompt_size=512"]
+    assert all(r["status"] == "pass" for r in rows)
+    assert all(r["harness"] == "direct" for r in rows)
+    assert all(r["harness_version"] is None for r in rows)
+    assert all(r["task_pack"] == "benches" for r in rows)
+    assert all(r["task_pack_version"] == "1" for r in rows)
+    assert all(r["task"] == "speed" for r in rows)
+    assert all(r["model_tag"] == "toy-model:latest" for r in rows)
+    assert all(r["context_length"] == 8192 for r in rows)
+    assert all(r["temperature"] == 0.2 for r in rows)
+
+    row128 = rows[0]
+    assert row128["prompt_tokens"] == 128
+    assert row128["completion_tokens"] == 128
+    assert row128["prefill_tokens_per_sec"] == pytest.approx(1000.0)
+    assert row128["decode_tokens_per_sec"] == pytest.approx(500.0)
+    assert row128["peak_memory_mb"] == 4096
+
+    row512 = rows[1]
+    assert row512["prompt_tokens"] == 512
+    # decode length is uniform across sizes (num_predict fixed) -> same rate
+    assert row512["decode_tokens_per_sec"] == pytest.approx(500.0)
+    assert row512["peak_memory_mb"] == 4096
+
+
+def test_speed_bench_error_row_on_one_size_continues_to_next(tmp_path, monkeypatch):
+    entry = make_entry()
+    results_path = tmp_path / "results.csv"
+
+    def fake_post(url, payload):
+        n = len(payload["prompt"].split())
+        if n == 512:
+            raise ConnectionError("connection refused")
+        return {
+            "prompt_eval_count": n,
+            "eval_count": 128,
+            "prompt_eval_duration": n * 1_000_000,
+            "eval_duration": 128 * 2_000_000,
+            "total_duration": 999_000_000,
+        }
+
+    def fake_fetch(url):
+        return {"models": [{"name": "toy-model:latest", "size_vram": 1024 * 1024}]}
+
+    monkeypatch.setattr(speed_bench, "_post_json", fake_post)
+    monkeypatch.setattr(speed_bench, "_fetch_json", fake_fetch)
+
+    assert speed_bench.run(entry, results_path, prompt_sizes=(128, 512, 2048)) == 0
+
+    rows = resultslog.read(results_path)
+    assert [r["condition"] for r in rows] == [
+        "prompt_size=128",
+        "prompt_size=512",
+        "prompt_size=2048",
+    ]
+    assert rows[0]["status"] == "pass"
+    assert rows[1]["status"] == "error"
+    assert "connection refused" in rows[1]["failure_reason"]
+    assert rows[2]["status"] == "pass"
+
+
+# ---------------------------------------------------------------------------
+# Tool bench
+# ---------------------------------------------------------------------------
+
+
+def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
+    entry = make_entry()
+    results_path = tmp_path / "results.csv"
+    items = tool_bench.TOOL_ITEMS
+    ids = [item["id"] for item in items]
+
+    responses = {}
+    responses[ids[0]] = json.dumps(items[0]["expected"])  # bare, correct
+    responses[ids[1]] = (
+        "```json\n" + json.dumps(items[1]["expected"]) + "\n```"
+    )  # fenced, correct
+    wrong = {"name": "not-a-real-tool", "arguments": items[2]["expected"]["arguments"]}
+    responses[ids[2]] = json.dumps(wrong)  # wrong tool name
+    for item in items[3:]:
+        responses[item["id"]] = json.dumps(item["expected"])  # keep the run clean
+
+    def fake_post(url, payload):
+        assert url == tool_bench.DEFAULT_UPSTREAM + "/api/chat"
+        assert payload["model"] == "toy-model:latest"
+        assert payload["stream"] is False
+        assert payload["options"]["temperature"] == 0
+        content = payload["messages"][0]["content"]
+        for item in items:
+            if item["tool"]["name"] in content and item["user_request"] in content:
+                return {
+                    "message": {"role": "assistant", "content": responses[item["id"]]},
+                    "prompt_eval_count": 50,
+                    "eval_count": 20,
+                }
+        raise AssertionError("prompt did not match any known tool item")
+
+    monkeypatch.setattr(tool_bench, "_post_json", fake_post)
+
+    assert tool_bench.run(entry, results_path) == 0
+
+    rows = resultslog.read(results_path)
+    assert [r["condition"] for r in rows] == [f"item={i}" for i in ids]
+    assert rows[0]["status"] == "pass"
+    assert rows[1]["status"] == "pass"
+    assert rows[2]["status"] == "fail"
+    assert rows[2]["failure_reason"] == "wrong_answer"
+    assert "not-a-real-tool" in rows[2]["notes"]
+    assert all(r["harness"] == "direct" for r in rows)
+    assert all(r["task_pack"] == "benches" for r in rows)
+    assert all(r["task"] == "tool" for r in rows)
+    assert rows[0]["prompt_tokens"] == 50
+    assert rows[0]["completion_tokens"] == 20
+
+
+def test_tool_bench_error_row_on_transport_exception_continues(tmp_path, monkeypatch):
+    entry = make_entry()
+    results_path = tmp_path / "results.csv"
+    items = tool_bench.TOOL_ITEMS
+    first_id = items[0]["id"]
+
+    def fake_post(url, payload):
+        content = payload["messages"][0]["content"]
+        if items[0]["tool"]["name"] in content:
+            raise ConnectionError("connection refused")
+        for item in items:
+            if item["tool"]["name"] in content:
+                return {
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps(item["expected"]),
+                    }
+                }
+        raise AssertionError("prompt did not match any known tool item")
+
+    monkeypatch.setattr(tool_bench, "_post_json", fake_post)
+
+    assert tool_bench.run(entry, results_path) == 0
+
+    rows = resultslog.read(results_path)
+    assert rows[0]["condition"] == f"item={first_id}"
+    assert rows[0]["status"] == "error"
+    assert "connection refused" in rows[0]["failure_reason"]
+    assert all(r["status"] in ("pass", "error") for r in rows)
+    assert len(rows) == len(items)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def test_bench_speed_unknown_model_names_valid_choices(tmp_path, monkeypatch, capsys):
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        '["local-model"]\ntag = "m"\nbackend = "local"\n'
+    )
+    monkeypatch.setattr(cli, "DEFAULT_MODELS_TOML", models_toml)
+
+    rc = cli.main(["bench", "speed", "--model", "bogus"])
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "bogus" in err
+    assert "local-model" in err
+
+
+def test_bench_tool_unknown_model_names_valid_choices(tmp_path, monkeypatch, capsys):
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        '["local-model"]\ntag = "m"\nbackend = "local"\n'
+    )
+    monkeypatch.setattr(cli, "DEFAULT_MODELS_TOML", models_toml)
+
+    rc = cli.main(["bench", "tool", "--model", "bogus"])
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "bogus" in err
+    assert "local-model" in err

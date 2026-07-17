@@ -340,6 +340,24 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             pass  # client already gone; nothing left to tell it
 
 
+class _QuietServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that doesn't dump tracebacks for routine hangups.
+
+    Harness HTTP clients reset kept-alive connections when they're done (seen
+    live with Goose/Qwen-Code); socketserver's default handle_error prints a
+    full traceback to stderr for each one, polluting sweep output. Real
+    errors in our handler are already dealt with inside _forward; connection
+    teardown noise is simply dropped.
+    """
+
+    def handle_error(self, request, client_address):
+        import sys
+        exc = sys.exception()
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class LoggingProxy:
     """Thin logging proxy: start() a ThreadingHTTPServer on 127.0.0.1:port
     forwarding everything to upstream_base_url, stop() to tear down.
@@ -374,7 +392,7 @@ class LoggingProxy:
         if self._server is not None:
             raise RuntimeError("LoggingProxy is already running")
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", self.port), _ProxyHandler)
+            server = _QuietServer(("127.0.0.1", self.port), _ProxyHandler)
         except OSError as exc:
             if exc.errno == errno.EADDRINUSE:
                 raise RuntimeError(

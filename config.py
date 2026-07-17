@@ -35,6 +35,12 @@ class ModelEntry:
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
 
+    @property
+    def backend_type(self) -> str:
+        """The results-log local/cloud dichotomy: anything not served on this
+        machine (ollama-cloud, metered, ...) is "cloud"."""
+        return "local" if self.backend == "local" else "cloud"
+
 
 @dataclass
 class PackInfo:

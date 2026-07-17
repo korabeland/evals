@@ -19,6 +19,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+# The one canonical results.csv location, repo-anchored (not cwd-relative)
+# so run/bench/report all agree on the same file regardless of where the CLI
+# was invoked from.
+DEFAULT_PATH = Path(__file__).resolve().parent / "results.csv"
+
 COLUMNS: list[str] = [
     # Identity / dimensions
     "run_id",

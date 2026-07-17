@@ -26,6 +26,26 @@ BINARY = str(Path("~/.hermes/node/bin/pi").expanduser())
 # this key is ours to overwrite; everything else in the file is untouchable.
 PROVIDER_NAME = "eval-proxy"
 
+# The one sanctioned home-directory write in the whole suite: prepare() keeps
+# Pi's models.json pointed at the proxy via ensure_provider_entry, which is
+# additive-only (only the "eval-proxy" provider key is ever touched) and
+# covered by tests against tmp files. Nothing else under ~ is ever written.
+MODELS_JSON = Path("~/.pi/agent/models.json").expanduser()
+
+# Tags already ensured this process — repeat cells for the same tag skip the
+# models.json rewrite.
+_ensured: set[str] = set()
+
+
+def prepare(entry, proxy_url: str) -> None:
+    """The optional adapter prepare hook (see harnesses/__init__ contract):
+    make sure the eval-proxy provider entry exists and lists this tag before
+    Pi's first run of a sweep. Deduped per tag via _ensured."""
+    if entry.tag in _ensured:
+        return
+    ensure_provider_entry(MODELS_JSON, proxy_url, entry.tag)
+    _ensured.add(entry.tag)
+
 
 def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], dict]:
     """Headless Pi invocation: `pi --provider eval-proxy --model TAG -p PROMPT`.

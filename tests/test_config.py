@@ -2,6 +2,7 @@
 
 import pytest
 
+import runner
 from cli import validate_choices
 from config import HARNESSES, ConfigError, discover_packs, load_models
 
@@ -72,22 +73,49 @@ tag = "some-tag"
     assert "backend" in str(exc_info.value)
 
 
-def test_validate_choices_unknown_model_lists_valid_choices():
-    error = validate_choices(["nope"], ["local-model", "cloud-model"], "model")
+def _toy_registry(tmp_path):
+    """A two-model registry for exercising runner.run's preflight validation
+    (the single validation home — cli.py's run subcommand just delegates)."""
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        '["local-model"]\ntag = "m"\nbackend = "local"\n\n'
+        '["cloud-model"]\ntag = "c"\nbackend = "ollama-cloud"\n'
+    )
+    return models_toml
 
-    assert error is not None
-    assert "nope" in error
-    assert "local-model" in error
-    assert "cloud-model" in error
+
+def test_run_unknown_model_exits_1_and_lists_valid_choices(tmp_path, capsys):
+    rc = runner.run(
+        models=["nope"],
+        harnesses=["pi"],
+        pack="whatever",
+        models_toml=_toy_registry(tmp_path),
+        tasks_dir=tmp_path / "tasks",
+        results_path=tmp_path / "results.csv",
+    )
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "nope" in err
+    assert "local-model" in err
+    assert "cloud-model" in err
 
 
-def test_validate_choices_unknown_harness_lists_valid_choices():
-    error = validate_choices(["nope"], list(HARNESSES), "harness")
+def test_run_unknown_harness_exits_1_and_lists_valid_choices(tmp_path, capsys):
+    rc = runner.run(
+        models=["local-model"],
+        harnesses=["nope"],
+        pack="whatever",
+        models_toml=_toy_registry(tmp_path),
+        tasks_dir=tmp_path / "tasks",
+        results_path=tmp_path / "results.csv",
+    )
 
-    assert error is not None
-    assert "nope" in error
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "nope" in err
     for harness_name in HARNESSES:
-        assert harness_name in error
+        assert harness_name in err
 
 
 def test_validate_choices_all_known_returns_none():

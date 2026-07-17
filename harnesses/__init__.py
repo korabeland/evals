@@ -18,6 +18,11 @@ invocation. Each adapter module exposes:
         exists to disambiguate March-vs-June comparisons — so it shells out
         to the real binary rather than hardcoding anything.
 
+    optional `prepare(entry, proxy_url)` — one-time per-sweep setup a harness
+        needs before its first run (only Pi defines it today: its models.json
+        provider entry). The runner calls it duck-typed via getattr, so
+        adapters without the hook need no stub.
+
 The runner owns everything else: subprocess execution, cwd=workspace, output
 capture, timeout, and kill. Adapters never spawn anything themselves.
 """

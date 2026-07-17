@@ -103,7 +103,7 @@ def grade(task: Task, workspace_dir: str | Path) -> Verdict:
     try:
         stdout, _stderr = proc.communicate(timeout=task.timeout_s)
     except subprocess.TimeoutExpired:
-        _kill_process_group(proc)
+        kill_process_group(proc)
         return Verdict("fail", "timeout")
 
     if proc.returncode != 0:
@@ -113,7 +113,7 @@ def grade(task: Task, workspace_dir: str | Path) -> Verdict:
     return _parse_verdict(stdout)
 
 
-def _kill_process_group(proc: subprocess.Popen) -> None:
+def kill_process_group(proc: subprocess.Popen) -> None:
     """SIGKILL the process's whole session/group, then reap it.
 
     start_new_session=True made proc the leader of a fresh session, so its

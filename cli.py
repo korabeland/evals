@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Entry point for the eval suite: `run` a sweep, or `report` on past runs.
 
-This module only does argument parsing and validation. The actual work
-(running a matrix of model x harness x task combinations, or aggregating the
-results log into a table) lives in runner.py and report.py, imported lazily
-so this file works standalone before those modules exist.
+This module only does argument parsing. The actual work (running a matrix of
+model x harness x task combinations, or aggregating the results log into a
+table) lives in runner.py and report.py — and validation of model/harness/
+pack names lives in runner.run, the single validation home, so a typo fails
+the same way no matter which entry point hit it.
 """
 
 from __future__ import annotations
@@ -13,13 +14,14 @@ import argparse
 import sys
 from pathlib import Path
 
+import report
+import resultslog
+import runner
+from benches import speed_bench, tool_bench
 from config import HARNESSES, ConfigError, load_models
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODELS_TOML = REPO_ROOT / "models.toml"
-DEFAULT_RESULTS_PATH = REPO_ROOT / "results.csv"
-
-DEFAULT_SPEED_PROMPT_SIZES = "128,512,2048"
 
 
 def validate_choices(requested: list[str], valid: list[str], kind: str) -> str | None:
@@ -60,7 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         required=True,
         metavar="NAME",
-        choices=None,
         help=f"Harness to run against (repeatable). One of: {', '.join(sorted(HARNESSES))}.",
     )
     run_parser.add_argument(
@@ -102,7 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     speed_parser.add_argument(
         "--sizes",
         metavar="N,N,...",
-        help=f"Comma-separated prompt sizes in words (default: {DEFAULT_SPEED_PROMPT_SIZES}).",
+        # Keep the literal in sync with speed_bench.DEFAULT_PROMPT_SIZES.
+        help="Comma-separated prompt sizes in words (default: 128,512,2048).",
     )
 
     tool_parser = bench_subparsers.add_parser(
@@ -132,31 +134,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    try:
-        models = load_models(DEFAULT_MODELS_TOML)
-    except ConfigError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-
-    error = validate_choices(args.model, list(models), "model")
-    if error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-
-    error = validate_choices(args.harness, list(HARNESSES), "harness")
-    if error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-
-    try:
-        import runner
-    except ImportError:
-        print(
-            "error: runner not implemented yet (coming in a later unit)",
-            file=sys.stderr,
-        )
-        return 1
-
     return runner.run(
         models=args.model,
         harnesses=args.harness,
@@ -180,15 +157,6 @@ def cmd_bench(args: argparse.Namespace) -> int:
     entry = models[args.model]
 
     if args.bench_kind == "speed":
-        try:
-            import benches.speed_bench as speed_bench
-        except ImportError:
-            print(
-                "error: speed bench not implemented yet (coming in a later unit)",
-                file=sys.stderr,
-            )
-            return 1
-
         kwargs = {}
         if args.sizes:
             try:
@@ -202,29 +170,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        return speed_bench.run(entry, DEFAULT_RESULTS_PATH, **kwargs)
+        return speed_bench.run(entry, resultslog.DEFAULT_PATH, **kwargs)
 
-    try:
-        import benches.tool_bench as tool_bench
-    except ImportError:
-        print(
-            "error: tool bench not implemented yet (coming in a later unit)",
-            file=sys.stderr,
-        )
-        return 1
-    return tool_bench.run(entry, DEFAULT_RESULTS_PATH)
+    return tool_bench.run(entry, resultslog.DEFAULT_PATH)
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    try:
-        import report
-    except ImportError:
-        print(
-            "error: report not implemented yet (coming in a later unit)",
-            file=sys.stderr,
-        )
-        return 1
-
     return report.run(pack=args.pack, since=args.since, until=args.until)
 
 
@@ -236,11 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.command == "bench":
         return cmd_bench(args)
-    if args.command == "report":
-        return cmd_report(args)
-
-    parser.print_help()
-    return 1
+    return cmd_report(args)
 
 
 if __name__ == "__main__":

@@ -23,17 +23,15 @@ adapter bug, grader crash.
 
 from __future__ import annotations
 
-import json
-import os
 import subprocess
 import sys
 import threading
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 import config
 import grading
+import ollamaapi
 import resultslog
 import workspace
 from grading import Verdict
@@ -43,7 +41,7 @@ from proxy import LoggingProxy
 REPO_ROOT = Path(__file__).resolve().parent
 MODELS_TOML = REPO_ROOT / "models.toml"
 TASKS_DIR = REPO_ROOT / "tasks"
-RESULTS_PATH = REPO_ROOT / "results.csv"
+RESULTS_PATH = resultslog.DEFAULT_PATH
 
 # One proxy for the whole invocation: harnesses talk to 127.0.0.1:PROXY_PORT,
 # the proxy forwards to PROXY_UPSTREAM (local Ollama by default).
@@ -59,17 +57,6 @@ MEMORY_POLL_INTERVAL_S = 2.0  # /api/ps cadence while a harness runs
 MIN_DECODE_SPLIT_S = 0.1  # below this, the TTFB split is noise (see _metric_fields)
 API_TIMEOUT_S = 3.0  # per-request cap on the tags/ps side-channel calls
 
-# The one sanctioned home-directory write in the whole suite: the runner keeps
-# Pi's models.json pointed at the proxy via pi.ensure_provider_entry, which is
-# additive-only (only the "eval-proxy" provider key is ever touched) and
-# covered by tests against tmp files. Nothing else under ~ is ever written.
-PI_MODELS_JSON = Path("~/.pi/agent/models.json").expanduser()
-
-
-def _fetch_json(url: str):
-    with urllib.request.urlopen(url, timeout=API_TIMEOUT_S) as resp:
-        return json.load(resp)
-
 
 def _digest_map(upstream: str) -> dict[str, str]:
     """name -> digest from GET /api/tags, fetched once per invocation.
@@ -79,7 +66,7 @@ def _digest_map(upstream: str) -> dict[str, str]:
     must never fail the sweep, because cloud-only sweeps have no local Ollama.
     """
     try:
-        data = _fetch_json(upstream + "/api/tags")
+        data = ollamaapi.fetch_json(upstream + "/api/tags", timeout=API_TIMEOUT_S)
         return {
             m["name"]: m.get("digest", "")
             for m in data.get("models", [])
@@ -119,17 +106,19 @@ def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
         budget = mem_total * 0.75
         resident = {
             m["name"]: int(m.get("size_vram") or 0)
-            for m in _fetch_json(upstream + "/api/ps").get("models", [])
+            for m in ollamaapi.fetch_json(
+                upstream + "/api/ps", timeout=API_TIMEOUT_S).get("models", [])
         }
         sizes = {
             m["name"]: int(m.get("size") or 0)
-            for m in _fetch_json(upstream + "/api/tags").get("models", [])
+            for m in ollamaapi.fetch_json(
+                upstream + "/api/tags", timeout=API_TIMEOUT_S).get("models", [])
         }
         for tag in local_tags:
             need = sizes.get(tag) or sizes.get(tag + ":latest") or 0
             # Residents that are NOT this model keep occupying the budget.
             others = sum(v for name, v in resident.items()
-                         if not _tag_matches(name, tag))
+                         if not ollamaapi.tag_matches(name, tag))
             if need and others and need + others > budget:
                 print(
                     f"warning: {tag} (~{need / 1024**3:.1f} GB) + resident "
@@ -144,20 +133,6 @@ def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
                     file=sys.stderr)
     except Exception:
         pass
-
-
-def _tag_matches(ps_name: str, tag: str) -> bool:
-    """Fuzzy tag match for /api/ps rows: prefix either way, or same base name.
-
-    Ollama's ps listing may carry a more (or less) qualified spelling of the
-    tag than the registry does ("qwen3:8b" vs "qwen3:8b-q4_K_M"), so an exact
-    == would silently drop memory readings.
-    """
-    return (
-        ps_name.startswith(tag)
-        or tag.startswith(ps_name)
-        or ps_name.split(":")[0] == tag.split(":")[0]
-    )
 
 
 class _MemoryPoller:
@@ -198,32 +173,14 @@ class _MemoryPoller:
 
     def _poll_once(self) -> None:
         try:
-            data = _fetch_json(self._upstream + "/api/ps")
+            data = ollamaapi.fetch_json(
+                self._upstream + "/api/ps", timeout=API_TIMEOUT_S
+            )
         except Exception:
             return  # unreachable is not an error; just no reading this tick
-        for m in data.get("models", []):
-            if not isinstance(m, dict):
-                continue
-            name = m.get("name") or m.get("model") or ""
-            if not _tag_matches(name, self._model_tag):
-                continue
-            size = m.get("size_vram")
-            if isinstance(size, (int, float)):
-                self._peak_bytes = max(self._peak_bytes or 0, size)
-
-
-def _kill_process_group(proc: subprocess.Popen) -> None:
-    """SIGKILL the harness's whole session/group, then reap it.
-
-    start_new_session=True made proc a session leader (pgid == pid), so any
-    children the agent spawned die with it — no orphan editors or shells
-    left running after a timeout.
-    """
-    try:
-        os.killpg(os.getpgid(proc.pid), 9)  # SIGKILL
-    except ProcessLookupError:
-        pass  # already gone
-    proc.wait()
+        size = ollamaapi.size_vram_for_tag(data, self._model_tag)
+        if size is not None:
+            self._peak_bytes = max(self._peak_bytes or 0, size)
 
 
 def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float) -> tuple[str, str]:
@@ -252,7 +209,7 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float) -> tupl
         try:
             proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            _kill_process_group(proc)
+            grading.kill_process_group(proc)
             return "timeout", ""
     return "ok", ""
 
@@ -359,6 +316,9 @@ def run(
     tasks_dir = Path(tasks_dir) if tasks_dir else TASKS_DIR
     results_path = Path(results_path) if results_path else RESULTS_PATH
 
+    # Preflight validation, BEFORE the proxy starts and before any row is
+    # written: a config typo must never become status=error rows in the
+    # append-only log.
     try:
         registry = config.load_models(models_toml)
         packs = config.discover_packs(tasks_dir)
@@ -366,6 +326,12 @@ def run(
             if name not in registry:
                 raise config.ConfigError(
                     f"unknown model {name!r}; valid models: {', '.join(sorted(registry))}"
+                )
+        for name in harnesses:
+            if name not in config.HARNESSES:
+                raise config.ConfigError(
+                    f"unknown harness {name!r}; valid harnesses: "
+                    f"{', '.join(sorted(config.HARNESSES))}"
                 )
         if pack not in packs:
             raise config.ConfigError(
@@ -394,7 +360,6 @@ def run(
 
     proxy = LoggingProxy(PROXY_UPSTREAM, PROXY_PORT)
     proxy.start()
-    pi_tags_ensured: set[str] = set()
     try:
         for i, (model_name, harness_name, task_obj, rep) in enumerate(cells, start=1):
             entry = registry[model_name]
@@ -403,7 +368,7 @@ def run(
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "model_tag": entry.tag,
                 "model_digest": _lookup_digest(digests, entry.tag),
-                "backend_type": "local" if entry.backend == "local" else "cloud",
+                "backend_type": entry.backend_type,
                 "backend_name": entry.backend,
                 "harness": harness_name,
                 "task_pack": pack_info.id,
@@ -420,16 +385,12 @@ def run(
                 adapter = get_adapter(harness_name)
                 row["harness_version"] = adapter.version()
 
-                # Pi-only glue (see PI_MODELS_JSON comment above): make sure
-                # the eval-proxy provider entry exists and lists this tag,
-                # once per tag per sweep. Additive-only by contract.
-                if (
-                    harness_name == "pi"
-                    and hasattr(adapter, "ensure_provider_entry")
-                    and entry.tag not in pi_tags_ensured
-                ):
-                    adapter.ensure_provider_entry(PI_MODELS_JSON, proxy_url, entry.tag)
-                    pi_tags_ensured.add(entry.tag)
+                # Optional adapter hook (see the harnesses contract): setup a
+                # harness needs before its first run, e.g. Pi's models.json
+                # provider entry. Duck-typed — most adapters have no hook.
+                prep = getattr(adapter, "prepare", None)
+                if prep:
+                    prep(entry, proxy_url)
 
                 ws = workspace.create(task_obj)
                 proxy.metrics.reset()
@@ -446,7 +407,8 @@ def run(
                 finally:
                     peak_mb = poller.stop() if poller else None
 
-                row.update(_metric_fields(proxy.metrics.snapshot()))
+                snap = proxy.metrics.snapshot()
+                row.update(_metric_fields(snap))
                 if peak_mb is not None:
                     row["peak_memory_mb"] = peak_mb
                 row["cost_usd"] = _compute_cost(
@@ -462,8 +424,18 @@ def run(
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason
                 kept = workspace.cleanup(ws, verdict.status == "pass")
+                notes_parts = []
                 if kept is not None:
-                    row["notes"] = str(kept)
+                    notes_parts.append(str(kept))
+                if snap.get("errored_calls"):
+                    # Upstream errors the proxy saw don't fail a row on their
+                    # own (the grade already decided that), but they belong in
+                    # the post-mortem trail.
+                    notes_parts.append(
+                        f"proxy: {snap['errored_calls']} call(s) errored"
+                    )
+                if notes_parts:
+                    row["notes"] = "; ".join(notes_parts)
             except Exception as exc:
                 # R12 containment: any unexpected exception is this cell's
                 # problem, never the sweep's. The workspace (if one exists)

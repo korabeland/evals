@@ -27,10 +27,10 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
-import urllib.request
-from datetime import datetime, timezone
 
+import ollamaapi
 import resultslog
+from benches import base_row
 
 DEFAULT_UPSTREAM = "http://127.0.0.1:11434"
 POST_TIMEOUT_S = 120.0
@@ -261,15 +261,6 @@ def check_response(text: str, expected: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
-def _post_json(url: str, payload: dict) -> dict:
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json"}
-    )
-    with urllib.request.urlopen(req, timeout=POST_TIMEOUT_S) as resp:
-        return json.load(resp)
-
-
 def _token_fields(resp: dict) -> dict:
     """Native /api/chat also returns prompt_eval_count/eval_count on a
     non-streaming response; capture them when present, blank otherwise."""
@@ -288,26 +279,6 @@ def _token_fields(resp: dict) -> dict:
     return fields
 
 
-def _base_row(entry, run_id: str, commit: str, condition: str) -> dict:
-    return {
-        "run_id": run_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "model_tag": entry.tag,
-        "backend_type": "local" if entry.backend == "local" else "cloud",
-        "backend_name": entry.backend,
-        "harness": "direct",
-        "task_pack": "benches",
-        "task_pack_version": "1",
-        "task": "tool",
-        "repetition_index": 0,
-        "context_length": entry.context_length,
-        "temperature": entry.temperature,
-        "thinking": entry.thinking,
-        "suite_commit": commit,
-        "condition": condition,
-    }
-
-
 def run(entry, results_path, upstream: str = DEFAULT_UPSTREAM) -> int:
     """Run the tool-reasoning bench for one model across TOOL_ITEMS.
 
@@ -318,7 +289,8 @@ def run(entry, results_path, upstream: str = DEFAULT_UPSTREAM) -> int:
     commit = resultslog.suite_commit()
 
     for item in TOOL_ITEMS:
-        row = _base_row(entry, run_id, commit, condition=f"item={item['id']}")
+        row = base_row(entry, run_id, commit, task="tool",
+                       condition=f"item={item['id']}")
         try:
             payload = {
                 "model": entry.tag,
@@ -326,7 +298,9 @@ def run(entry, results_path, upstream: str = DEFAULT_UPSTREAM) -> int:
                 "stream": False,
                 "options": {"temperature": 0},
             }
-            resp = _post_json(upstream + "/api/chat", payload)
+            resp = ollamaapi.post_json(
+                upstream + "/api/chat", payload, timeout=POST_TIMEOUT_S
+            )
             text = resp.get("message", {}).get("content", "")
             row.update(_token_fields(resp))
 

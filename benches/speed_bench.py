@@ -20,12 +20,11 @@ just at bench granularity instead of matrix-cell granularity.
 
 from __future__ import annotations
 
-import json
 import urllib.error
-import urllib.request
-from datetime import datetime, timezone
 
+import ollamaapi
 import resultslog
+from benches import base_row
 
 DEFAULT_UPSTREAM = "http://127.0.0.1:11434"
 DEFAULT_PROMPT_SIZES = (128, 512, 2048)
@@ -56,47 +55,17 @@ def _synthetic_prompt(n_tokens: int) -> str:
     return " ".join(words)
 
 
-def _post_json(url: str, payload: dict) -> dict:
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json"}
-    )
-    with urllib.request.urlopen(req, timeout=POST_TIMEOUT_S) as resp:
-        return json.load(resp)
-
-
-def _fetch_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=GET_TIMEOUT_S) as resp:
-        return json.load(resp)
-
-
-def _tag_matches(ps_name: str, tag: str) -> bool:
-    """Fuzzy tag match for /api/ps rows (same idea as runner.py's matcher,
-    copied locally rather than imported so benches never depend on runner)."""
-    return (
-        ps_name.startswith(tag)
-        or tag.startswith(ps_name)
-        or ps_name.split(":")[0] == tag.split(":")[0]
-    )
-
-
 def _peak_memory_mb(upstream: str, tag: str) -> int | None:
     """Best-effort GET /api/ps right after the call. Never raises — a memory
     reading that can't be taken doesn't invalidate a completed measurement."""
     try:
-        data = _fetch_json(upstream + "/api/ps")
+        data = ollamaapi.fetch_json(upstream + "/api/ps", timeout=GET_TIMEOUT_S)
     except Exception:
         return None
-    for m in data.get("models", []):
-        if not isinstance(m, dict):
-            continue
-        name = m.get("name") or m.get("model") or ""
-        if not _tag_matches(name, tag):
-            continue
-        size = m.get("size_vram")
-        if isinstance(size, (int, float)):
-            return int(size / (1024 * 1024))
-    return None
+    size = ollamaapi.size_vram_for_tag(data, tag)
+    if size is None:
+        return None
+    return int(size / (1024 * 1024))
 
 
 def _speed_fields(resp: dict) -> dict:
@@ -131,26 +100,6 @@ def _speed_fields(resp: dict) -> dict:
     return fields
 
 
-def _base_row(entry, run_id: str, commit: str, condition: str) -> dict:
-    return {
-        "run_id": run_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "model_tag": entry.tag,
-        "backend_type": "local" if entry.backend == "local" else "cloud",
-        "backend_name": entry.backend,
-        "harness": "direct",
-        "task_pack": "benches",
-        "task_pack_version": "1",
-        "task": "speed",
-        "repetition_index": 0,
-        "context_length": entry.context_length,
-        "temperature": entry.temperature,
-        "thinking": entry.thinking,
-        "suite_commit": commit,
-        "condition": condition,
-    }
-
-
 def run(
     entry,
     results_path,
@@ -168,7 +117,8 @@ def run(
     commit = resultslog.suite_commit()
 
     for n in prompt_sizes:
-        row = _base_row(entry, run_id, commit, condition=f"prompt_size={n}")
+        row = base_row(entry, run_id, commit, task="speed",
+                       condition=f"prompt_size={n}")
         try:
             payload = {
                 "model": entry.tag,
@@ -176,7 +126,9 @@ def run(
                 "stream": False,
                 "options": {"num_predict": NUM_PREDICT},
             }
-            resp = _post_json(upstream + "/api/generate", payload)
+            resp = ollamaapi.post_json(
+                upstream + "/api/generate", payload, timeout=POST_TIMEOUT_S
+            )
             row.update(_speed_fields(resp))
             row["peak_memory_mb"] = _peak_memory_mb(upstream, entry.tag)
             row["status"] = "pass"

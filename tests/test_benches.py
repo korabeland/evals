@@ -1,7 +1,7 @@
 """Tests for the direct-call benchmarks (unit U9) — no network.
 
-speed_bench and tool_bench each get their HTTP helper (_post_json /
-_fetch_json) monkeypatched with fixed responses so rows are deterministic.
+The shared HTTP helpers (ollamaapi.post_json / ollamaapi.fetch_json) get
+monkeypatched with fixed responses so rows are deterministic.
 check_response fixtures pin the grading contract (fenced JSON accepted,
 numeric 5 == 5.0, everything else rejected) independent of any HTTP call.
 """
@@ -12,6 +12,7 @@ import pytest
 
 import cli
 import config
+import ollamaapi
 import resultslog
 from benches import speed_bench, tool_bench
 
@@ -125,7 +126,7 @@ def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
     entry = make_entry()
     results_path = tmp_path / "results.csv"
 
-    def fake_post(url, payload):
+    def fake_post(url, payload, timeout=None):
         assert url == speed_bench.DEFAULT_UPSTREAM + "/api/generate"
         assert payload["model"] == "toy-model:latest"
         assert payload["stream"] is False
@@ -141,14 +142,14 @@ def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
             "total_duration": n * 1_000_000 + 128 * 2_000_000 + 500_000,
         }
 
-    def fake_fetch(url):
+    def fake_fetch(url, timeout=None):
         assert url == speed_bench.DEFAULT_UPSTREAM + "/api/ps"
         return {
             "models": [{"name": "toy-model:latest", "size_vram": 4 * 1024 * 1024 * 1024}]
         }
 
-    monkeypatch.setattr(speed_bench, "_post_json", fake_post)
-    monkeypatch.setattr(speed_bench, "_fetch_json", fake_fetch)
+    monkeypatch.setattr(ollamaapi, "post_json", fake_post)
+    monkeypatch.setattr(ollamaapi, "fetch_json", fake_fetch)
 
     assert speed_bench.run(entry, results_path, prompt_sizes=(128, 512)) == 0
 
@@ -182,7 +183,7 @@ def test_speed_bench_error_row_on_one_size_continues_to_next(tmp_path, monkeypat
     entry = make_entry()
     results_path = tmp_path / "results.csv"
 
-    def fake_post(url, payload):
+    def fake_post(url, payload, timeout=None):
         n = len(payload["prompt"].split())
         if n == 512:
             raise ConnectionError("connection refused")
@@ -194,11 +195,11 @@ def test_speed_bench_error_row_on_one_size_continues_to_next(tmp_path, monkeypat
             "total_duration": 999_000_000,
         }
 
-    def fake_fetch(url):
+    def fake_fetch(url, timeout=None):
         return {"models": [{"name": "toy-model:latest", "size_vram": 1024 * 1024}]}
 
-    monkeypatch.setattr(speed_bench, "_post_json", fake_post)
-    monkeypatch.setattr(speed_bench, "_fetch_json", fake_fetch)
+    monkeypatch.setattr(ollamaapi, "post_json", fake_post)
+    monkeypatch.setattr(ollamaapi, "fetch_json", fake_fetch)
 
     assert speed_bench.run(entry, results_path, prompt_sizes=(128, 512, 2048)) == 0
 
@@ -235,7 +236,7 @@ def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
     for item in items[3:]:
         responses[item["id"]] = json.dumps(item["expected"])  # keep the run clean
 
-    def fake_post(url, payload):
+    def fake_post(url, payload, timeout=None):
         assert url == tool_bench.DEFAULT_UPSTREAM + "/api/chat"
         assert payload["model"] == "toy-model:latest"
         assert payload["stream"] is False
@@ -250,7 +251,7 @@ def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
                 }
         raise AssertionError("prompt did not match any known tool item")
 
-    monkeypatch.setattr(tool_bench, "_post_json", fake_post)
+    monkeypatch.setattr(ollamaapi, "post_json", fake_post)
 
     assert tool_bench.run(entry, results_path) == 0
 
@@ -274,7 +275,7 @@ def test_tool_bench_error_row_on_transport_exception_continues(tmp_path, monkeyp
     items = tool_bench.TOOL_ITEMS
     first_id = items[0]["id"]
 
-    def fake_post(url, payload):
+    def fake_post(url, payload, timeout=None):
         content = payload["messages"][0]["content"]
         if items[0]["tool"]["name"] in content:
             raise ConnectionError("connection refused")
@@ -288,7 +289,7 @@ def test_tool_bench_error_row_on_transport_exception_continues(tmp_path, monkeyp
                 }
         raise AssertionError("prompt did not match any known tool item")
 
-    monkeypatch.setattr(tool_bench, "_post_json", fake_post)
+    monkeypatch.setattr(ollamaapi, "post_json", fake_post)
 
     assert tool_bench.run(entry, results_path) == 0
 

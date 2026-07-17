@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import sys
 from collections import defaultdict
+from pathlib import Path
 from typing import IO
 
 import resultslog
 
-DEFAULT_LOG_PATH = "results.csv"
+DEFAULT_LOG_PATH = resultslog.DEFAULT_PATH
 
 # Column widths for the fixed-width text table.
 _COL_WIDTHS = {
@@ -180,7 +181,7 @@ def run(
     pack: str | None = None,
     since: str | None = None,
     until: str | None = None,
-    path: str = DEFAULT_LOG_PATH,
+    path: str | Path = DEFAULT_LOG_PATH,
     out: IO[str] | None = None,
 ) -> int:
     """Print the comparison table for the given filters. Returns an exit code."""

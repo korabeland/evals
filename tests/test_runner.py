@@ -22,6 +22,7 @@ import types
 import pytest
 
 import config
+import ollamaapi
 import resultslog
 import runner
 import workspace
@@ -137,13 +138,18 @@ def rig(tmp_path, monkeypatch):
     adapters = {}
     monkeypatch.setattr(runner, "get_adapter", lambda name: adapters[name])
     monkeypatch.setattr(runner, "LoggingProxy", StubProxy)
+    # Preflight validation reads config.HARNESSES; the fake harness names
+    # only exist in the rig's adapter registry, so that registry doubles as
+    # the valid-names set for the duration of a test.
+    monkeypatch.setattr(config, "HARNESSES", adapters)
     # Nothing listens on port 9 — connection refused instantly, so the
     # digest fetch and memory poller exercise their tolerate-unreachable
     # paths without slowing the tests down.
     monkeypatch.setattr(runner, "PROXY_UPSTREAM", "http://127.0.0.1:9")
-    # Belt and suspenders: even if a fake adapter grew the pi hook, the
-    # runner must never touch the real ~/.pi during tests.
-    monkeypatch.setattr(runner, "PI_MODELS_JSON", tmp_path / "guard-models.json")
+    # Belt and suspenders: even if a fake adapter grew the pi prepare hook,
+    # the suite must never touch the real ~/.pi during tests.
+    monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "guard-models.json")
+    monkeypatch.setattr(pi, "_ensured", set())
 
     created = []
     real_create = workspace.create
@@ -447,12 +453,81 @@ def test_ensure_provider_entry_creates_missing_file(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# The duck-typed prepare hook
+# ---------------------------------------------------------------------------
+
+
+def test_prepare_hook_called_when_defined_and_optional_otherwise(rig):
+    script = write_script(
+        rig.tmp_path, "pass_script.py",
+        'open("output.txt", "w").write("READY")\n',
+    )
+    calls = []
+    prep_adapter = fake_adapter(script)
+    prep_adapter.prepare = lambda entry, proxy_url: calls.append(
+        (entry.tag, proxy_url)
+    )
+    rig.adapters["fake-prep"] = prep_adapter
+    rig.adapters["fake-plain"] = fake_adapter(script)  # no prepare attr — fine
+
+    assert run_rig(rig, ["fake-prep", "fake-plain"]) == 0
+
+    assert calls == [
+        ("toy-model:latest", f"http://127.0.0.1:{runner.PROXY_PORT}")
+    ]
+    rows = resultslog.read(rig.results_path)
+    assert [r["status"] for r in rows] == ["pass", "pass"]
+
+
+def test_pi_prepare_dedups_per_tag(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "models.json")
+    monkeypatch.setattr(pi, "_ensured", set())
+    monkeypatch.setattr(
+        pi, "ensure_provider_entry", lambda path, url, tag: calls.append(tag)
+    )
+    entry = config.ModelEntry(name="m", tag="m:latest", backend="local")
+
+    pi.prepare(entry, PROXY_URL)
+    pi.prepare(entry, PROXY_URL)  # repeat cell for the same tag — skipped
+
+    assert calls == ["m:latest"]
+
+
+# ---------------------------------------------------------------------------
+# Preflight validation: a config typo never reaches the append-only log
+# ---------------------------------------------------------------------------
+
+
+def test_unknown_harness_is_config_error_before_any_row(tmp_path, capsys):
+    tasks_dir = make_pack(tmp_path)
+    models_toml = make_models_toml(tmp_path)
+    results_path = tmp_path / "results.csv"
+
+    rc = runner.run(
+        models=["toy-model"],
+        harnesses=["nope"],
+        pack="toy-pack",
+        models_toml=models_toml,
+        tasks_dir=tasks_dir,
+        results_path=results_path,
+    )
+
+    assert rc == 1
+    assert not results_path.exists()  # no error rows written
+    err = capsys.readouterr().err
+    assert "nope" in err
+    for harness_name in config.HARNESSES:
+        assert harness_name in err
+
+
+# ---------------------------------------------------------------------------
 # Memory preflight: warn when a model won't fit beside pinned residents
 # ---------------------------------------------------------------------------
 
 def test_memory_preflight_warns_when_model_wont_fit(monkeypatch, capsys):
     """Big model + ~30 GB of pinned residents on a 48 GB machine -> warning."""
-    def fake_fetch(url):
+    def fake_fetch(url, timeout=None):
         if url.endswith("/api/ps"):
             return {"models": [
                 {"name": "pinned-a:latest", "size_vram": 22 * 1024**3},
@@ -460,29 +535,29 @@ def test_memory_preflight_warns_when_model_wont_fit(monkeypatch, capsys):
             ]}
         return {"models": [{"name": "big-model:latest", "size": 17 * 1024**3}]}
 
-    monkeypatch.setattr(runner, "_fetch_json", fake_fetch)
+    monkeypatch.setattr(ollamaapi, "fetch_json", fake_fetch)
     runner._memory_preflight("http://x", ["big-model"])
     err = capsys.readouterr().err
     assert "warning:" in err and "big-model" in err and "model_release.py" in err
 
 
 def test_memory_preflight_quiet_when_model_fits(monkeypatch, capsys):
-    def fake_fetch(url):
+    def fake_fetch(url, timeout=None):
         if url.endswith("/api/ps"):
             return {"models": [
                 {"name": "pinned-a:latest", "size_vram": 22 * 1024**3}]}
         return {"models": [{"name": "small:latest", "size": 2 * 1024**3}]}
 
-    monkeypatch.setattr(runner, "_fetch_json", fake_fetch)
+    monkeypatch.setattr(ollamaapi, "fetch_json", fake_fetch)
     runner._memory_preflight("http://x", ["small"])
     assert capsys.readouterr().err == ""
 
 
 def test_memory_preflight_silent_on_lookup_failure(monkeypatch, capsys):
-    def boom(url):
+    def boom(url, timeout=None):
         raise OSError("ollama down")
 
-    monkeypatch.setattr(runner, "_fetch_json", boom)
+    monkeypatch.setattr(ollamaapi, "fetch_json", boom)
     runner._memory_preflight("http://x", ["anything"])  # must not raise
     assert capsys.readouterr().err == ""
 

@@ -1,0 +1,323 @@
+"""Tests for proxy.py (unit U4) against a stub upstream.
+
+The stub is deliberately honest about framing: streamed responses are written
+with REAL chunked transfer-encoding on the wire (hex length / CRLF / data /
+CRLF, terminal 0-chunk), so the proxy's de-chunk -> re-chunk path is what's
+actually exercised — not a Content-Length shortcut a real Ollama never takes.
+
+Every client call carries a timeout so a framing bug fails the test instead
+of hanging it.
+"""
+
+import contextlib
+import http.client
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Flat layout: proxy.py lives at the repo root, one level up from tests/.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from proxy import LoggingProxy  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Helpers: free ports, stub upstream, proxy lifecycle, test client
+# ---------------------------------------------------------------------------
+
+def free_port():
+    """Ephemeral port via bind-0; freed immediately, reused by the caller."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def chunked_responder(pieces, content_type="application/x-ndjson",
+                      delay_before_body=0.0):
+    """Responder that streams `pieces` with hand-written chunked framing."""
+    def respond(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        if delay_before_body:
+            time.sleep(delay_before_body)  # simulate prefill before token 1
+        for piece in pieces:
+            handler.wfile.write(f"{len(piece):X}\r\n".encode("ascii"))
+            handler.wfile.write(piece)
+            handler.wfile.write(b"\r\n")
+            handler.wfile.flush()
+        handler.wfile.write(b"0\r\n\r\n")
+        handler.wfile.flush()
+    return respond
+
+
+def content_length_responder(body, content_type="application/json"):
+    """Responder for the non-streaming shape: plain Content-Length body."""
+    def respond(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    return respond
+
+
+@contextlib.contextmanager
+def stub_upstream(responder):
+    """Canned-response upstream on an ephemeral port.
+
+    Yields (port, received): `received` collects one dict per request —
+    method, path, headers, raw body — so tests can assert what the proxy
+    actually sent upstream.
+    """
+    received = []
+
+    class StubHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format, *args):
+            pass
+
+        def _serve(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            received.append({
+                "method": self.command,
+                "path": self.path,
+                "headers": dict(self.headers),
+                "body": body,
+            })
+            responder(self)
+
+        do_GET = _serve
+        do_POST = _serve
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1], received
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextlib.contextmanager
+def proxy_for(upstream_port, extra_headers=None):
+    proxy = LoggingProxy(f"http://127.0.0.1:{upstream_port}", free_port(),
+                         extra_headers=extra_headers)
+    proxy.start()
+    try:
+        yield proxy
+    finally:
+        proxy.stop()
+
+
+def call(proxy, method="POST", path="/api/chat",
+         body=b'{"model":"m","messages":[]}', headers=None, timeout=5):
+    """One request through the proxy; http.client de-chunks the reply body."""
+    conn = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=timeout)
+    try:
+        conn.request(method, path, body=body,
+                     headers=headers if headers is not None
+                     else {"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+# Canned native /api/chat NDJSON stream; final done=true line carries counts.
+NDJSON_LINES = [
+    b'{"model":"m","message":{"role":"assistant","content":"He"},"done":false}\n',
+    b'{"model":"m","message":{"role":"assistant","content":"llo"},"done":false}\n',
+    b'{"model":"m","done":true,"prompt_eval_count":11,"eval_count":42}\n',
+]
+NDJSON_BODY = b"".join(NDJSON_LINES)
+
+
+# ---------------------------------------------------------------------------
+# 1. Chunked native NDJSON stream: byte-identical body, counts accumulate
+# ---------------------------------------------------------------------------
+
+def test_native_ndjson_chunked_stream():
+    with stub_upstream(chunked_responder(NDJSON_LINES)) as (port, _):
+        with proxy_for(port) as proxy:
+            status, body = call(proxy, path="/api/chat")
+            assert status == 200
+            assert body == NDJSON_BODY  # byte-identical payload
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 1
+            assert snap["prompt_tokens"] == 11
+            assert snap["completion_tokens"] == 42
+            assert snap["errored_calls"] == 0
+            assert snap["wall_time_s"] > 0
+
+
+# ---------------------------------------------------------------------------
+# 2. /v1 SSE stream with a usage chunk
+# ---------------------------------------------------------------------------
+
+def test_v1_sse_stream():
+    sse = [
+        b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n',
+        b'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":9}}\n\n',
+        b'data: [DONE]\n\n',
+    ]
+    with stub_upstream(chunked_responder(sse, content_type="text/event-stream")) \
+            as (port, _):
+        with proxy_for(port) as proxy:
+            status, body = call(proxy, path="/v1/chat/completions")
+            assert status == 200
+            assert body == b"".join(sse)  # byte-identical payload
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 1
+            assert snap["prompt_tokens"] == 7
+            assert snap["completion_tokens"] == 9
+
+
+# ---------------------------------------------------------------------------
+# 3. Two sequential calls sum; reset() zeroes; snapshot() is a real copy
+# ---------------------------------------------------------------------------
+
+def test_accumulation_reset_and_snapshot():
+    with stub_upstream(chunked_responder(NDJSON_LINES)) as (port, _):
+        with proxy_for(port) as proxy:
+            call(proxy)
+            call(proxy)
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 2
+            assert snap["prompt_tokens"] == 22
+            assert snap["completion_tokens"] == 84
+            assert len(snap["first_token_latencies"]) == 2
+            assert snap["wall_time_s"] > 0
+
+            proxy.metrics.reset()
+            after = proxy.metrics.snapshot()
+            assert after["calls"] == 0
+            assert after["prompt_tokens"] == 0
+            assert after["completion_tokens"] == 0
+            assert after["wall_time_s"] == 0.0
+            assert after["first_token_latencies"] == []
+            assert after["errored_calls"] == 0
+
+            # The earlier snapshot must hold its pre-reset values — a copy,
+            # not a live view of the accumulator.
+            assert snap["calls"] == 2
+            assert snap["prompt_tokens"] == 22
+            assert len(snap["first_token_latencies"]) == 2
+
+
+# ---------------------------------------------------------------------------
+# 4. No-usage response (/api/tags): forwarded intact, nothing recorded
+# ---------------------------------------------------------------------------
+
+def test_no_usage_response_forwarded_and_not_recorded():
+    tags = b'{"models":[{"name":"qwen3:8b"},{"name":"llama3:8b"}]}'
+    with stub_upstream(chunked_responder([tags])) as (port, _):
+        with proxy_for(port) as proxy:
+            status, body = call(proxy, method="GET", path="/api/tags",
+                                body=None, headers={})
+            assert status == 200
+            assert body == tags
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 0
+            assert snap["prompt_tokens"] == 0
+            assert snap["completion_tokens"] == 0
+            assert snap["wall_time_s"] == 0.0
+            assert snap["first_token_latencies"] == []
+            assert snap["errored_calls"] == 0
+
+
+# ---------------------------------------------------------------------------
+# 5. Upstream refused: 502 to the client, errored_calls, proxy survives
+# ---------------------------------------------------------------------------
+
+def test_upstream_refused_gives_502_and_proxy_survives():
+    dead_port = free_port()  # nothing is listening here
+    with proxy_for(dead_port) as proxy:
+        status, body = call(proxy)
+        assert status == 502
+        assert b"upstream" in body
+        assert proxy.metrics.snapshot()["errored_calls"] == 1
+        assert proxy.metrics.snapshot()["calls"] == 0
+
+        # The proxy must still be serving: a subsequent request gets a clean
+        # answer (another 502 — upstream is still dead — not a hang or reset).
+        status2, _ = call(proxy)
+        assert status2 == 502
+        assert proxy.metrics.snapshot()["errored_calls"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 6. POST body + Host forwarding (and extra_headers merge)
+# ---------------------------------------------------------------------------
+
+def test_post_body_and_host_forwarded_upstream():
+    payload = json.dumps(
+        {"model": "qwen3:8b", "messages": [{"role": "user", "content": "hi"}]}
+    ).encode("utf-8")
+    with stub_upstream(chunked_responder([b'{"ok":true}'])) as (port, received):
+        with proxy_for(port, extra_headers={"Authorization": "Bearer t0k"}) \
+                as proxy:
+            status, _ = call(proxy, path="/api/chat", body=payload)
+            assert status == 200
+    req = received[0]
+    assert req["method"] == "POST"
+    assert req["path"] == "/api/chat"
+    assert req["body"] == payload  # exact bytes, unmodified
+    # Host must name the upstream, not the proxy the client dialed.
+    assert req["headers"]["Host"] == f"127.0.0.1:{port}"
+    # Content-Length re-derived from the actual body.
+    assert req["headers"]["Content-Length"] == str(len(payload))
+    # extra_headers (future cloud auth) merged into the upstream request.
+    assert req["headers"]["Authorization"] == "Bearer t0k"
+
+
+# ---------------------------------------------------------------------------
+# 7. TTFB recorded: upstream stalls 150ms before the first body byte
+# ---------------------------------------------------------------------------
+
+def test_ttfb_recorded_for_streamed_call():
+    lines = [
+        b'{"done":false}\n',
+        b'{"done":true,"prompt_eval_count":1,"eval_count":2}\n',
+    ]
+    responder = chunked_responder(lines, delay_before_body=0.15)
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            status, body = call(proxy, path="/api/chat")
+            assert status == 200
+            assert body == b"".join(lines)
+            snap = proxy.metrics.snapshot()
+            assert len(snap["first_token_latencies"]) == 1
+            assert snap["first_token_latencies"][0] >= 0.1
+
+
+# ---------------------------------------------------------------------------
+# 8. Non-streaming single JSON body (shape c): Content-Length upstream,
+#    counts still extracted, body still byte-identical after re-framing
+# ---------------------------------------------------------------------------
+
+def test_non_streaming_json_body():
+    doc = json.dumps({
+        "model": "m",
+        "response": "hello",
+        "done": True,
+        "prompt_eval_count": 5,
+        "eval_count": 13,
+    }).encode("utf-8")
+    with stub_upstream(content_length_responder(doc)) as (port, _):
+        with proxy_for(port) as proxy:
+            status, body = call(proxy, path="/api/generate")
+            assert status == 200
+            assert body == doc
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 1
+            assert snap["prompt_tokens"] == 5
+            assert snap["completion_tokens"] == 13

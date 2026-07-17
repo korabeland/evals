@@ -1,0 +1,371 @@
+"""Logging proxy in front of Ollama — the harness-neutral metrics tap (unit U4).
+
+Every harness is pointed at this proxy via its base-URL/host config; the proxy
+forwards each HTTP call to the real Ollama (local or cloud) untouched, and on
+the way through records token counts and timing into a run-scoped accumulator.
+The harnesses never know it exists, so metric capture can't be broken by a
+harness changing its output format.
+
+The one genuinely tricky part is transport framing. Ollama streams responses
+with `Transfer-Encoding: chunked`, and Python's http.client TRANSPARENTLY
+DE-CHUNKS the body as we read it. That means the bytes we hold are the decoded
+payload, not what was on the wire — so echoing the upstream's framing headers
+(Transfer-Encoding / Content-Length) over a decoded body would make the
+harness's HTTP client misparse or hang mid-run. The rule throughout this file:
+the BODY passes through byte-identical, but the FRAMING is always re-emitted
+fresh (we declare our own chunked encoding and write the chunk framing
+ourselves). Metrics come from parsing a tee'd copy after the stream ends —
+we never rewrite or even inspect the payload on the hot path.
+
+Stdlib only. Runs execute sequentially (an origin decision), so per-run
+attribution is just "reset the accumulator at run start, snapshot at run end".
+"""
+
+import errno
+import http.client
+import json
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Hop-by-hop headers describe one TCP connection's transport, not the message,
+# so they must never be copied across the proxy boundary in either direction.
+# Transfer-Encoding / Content-Length are the load-bearing ones (see module
+# docstring); Host is in the set because the upstream must see its OWN name —
+# a copied client Host breaks TLS SNI/routing toward ollama.com (we set a
+# fresh Host from the upstream URL instead).
+_HOP_BY_HOP = frozenset({
+    "transfer-encoding",
+    "content-length",
+    "connection",
+    "keep-alive",
+    "proxy-authorization",
+    "proxy-authenticate",
+    "te",
+    "trailer",
+    "upgrade",
+    "host",
+})
+
+
+class RunMetrics:
+    """Per-run sums across the many agentic calls in one harness run.
+
+    Handlers run on their own threads (ThreadingHTTPServer), so every mutation
+    and read happens with the lock held. `reset()` at run start, `snapshot()`
+    at run end — valid because runs are strictly sequential.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._zero()
+
+    def _zero(self):
+        # Callers hold the lock (or we're in __init__, before any thread
+        # can see us).
+        self.calls = 0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.wall_time_s = 0.0  # sum of per-call durations
+        self.first_token_latencies = []  # per-call TTFB, seconds
+        self.errored_calls = 0
+
+    def reset(self):
+        with self._lock:
+            self._zero()
+
+    def add_call(self, prompt_tokens, completion_tokens, wall_time_s, ttfb_s):
+        with self._lock:
+            self.calls += 1
+            self.prompt_tokens += prompt_tokens
+            self.completion_tokens += completion_tokens
+            self.wall_time_s += wall_time_s
+            if ttfb_s is not None:  # None only if the body was empty
+                self.first_token_latencies.append(ttfb_s)
+
+    def add_error(self):
+        with self._lock:
+            self.errored_calls += 1
+
+    def snapshot(self):
+        """Plain-dict copy of the current sums (list copied, not aliased)."""
+        with self._lock:
+            return {
+                "calls": self.calls,
+                "prompt_tokens": self.prompt_tokens,
+                "completion_tokens": self.completion_tokens,
+                "wall_time_s": self.wall_time_s,
+                "first_token_latencies": list(self.first_token_latencies),
+                "errored_calls": self.errored_calls,
+            }
+
+
+def _usage_from_obj(obj):
+    """Pull (prompt_tokens, completion_tokens) out of one decoded JSON object.
+
+    Handles both field styles Ollama speaks (verified live 2026-07-17):
+    native /api/* uses top-level prompt_eval_count/eval_count; the
+    OpenAI-compat /v1 path nests them under usage.{prompt,completion}_tokens.
+    Returns None if this object carries neither.
+    """
+    if not isinstance(obj, dict):
+        return None
+    if "prompt_eval_count" in obj or "eval_count" in obj:
+        return (int(obj.get("prompt_eval_count") or 0),
+                int(obj.get("eval_count") or 0))
+    usage = obj.get("usage")
+    if isinstance(usage, dict) and (
+            "prompt_tokens" in usage or "completion_tokens" in usage):
+        return (int(usage.get("prompt_tokens") or 0),
+                int(usage.get("completion_tokens") or 0))
+    return None
+
+
+def _extract_usage(body):
+    """Find token counts in a complete (tee'd) response body, or None.
+
+    Three shapes to cover:
+      (a) native NDJSON stream — one JSON object per line, the final
+          done=true line carries the counts. Last matching line wins.
+      (b) /v1 SSE stream — "data: {...}" lines, one chunk carries "usage".
+      (c) non-streaming single JSON body, either field style.
+
+    Responses with no usage anywhere (e.g. /api/tags) return None and are
+    simply not recorded. Parsing is best-effort by design: a parse miss must
+    never break the forwarding path.
+    """
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+    # Shape (c): the whole body is one JSON document.
+    try:
+        found = _usage_from_obj(json.loads(text))
+        if found is not None:
+            return found
+    except json.JSONDecodeError:
+        pass
+
+    # Shapes (a) and (b): scan line by line. SSE lines lose their "data:"
+    # prefix and the "[DONE]" sentinel is skipped; everything else is tried
+    # as JSON. The LAST line with counts wins (native streams repeat nothing,
+    # but "last" is the shape the final done=true summary line takes).
+    found = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("data:"):
+            line = line[len("data:"):].strip()
+        if not line or line == "[DONE]":
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        usage = _usage_from_obj(obj)
+        if usage is not None:
+            found = usage
+    return found
+
+
+class _ProxyHandler(BaseHTTPRequestHandler):
+    """Forwards one client request to the upstream and streams the reply back.
+
+    Reaches its LoggingProxy through self.server.proxy (attached in start()).
+    """
+
+    # Chunked transfer-encoding only exists in HTTP/1.1. Under the default
+    # HTTP/1.0 the client would ignore our chunk framing and read raw framing
+    # bytes as body until the connection closed.
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        # A log line per agentic call is pure stderr noise during a sweep.
+        pass
+
+    def _forward(self):
+        proxy = self.server.proxy
+
+        # ---- request side -------------------------------------------------
+        # Harness clients send bodies with Content-Length (never chunked),
+        # so reading exactly that many bytes is the whole story.
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+
+        # Rebuild headers for the upstream: end-to-end headers pass through,
+        # hop-by-hop are dropped (see _HOP_BY_HOP), then we set our own
+        # framing — Host names the upstream, Content-Length matches the body
+        # we actually hold. extra_headers merge last so future cloud auth
+        # (U10) can inject/override anything.
+        up_headers = {}
+        for name, value in self.headers.items():
+            if name.lower() not in _HOP_BY_HOP:
+                up_headers[name] = value
+        up_headers["Host"] = proxy.host_header
+        up_headers["Content-Length"] = str(len(body))
+        up_headers.update(proxy.extra_headers)
+
+        conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
+        start = time.monotonic()  # wall clock: request-sent -> body streamed
+        try:
+            conn.request(self.command, proxy.path_prefix + self.path,
+                         body=body or None, headers=up_headers)
+            resp = conn.getresponse()
+        except OSError:
+            # Upstream unreachable (refused, DNS, reset before headers).
+            # Tell the harness plainly; the handler thread itself survives
+            # and the next request gets a fresh chance.
+            conn.close()
+            proxy.metrics.add_error()
+            self._send_502()
+            return
+
+        # ---- response side (the load-bearing part) ------------------------
+        # http.client has ALREADY de-chunked resp for us, so we must not echo
+        # the upstream's framing headers. Forward status + end-to-end headers,
+        # then declare our own chunked encoding and write the framing
+        # ourselves, streaming each piece through as it arrives — no
+        # full-body buffering before the first client write, or the harness
+        # would see nothing until generation finished.
+        tee = bytearray()  # decoded-body copy for post-stream metric parsing
+        ttfb = None
+        try:
+            self.send_response(resp.status)
+            for name, value in resp.getheaders():
+                if name.lower() not in _HOP_BY_HOP:
+                    self.send_header(name, value)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+
+            while True:
+                chunk = resp.read(8192)
+                if not chunk:
+                    break
+                if ttfb is None:
+                    # First decoded body bytes = first token(s) on streamed
+                    # generation calls, so this approximates TTFT.
+                    ttfb = time.monotonic() - start
+                tee += chunk
+                # One wire chunk per upstream read: hex length, CRLF, data,
+                # CRLF. Flushed immediately so tokens reach the harness live.
+                self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
+                self.wfile.write(chunk)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+        except OSError:
+            # Upstream died mid-stream or the client hung up. Headers may
+            # already be on the wire, so a 502 is impossible — count the
+            # call as errored and drop this connection.
+            proxy.metrics.add_error()
+            self.close_connection = True
+            return
+        finally:
+            conn.close()
+
+        wall = time.monotonic() - start  # upstream body fully consumed
+
+        # Tee-parse and record BEFORE the terminal chunk goes out: the
+        # harness (and the runner's snapshot) treat read-complete as
+        # call-complete, and the client's read can't finish until the
+        # terminal chunk arrives — so recording first makes the ordering
+        # race-free. Only usage-bearing calls are recorded — a /api/tags
+        # or /v1/models probe is not a model call and must not dilute the
+        # calls/wall-time sums ("record nothing").
+        usage = _extract_usage(bytes(tee))
+        if usage is not None:
+            proxy.metrics.add_call(usage[0], usage[1], wall, ttfb)
+
+        try:
+            # Terminal zero-length chunk ends the chunked body.
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except OSError:
+            self.close_connection = True  # client gone; call already recorded
+
+    # Same forwarding path for every method a harness could plausibly use.
+    do_GET = _forward
+    do_POST = _forward
+    do_PUT = _forward
+    do_DELETE = _forward
+    do_PATCH = _forward
+    do_HEAD = _forward
+    do_OPTIONS = _forward
+
+    def _send_502(self):
+        msg = b"logging-proxy: upstream connection failed\n"
+        try:
+            self.send_response(502)
+            self.send_header("Content-Type", "text/plain")
+            # A fixed-length error body gets a real Content-Length — no need
+            # for chunked here, and HTTP/1.1 keep-alive requires one of the
+            # two so the client knows where the body ends.
+            self.send_header("Content-Length", str(len(msg)))
+            self.end_headers()
+            self.wfile.write(msg)
+        except OSError:
+            pass  # client already gone; nothing left to tell it
+
+
+class LoggingProxy:
+    """Thin logging proxy: start() a ThreadingHTTPServer on 127.0.0.1:port
+    forwarding everything to upstream_base_url, stop() to tear down.
+
+    extra_headers (optional dict) is merged into every upstream request —
+    the hook for cloud auth headers later (U10).
+    """
+
+    def __init__(self, upstream_base_url, port, extra_headers=None):
+        parts = urllib.parse.urlsplit(upstream_base_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(
+                f"upstream_base_url must be http(s)://host[:port], "
+                f"got {upstream_base_url!r}")
+        self.upstream_host = parts.hostname
+        self.upstream_port = parts.port or (443 if parts.scheme == "https" else 80)
+        # netloc keeps any explicit :port, which the Host header should carry.
+        self.host_header = parts.netloc
+        # If the upstream URL carries a path prefix, requests are forwarded
+        # under it (Ollama's is empty; kept for generality).
+        self.path_prefix = parts.path.rstrip("/")
+        self._connection_class = (http.client.HTTPSConnection
+                                  if parts.scheme == "https"
+                                  else http.client.HTTPConnection)
+        self.extra_headers = dict(extra_headers or {})
+        self.port = port
+        self.metrics = RunMetrics()
+        self._server = None
+        self._thread = None
+
+    def start(self):
+        if self._server is not None:
+            raise RuntimeError("LoggingProxy is already running")
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", self.port), _ProxyHandler)
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                raise RuntimeError(
+                    f"LoggingProxy: 127.0.0.1:{self.port} is already in use — "
+                    f"a stale proxy or another server is bound there. "
+                    f"Free the port or pick another.") from exc
+            raise
+        server.proxy = self  # handlers reach us via self.server.proxy
+        self._server = server
+        # Daemon thread (and ThreadingHTTPServer's handler threads are daemon
+        # by default): a crashed runner never leaves the process hanging on
+        # a live proxy.
+        self._thread = threading.Thread(
+            target=server.serve_forever,
+            name=f"logging-proxy-{self.port}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self):
+        if self._server is None:
+            return
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+        self._server = None
+        self._thread = None

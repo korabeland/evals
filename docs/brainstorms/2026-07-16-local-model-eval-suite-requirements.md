@@ -31,9 +31,10 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 - F2. Decide between models
   - **Trigger:** Wanting to pick a daily-driver model or check whether a new release displaces the incumbent.
-  - **Steps:** Run the report command → read the comparison table (pass rates, tok/s, memory, cost, last-run date per model/harness) → optionally filter to specific packs or date ranges → for close calls, re-run the contenders with repetitions (R14) before deciding.
-  - **Outcome:** A defensible, numbers-backed model choice.
+  - **Steps:** Run the report command → read the comparison table (pass rates, tok/s, memory, cost, last-run date per model/harness) → optionally filter to specific packs or date ranges → apply the daily-driver decision rule (below) → for close calls, re-run the contenders with repetitions (R14) before deciding.
+  - **Outcome:** A defensible, numbers-backed choice of a (model, harness) pair.
   - **Covered by:** R10, R11, R14
+  - **Daily-driver decision rule** (resolved 2026-07-17): The choice is a **(model, harness) pair**, not a model in the abstract — no incumbent daily harness exists, so the suite informs the harness adoption too, and cross-harness disagreement is information about pairs rather than a conflict needing a governing harness. **Best cell wins**: rank individual (model, harness) cells; never average a model across harnesses (averaging buries the pairing effects the harness dimension exists to reveal). A model's spread across harnesses stays visible as a secondary robustness signal. **Pass rate ranks cells; tok/s breaks ties.** The pick is **local-first**: only local cells compete for the daily-driver slot; cloud cells are ranked in the same view as the reference bar and as standing options if that stance changes. **Close-call trigger:** when the top local cells are within one task (≤20 points) of each other on a single run, re-run the contenders at N=5 (R14) before deciding.
 
 ---
 
@@ -132,9 +133,7 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 ### From 2026-07-16 review
 
-- **Daily-driver decision undefined when harness rankings disagree** — Key Flows / F2, Success Criteria (P1, product-lens, confidence 75)
-
-  The primary outcome is picking a daily-driver model, but the document's own research shows harness rankings diverge (Qwen3.6 scored better in Codex CLI than in Qwen-Code). With three deliberately different harnesses in the matrix, Model A can win in Goose while Model B wins in Pi, and F2 gives no rule for which harness's numbers govern the choice. The document also never states which harness Korab actually uses for day-to-day work — so the report may produce three conflicting rankings and the decision reverts to vibes, defeating the top success criterion.
+- **~~Daily-driver decision undefined when harness rankings disagree~~** — RESOLVED 2026-07-17: the question dissolved once it was established that no incumbent daily harness exists — the choice is a (model, harness) *pair*, so no harness's numbers need to govern. Full decision rule now lives in Key Flows / F2. (Original issue: with three deliberately different harnesses, Model A can win in Goose while Model B wins in Pi, and F2 gave no rule for which harness's numbers govern the choice.)
 
   <!-- dedup-key: section="key flows f2 success criteria" title="dailydriver decision undefined when harness rankings disagree" evidence="Outcome: A defensible, numbers-backed model choice." -->
 

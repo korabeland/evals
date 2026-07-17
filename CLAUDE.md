@@ -27,7 +27,7 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 
 - Next step: `/ce-plan` from the requirements doc.
 - Smoke-test all three harnesses against Ollama **before** designing the adapter interface.
-- Open question (in the doc's Deferred / Open Questions): which harness's numbers govern the daily-driver model choice.
+- Resolved 2026-07-17: the daily-driver choice is a (model, harness) pair — best local cell wins, pass rate ranks, tok/s tiebreaks; full rule in the requirements doc's F2.
 - Verify the license of rasbt/local-coding-agent-evals before adapting its task content.
 
 ## Conventions

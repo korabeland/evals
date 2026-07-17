@@ -239,20 +239,36 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         up_headers["Content-Length"] = str(len(body))
         up_headers.update(proxy.extra_headers)
 
-        conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
+        # One upstream connection per client connection, reused across the
+        # kept-alive requests it carries (a handler instance lives for one
+        # client connection). Without reuse, every agentic call pays a fresh
+        # TCP+TLS handshake toward ollama.com INSIDE the timed window —
+        # proxy-imposed latency a harness talking directly would not feel.
+        # A stale kept-alive connection (upstream closed it between calls)
+        # gets one rebuild-and-retry before we give up with a 502.
         start = time.monotonic()  # wall clock: request-sent -> body streamed
-        try:
-            conn.request(self.command, proxy.path_prefix + self.path,
-                         body=body or None, headers=up_headers)
-            resp = conn.getresponse()
-        except OSError:
-            # Upstream unreachable (refused, DNS, reset before headers).
-            # Tell the harness plainly; the handler thread itself survives
-            # and the next request gets a fresh chance.
-            conn.close()
-            proxy.metrics.add_error()
-            self._send_502()
-            return
+        resp = None
+        for attempt in (1, 2):
+            conn = getattr(self, "_upstream_conn", None)
+            if conn is None:
+                conn = proxy._connection_class(
+                    proxy.upstream_host, proxy.upstream_port)
+                self._upstream_conn = conn
+            try:
+                conn.request(self.command, proxy.path_prefix + self.path,
+                             body=body or None, headers=up_headers)
+                resp = conn.getresponse()
+                break
+            except (OSError, http.client.HTTPException):
+                conn.close()
+                self._upstream_conn = None
+                if attempt == 2:
+                    # Upstream genuinely unreachable (refused, DNS, reset
+                    # before headers). Tell the harness plainly; the handler
+                    # thread survives and the next request starts fresh.
+                    proxy.metrics.add_error()
+                    self._send_502()
+                    return
 
         # ---- response side (the load-bearing part) ------------------------
         # http.client has ALREADY de-chunked resp for us, so we must not echo
@@ -272,7 +288,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
             while True:
-                chunk = resp.read(8192)
+                # read1, not read: read(8192) on a chunked body BLOCKS until
+                # the full 8 KB accumulates, which would batch ~80 tokens
+                # before the harness sees byte one and record TTFB at
+                # first-8KB instead of first token. read1 returns whatever
+                # has arrived (b"" only at EOF), keeping the stream live and
+                # the TTFB ≈ TTFT approximation honest.
+                chunk = resp.read1(8192)
                 if not chunk:
                     break
                 if ttfb is None:
@@ -280,21 +302,23 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     # generation calls, so this approximates TTFT.
                     ttfb = time.monotonic() - start
                 tee += chunk
-                # One wire chunk per upstream read: hex length, CRLF, data,
-                # CRLF. Flushed immediately so tokens reach the harness live.
-                self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
-                self.wfile.write(chunk)
-                self.wfile.write(b"\r\n")
+                # One wire chunk per upstream read — framed and written as a
+                # single send (wfile is unbuffered, so separate writes would
+                # be 3 syscalls per token-sized chunk).
+                self.wfile.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
                 self.wfile.flush()
         except OSError:
             # Upstream died mid-stream or the client hung up. Headers may
             # already be on the wire, so a 502 is impossible — count the
-            # call as errored and drop this connection.
+            # call as errored and drop this connection. The upstream
+            # connection is half-read and unusable — discard it too.
             proxy.metrics.add_error()
             self.close_connection = True
-            return
-        finally:
             conn.close()
+            self._upstream_conn = None
+            return
+        # Body fully read to EOF — the upstream connection is clean and
+        # stays cached on this handler for the client's next request.
 
         wall = time.monotonic() - start  # upstream body fully consumed
 
@@ -305,7 +329,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # race-free. Only usage-bearing calls are recorded — a /api/tags
         # or /v1/models probe is not a model call and must not dilute the
         # calls/wall-time sums ("record nothing").
-        usage = _extract_usage(bytes(tee))
+        usage = _extract_usage(tee)  # bytearray decodes directly; no copy
         if usage is not None:
             proxy.metrics.add_call(usage[0], usage[1], wall, ttfb)
 

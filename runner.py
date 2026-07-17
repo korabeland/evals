@@ -95,6 +95,53 @@ def _lookup_digest(digests: dict[str, str], tag: str) -> str:
     return digests.get(tag + ":latest", "")
 
 
+def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
+    """Warn when an eval model won't fit alongside already-resident models.
+
+    This is a 48 GB unified-memory Mac and other projects keep models pinned
+    in GPU (keep_alive Forever) — ~36 GB wired budget (75% of RAM, the macOS
+    default when iogpu.wired_limit_mb is 0). A model that doesn't fit next to
+    the pinned residents gets evicted-into / thrashed, and the resulting
+    tok/s and memory rows measure the thrash, not the model. We WARN and
+    keep going — never auto-unpin: the pins belong to other projects, and
+    whether to `ollama stop` one is the operator's call.
+
+    Disk size from /api/tags stands in for the weights' VRAM footprint
+    (verified within ~1% for the nvfp4 models on this machine). Best-effort:
+    any lookup failure means no warning, never a failed sweep.
+    """
+    try:
+        mem_total = int(subprocess.run(
+            ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True,
+            timeout=5).stdout.strip())
+        budget = mem_total * 0.75
+        resident = {
+            m["name"]: int(m.get("size_vram") or 0)
+            for m in _fetch_json(upstream + "/api/ps").get("models", [])
+        }
+        sizes = {
+            m["name"]: int(m.get("size") or 0)
+            for m in _fetch_json(upstream + "/api/tags").get("models", [])
+        }
+        for tag in local_tags:
+            need = sizes.get(tag) or sizes.get(tag + ":latest") or 0
+            # Residents that are NOT this model keep occupying the budget.
+            others = sum(v for name, v in resident.items()
+                         if not _tag_matches(name, tag))
+            if need and others and need + others > budget:
+                print(
+                    f"warning: {tag} (~{need / 1024**3:.1f} GB) + resident "
+                    f"models (~{others / 1024**3:.1f} GB: "
+                    f"{', '.join(sorted(resident))}) exceeds the ~"
+                    f"{budget / 1024**3:.0f} GB GPU budget — expect eviction/"
+                    f"thrashing; tok/s and memory rows for this model will be "
+                    f"suspect. Consider `ollama stop <model>` on a pinned "
+                    f"model first (they re-pin on next use by their owner).",
+                    file=sys.stderr)
+    except Exception:
+        pass
+
+
 def _tag_matches(ps_name: str, tag: str) -> bool:
     """Fuzzy tag match for /api/ps rows: prefix either way, or same base name.
 
@@ -301,6 +348,8 @@ def run(
     commit = resultslog.suite_commit()
     digests = _digest_map(PROXY_UPSTREAM)
     proxy_url = f"http://127.0.0.1:{PROXY_PORT}"
+    _memory_preflight(PROXY_UPSTREAM, [
+        registry[m].tag for m in models if registry[m].backend == "local"])
 
     cells = [
         (m, h, t, r)

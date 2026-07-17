@@ -443,3 +443,44 @@ def test_ensure_provider_entry_creates_missing_file(tmp_path):
     data = json.loads(mj.read_text())
     assert set(data["providers"]) == {"eval-proxy"}
     assert data["providers"]["eval-proxy"]["models"] == [{"id": "toy-model:latest"}]
+
+
+# ---------------------------------------------------------------------------
+# Memory preflight: warn when a model won't fit beside pinned residents
+# ---------------------------------------------------------------------------
+
+def test_memory_preflight_warns_when_model_wont_fit(monkeypatch, capsys):
+    """Big model + ~30 GB of pinned residents on a 48 GB machine -> warning."""
+    def fake_fetch(url):
+        if url.endswith("/api/ps"):
+            return {"models": [
+                {"name": "pinned-a:latest", "size_vram": 22 * 1024**3},
+                {"name": "pinned-b:latest", "size_vram": 8 * 1024**3},
+            ]}
+        return {"models": [{"name": "big-model:latest", "size": 17 * 1024**3}]}
+
+    monkeypatch.setattr(runner, "_fetch_json", fake_fetch)
+    runner._memory_preflight("http://x", ["big-model"])
+    err = capsys.readouterr().err
+    assert "warning:" in err and "big-model" in err and "ollama stop" in err
+
+
+def test_memory_preflight_quiet_when_model_fits(monkeypatch, capsys):
+    def fake_fetch(url):
+        if url.endswith("/api/ps"):
+            return {"models": [
+                {"name": "pinned-a:latest", "size_vram": 22 * 1024**3}]}
+        return {"models": [{"name": "small:latest", "size": 2 * 1024**3}]}
+
+    monkeypatch.setattr(runner, "_fetch_json", fake_fetch)
+    runner._memory_preflight("http://x", ["small"])
+    assert capsys.readouterr().err == ""
+
+
+def test_memory_preflight_silent_on_lookup_failure(monkeypatch, capsys):
+    def boom(url):
+        raise OSError("ollama down")
+
+    monkeypatch.setattr(runner, "_fetch_json", boom)
+    runner._memory_preflight("http://x", ["anything"])  # must not raise
+    assert capsys.readouterr().err == ""

@@ -1,0 +1,234 @@
+"""The append-only results CSV: fixed wide schema, atomic appends, typed reads.
+
+One run = one row. The append-only rule is structural here — there is no
+mutation/edit API, only `append` and `read`. Hand-fixing a demonstrably-wrong
+row is still possible (open the file in an editor), but nothing in this
+module offers to do it for you.
+
+Column order and grouping mirror the origin doc's "Results log format" table
+exactly: identity/dimensions, run parameters, outcome, performance/cost,
+benchmark/ops.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import subprocess
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+COLUMNS: list[str] = [
+    # Identity / dimensions
+    "run_id",
+    "timestamp",
+    "model_tag",
+    "model_digest",
+    "backend_type",
+    "backend_name",
+    "harness",
+    "harness_version",
+    "task_pack",
+    "task_pack_version",
+    "task",
+    "repetition_index",
+    # Run parameters
+    "context_length",
+    "temperature",
+    "thinking",
+    "seed",
+    "suite_commit",
+    "sampling_params",
+    # Outcome
+    "status",
+    "failure_reason",
+    # Performance / cost
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "wall_time_s",
+    "prefill_tokens_per_sec",
+    "decode_tokens_per_sec",
+    "peak_memory_mb",
+    "cost_usd",
+    # Benchmark / ops
+    "condition",
+    "notes",
+]
+
+_COLUMN_SET = set(COLUMNS)
+
+# Typed on read; everything else (including run_id/status/notes/etc.) stays str.
+_INT_COLUMNS = {
+    "repetition_index",
+    "context_length",
+    "seed",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "peak_memory_mb",
+}
+_FLOAT_COLUMNS = {
+    "temperature",
+    "wall_time_s",
+    "prefill_tokens_per_sec",
+    "decode_tokens_per_sec",
+    "cost_usd",
+}
+
+
+def _row_to_csv_line(values: list[str]) -> str:
+    """Render one CSV line (header or data), quoting handled by the csv module.
+
+    Always '\\n'-terminated regardless of platform, so append() output is
+    predictable and the schema-evolution rewrite below can reason about line
+    endings explicitly instead of guessing at csv.writer's default '\\r\\n'.
+    """
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerow(values)
+    return buf.getvalue()
+
+
+def _split_line_ending(line: bytes) -> tuple[bytes, bytes]:
+    """Split a raw line into (content, line-ending), whatever the ending is.
+
+    Used only by the schema-evolution rewrite, which must preserve
+    pre-existing data lines byte-for-byte — including whatever line ending
+    they happened to be written with.
+    """
+    for ending in (b"\r\n", b"\n", b"\r"):
+        if line.endswith(ending):
+            return line[: -len(ending)], ending
+    return line, b""  # last line of a file with no trailing newline
+
+
+def _read_header(path: Path) -> list[str] | None:
+    with path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.reader(f)
+        return next(reader, None)
+
+
+def _evolve_schema_if_needed(path: Path) -> None:
+    """One-time rewrite when an existing log predates the current schema.
+
+    Valid only when the old header is an exact *prefix* of COLUMNS — that's
+    the only shape a trailing-blank pad can correctly repair, and it's also
+    the only shape the origin's front-loaded column design ever produces (new
+    columns are added at the end). A reordered or unrecognized old header
+    means guessing where a value belongs, so it raises instead.
+    """
+    old_header = _read_header(path)
+    if old_header is None or old_header == COLUMNS:
+        return  # empty file, or already current — append() handles both
+    if old_header != COLUMNS[: len(old_header)]:
+        raise ValueError(
+            f"{path}: existing header {old_header!r} is not a prefix of the "
+            f"current schema {COLUMNS!r} — refusing to guess how to migrate it"
+        )
+
+    pad = b"," * (len(COLUMNS) - len(old_header))
+    with path.open("rb") as f:
+        raw = f.read()
+    lines = raw.splitlines(keepends=True)
+
+    new_lines = [_row_to_csv_line(COLUMNS).encode("utf-8")]
+    for line in lines[1:]:
+        if not line.strip():
+            continue  # tolerate a stray trailing blank line
+        content, ending = _split_line_ending(line)
+        new_lines.append(content + pad + ending)
+
+    with path.open("wb") as f:
+        f.writelines(new_lines)
+
+
+def append(path: str | Path, row: dict) -> None:
+    """Append one row. Creates the parent dir and/or file+header as needed.
+
+    Missing keys in `row` become blank cells; unknown keys raise (catches
+    column-name typos before they silently vanish into a blank cell). Each
+    call is a single open-append-close, so a killed sweep loses at most the
+    in-flight run.
+    """
+    unknown = sorted(set(row) - _COLUMN_SET)
+    if unknown:
+        raise ValueError(f"unknown column(s) in row: {unknown}")
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    file_has_content = path.exists() and path.stat().st_size > 0
+    if file_has_content:
+        _evolve_schema_if_needed(path)
+
+    values = []
+    for col in COLUMNS:
+        v = row.get(col)
+        values.append("" if v is None or v == "" else str(v))
+    line = _row_to_csv_line(values)
+
+    with path.open("a", encoding="utf-8", newline="") as f:
+        if not file_has_content:
+            f.write(_row_to_csv_line(COLUMNS))
+        f.write(line)
+
+
+def read(path: str | Path) -> list[dict]:
+    """Read the whole log back with typed values for the report.
+
+    Blank cells become None; int/float columns are parsed; everything else
+    stays a string. A missing file reads as an empty list (nothing has run
+    yet is not an error).
+    """
+    path = Path(path)
+    if not path.exists():
+        return []
+
+    rows: list[dict] = []
+    with path.open("r", encoding="utf-8", newline="") as f:
+        for raw_row in csv.DictReader(f):
+            typed_row: dict = {}
+            for key, value in raw_row.items():
+                if value is None or value == "":
+                    typed_row[key] = None
+                elif key in _INT_COLUMNS:
+                    typed_row[key] = int(value)
+                elif key in _FLOAT_COLUMNS:
+                    typed_row[key] = float(value)
+                else:
+                    typed_row[key] = value
+            rows.append(typed_row)
+    return rows
+
+
+_suite_commit_cache: str | None = None
+
+
+def suite_commit() -> str:
+    """Short git SHA of the eval suite itself, cached for the process.
+
+    Ties every row to the exact grader/adapter code that produced it. Returns
+    "" (not an error) when git isn't available — a missing suite_commit
+    shouldn't ever be the thing that kills a sweep.
+    """
+    global _suite_commit_cache
+    if _suite_commit_cache is None:
+        try:
+            result = subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                cwd=Path(__file__).resolve().parent,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            _suite_commit_cache = result.stdout.strip()
+        except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+            _suite_commit_cache = ""
+    return _suite_commit_cache
+
+
+def new_run_id() -> str:
+    """A short, unique-enough run id: UTC timestamp + a random suffix."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    return f"{stamp}-{uuid.uuid4().hex[:6]}"

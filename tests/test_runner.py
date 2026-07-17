@@ -1,0 +1,445 @@
+"""Tests for runner.py (unit U5) — no live model, no real harness binary.
+
+Fake harness adapters return [sys.executable, script] where the script does
+whatever the scenario needs (write the artifact, write nothing, sleep past
+the timeout). The proxy is stubbed with fixed metric sums so rows have
+deterministic token/timing fields without any network traffic. Grading runs
+for real against a toy on-disk task — the pass/fail rows come from the real
+grade.py contract, not a mocked verdict.
+
+Also covers pi.ensure_provider_entry against tmp models.json files (never
+the real ~/.pi path).
+"""
+
+import json
+import os
+import shutil
+import sys
+import textwrap
+import time
+import types
+
+import pytest
+
+import resultslog
+import runner
+import workspace
+from harnesses import pi
+
+# ---------------------------------------------------------------------------
+# Fixtures / builders
+# ---------------------------------------------------------------------------
+
+GRADE_PY = textwrap.dedent(
+    """\
+    import json, sys
+    from pathlib import Path
+
+    ws = Path(sys.argv[1])
+    art = ws / "output.txt"
+    if not art.is_file():
+        print(json.dumps({"status": "fail", "failure_reason": "no_artifact"}))
+    elif art.read_text().strip() == "READY":
+        print(json.dumps({"status": "pass", "failure_reason": ""}))
+    else:
+        print(json.dumps({"status": "fail", "failure_reason": "wrong_answer"}))
+    """
+)
+
+
+def make_pack(tmp_path):
+    """A toy pack with one task graded by artifact content (READY)."""
+    tasks_dir = tmp_path / "tasks"
+    task_dir = tasks_dir / "toy_pack" / "toy_task"
+    task_dir.mkdir(parents=True)
+    (tasks_dir / "toy_pack" / "pack.toml").write_text('id = "toy-pack"\nversion = "1"\n')
+    (task_dir / "task.toml").write_text(
+        'id = "toy"\nprompt = "prompt.md"\nartifacts = ["output.txt"]\n'
+        "timeout_s = 30\nseeds = []\n"
+    )
+    (task_dir / "prompt.md").write_text("Create output.txt containing exactly READY.")
+    (task_dir / "grade.py").write_text(GRADE_PY)
+    return tasks_dir
+
+
+def make_models_toml(tmp_path):
+    p = tmp_path / "models.toml"
+    p.write_text(
+        '["toy-model"]\n'
+        'tag = "toy-model:latest"\n'
+        'backend = "local"\n'
+        "context_length = 8192\n"
+        "temperature = 0.2\n"
+    )
+    return p
+
+
+def write_script(tmp_path, name, body):
+    script = tmp_path / name
+    script.write_text(body)
+    return script
+
+
+def fake_adapter(script_path):
+    """A fake harness module: runs the given python script in the workspace."""
+    return types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script_path)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+
+class StubMetrics:
+    """Fixed sums: 2 calls, 100 prompt + 50 completion tokens over 10s wall,
+    1.0s of summed TTFB — so prefill = 100.0 tok/s and decode = 50/9 tok/s."""
+
+    def __init__(self):
+        self.reset_calls = 0
+
+    def reset(self):
+        self.reset_calls += 1
+
+    def snapshot(self):
+        return {
+            "calls": 2,
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "wall_time_s": 10.0,
+            "first_token_latencies": [0.4, 0.6],
+            "errored_calls": 0,
+        }
+
+
+class StubProxy:
+    """Same constructor/start/stop surface as LoggingProxy, zero networking."""
+
+    def __init__(self, upstream_base_url, port, extra_headers=None):
+        self.metrics = StubMetrics()
+        self.port = port
+        self.started = False
+        self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    """Common runner test rig: toy pack + registry, stubbed proxy, dead
+    upstream (so digest/memory side-channels fail fast and blank), tracked
+    workspaces, and an injectable fake-adapter registry."""
+    adapters = {}
+    monkeypatch.setattr(runner, "get_adapter", lambda name: adapters[name])
+    monkeypatch.setattr(runner, "LoggingProxy", StubProxy)
+    # Nothing listens on port 9 — connection refused instantly, so the
+    # digest fetch and memory poller exercise their tolerate-unreachable
+    # paths without slowing the tests down.
+    monkeypatch.setattr(runner, "PROXY_UPSTREAM", "http://127.0.0.1:9")
+    # Belt and suspenders: even if a fake adapter grew the pi hook, the
+    # runner must never touch the real ~/.pi during tests.
+    monkeypatch.setattr(runner, "PI_MODELS_JSON", tmp_path / "guard-models.json")
+
+    created = []
+    real_create = workspace.create
+
+    def tracking_create(task):
+        ws = real_create(task)
+        created.append(ws)
+        return ws
+
+    monkeypatch.setattr(workspace, "create", tracking_create)
+
+    rig = types.SimpleNamespace(
+        tmp_path=tmp_path,
+        adapters=adapters,
+        created=created,
+        tasks_dir=make_pack(tmp_path),
+        models_toml=make_models_toml(tmp_path),
+        results_path=tmp_path / "results.csv",
+    )
+    yield rig
+    for ws in created:  # tidy up any kept-on-fail workspaces
+        shutil.rmtree(ws, ignore_errors=True)
+
+
+def run_rig(rig, harnesses, reps=1, task=None):
+    return runner.run(
+        models=["toy-model"],
+        harnesses=harnesses,
+        pack="toy-pack",
+        task=task,
+        reps=reps,
+        models_toml=rig.models_toml,
+        tasks_dir=rig.tasks_dir,
+        results_path=rig.results_path,
+    )
+
+
+def assert_process_gone(pid, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"process {pid} is still alive after the harness kill")
+
+
+# ---------------------------------------------------------------------------
+# Scenario (a): pass row
+# ---------------------------------------------------------------------------
+
+
+def test_pass_row(rig):
+    script = write_script(
+        rig.tmp_path, "pass_script.py",
+        'open("output.txt", "w").write("READY")\n',
+    )
+    rig.adapters["fake-pass"] = fake_adapter(script)
+
+    assert run_rig(rig, ["fake-pass"]) == 0
+
+    rows = resultslog.read(rig.results_path)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["status"] == "pass"
+    assert row["failure_reason"] is None
+    assert row["repetition_index"] == 0
+    assert row["harness"] == "fake-pass"
+    assert row["harness_version"] == "fake 1.0"
+    assert row["model_tag"] == "toy-model:latest"
+    assert row["backend_type"] == "local"
+    assert row["backend_name"] == "local"
+    assert row["task_pack"] == "toy-pack"
+    assert row["task_pack_version"] == "1"
+    assert row["task"] == "toy"
+    assert row["context_length"] == 8192
+    assert row["temperature"] == 0.2
+    assert row["run_id"] is not None
+    assert row["timestamp"] is not None
+    # Metrics from the stubbed accumulator.
+    assert row["prompt_tokens"] == 100
+    assert row["completion_tokens"] == 50
+    assert row["total_tokens"] == 150
+    assert row["wall_time_s"] == 10.0
+    assert row["prefill_tokens_per_sec"] == 100.0
+    assert row["decode_tokens_per_sec"] == pytest.approx(50 / 9.0, abs=0.01)
+    # Dead upstream -> blank digest and memory, not a crash.
+    assert row["model_digest"] is None
+    assert row["peak_memory_mb"] is None
+    # Passing workspace is deleted, so notes stays blank.
+    assert row["notes"] is None
+    assert len(rig.created) == 1
+    assert not rig.created[0].exists()
+
+
+# ---------------------------------------------------------------------------
+# Scenario (b): repetitions
+# ---------------------------------------------------------------------------
+
+
+def test_reps_three_rows_three_workspaces(rig):
+    script = write_script(
+        rig.tmp_path, "pass_script.py",
+        'open("output.txt", "w").write("READY")\n',
+    )
+    rig.adapters["fake-pass"] = fake_adapter(script)
+
+    assert run_rig(rig, ["fake-pass"], reps=3) == 0
+
+    rows = resultslog.read(rig.results_path)
+    assert [r["repetition_index"] for r in rows] == [0, 1, 2]
+    assert all(r["status"] == "pass" for r in rows)
+    assert len(rig.created) == 3
+    assert len(set(rig.created)) == 3  # three distinct workspaces
+    # All three rows belong to one invocation.
+    assert len({r["run_id"] for r in rows}) == 1
+
+
+# ---------------------------------------------------------------------------
+# Scenario (c): AE1 — one adapter raises, the sweep continues
+# ---------------------------------------------------------------------------
+
+
+def test_adapter_exception_becomes_error_row_and_sweep_continues(rig):
+    def boom(prompt, entry, proxy_url):
+        raise RuntimeError("boom: adapter exploded")
+
+    rig.adapters["fake-boom"] = types.SimpleNamespace(
+        command=boom, version=lambda: "boom 0.1"
+    )
+    script = write_script(
+        rig.tmp_path, "pass_script.py",
+        'open("output.txt", "w").write("READY")\n',
+    )
+    rig.adapters["fake-pass"] = fake_adapter(script)
+
+    assert run_rig(rig, ["fake-boom", "fake-pass"]) == 0
+
+    rows = resultslog.read(rig.results_path)
+    assert len(rows) == 2
+    assert rows[0]["harness"] == "fake-boom"
+    assert rows[0]["status"] == "error"
+    assert "boom: adapter exploded" in rows[0]["failure_reason"]
+    assert rows[1]["harness"] == "fake-pass"
+    assert rows[1]["status"] == "pass"
+
+
+# ---------------------------------------------------------------------------
+# Scenario (d): fail keeps the workspace, path in notes
+# ---------------------------------------------------------------------------
+
+
+def test_fail_keeps_workspace_with_path_in_notes(rig):
+    script = write_script(rig.tmp_path, "fail_script.py", "pass\n")  # no artifact
+    rig.adapters["fake-fail"] = fake_adapter(script)
+
+    assert run_rig(rig, ["fake-fail"]) == 0
+
+    rows = resultslog.read(rig.results_path)
+    row = rows[0]
+    assert row["status"] == "fail"
+    assert row["failure_reason"] == "no_artifact"
+    kept = row["notes"]
+    assert kept is not None
+    kept_path = rig.created[0]
+    assert str(kept_path) == kept
+    assert kept_path.is_dir()
+    assert (kept_path / "harness_stdout.txt").exists()
+    assert (kept_path / "harness_stderr.txt").exists()
+
+
+# ---------------------------------------------------------------------------
+# Scenario (e): harness timeout — fail/timeout, group killed, sweep continues
+# ---------------------------------------------------------------------------
+
+
+def test_harness_timeout_is_model_failure_and_kills_process_group(rig, monkeypatch):
+    monkeypatch.setattr(runner, "HARNESS_TIMEOUT_S", 2)
+    sleep_script = write_script(
+        rig.tmp_path,
+        "sleep_script.py",
+        textwrap.dedent(
+            """\
+            import os, subprocess, sys, time
+            open("pid.txt", "w").write(str(os.getpid()))
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"])
+            open("child_pid.txt", "w").write(str(child.pid))
+            time.sleep(60)
+            """
+        ),
+    )
+    pass_script = write_script(
+        rig.tmp_path, "pass_script.py",
+        'open("output.txt", "w").write("READY")\n',
+    )
+    rig.adapters["fake-sleep"] = fake_adapter(sleep_script)
+    rig.adapters["fake-pass"] = fake_adapter(pass_script)
+
+    assert run_rig(rig, ["fake-sleep", "fake-pass"]) == 0
+
+    rows = resultslog.read(rig.results_path)
+    assert len(rows) == 2
+
+    timeout_row = rows[0]
+    # Binding review fix: a hang is a MODEL failure counted against pass
+    # rate, never status=error.
+    assert timeout_row["status"] == "fail"
+    assert timeout_row["failure_reason"] == "timeout"
+    kept = rig.created[0]
+    assert str(kept) == timeout_row["notes"]
+
+    # The whole process group died: neither the harness script nor the
+    # child it spawned survives the kill.
+    harness_pid = int((kept / "pid.txt").read_text())
+    child_pid = int((kept / "child_pid.txt").read_text())
+    assert_process_gone(harness_pid)
+    assert_process_gone(child_pid)
+
+    # The sweep continued past the hang.
+    assert rows[1]["harness"] == "fake-pass"
+    assert rows[1]["status"] == "pass"
+
+
+# ---------------------------------------------------------------------------
+# Scenario (f): missing binary — infra error naming the path
+# ---------------------------------------------------------------------------
+
+
+def test_missing_binary_is_error_row_naming_the_path(rig):
+    missing = "/nonexistent/eval-binary-xyz"
+    rig.adapters["fake-missing"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: ([missing], dict(os.environ)),
+        version=lambda: "",
+    )
+
+    assert run_rig(rig, ["fake-missing"]) == 0
+
+    rows = resultslog.read(rig.results_path)
+    row = rows[0]
+    assert row["status"] == "error"
+    assert missing in row["failure_reason"]
+    # Infra errors keep the workspace too — the captured stderr is the clue.
+    assert row["notes"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Scenario (g): pi.ensure_provider_entry against tmp models.json files
+# ---------------------------------------------------------------------------
+
+PROXY_URL = "http://127.0.0.1:11435"
+
+
+def test_ensure_provider_entry_is_additive_and_idempotent(tmp_path):
+    mj = tmp_path / "models.json"
+    original_ollama = {
+        "baseUrl": "http://localhost:11434/v1",
+        "api": "openai-completions",
+        "apiKey": "ollama",
+        "compat": {"supportsDeveloperRole": False},
+        "models": [{"id": "qwen3:8b"}, {"id": "llama3:8b"}],
+    }
+    mj.write_text(json.dumps({"providers": {"ollama": original_ollama}}, indent=2))
+
+    pi.ensure_provider_entry(mj, PROXY_URL, "toy-model:latest")
+
+    data = json.loads(mj.read_text())
+    # The user's provider is untouched, dict-equal to what was there before.
+    assert data["providers"]["ollama"] == original_ollama
+    entry = data["providers"]["eval-proxy"]
+    assert entry["baseUrl"] == "http://127.0.0.1:11435/v1"
+    assert entry["api"] == "openai-completions"
+    assert entry["apiKey"] == "ollama"
+    assert entry["compat"] == {
+        "supportsDeveloperRole": False,
+        "supportsReasoningEffort": False,
+    }
+    assert entry["models"] == [{"id": "toy-model:latest"}]
+
+    # Idempotent: same call, byte-identical file.
+    before = mj.read_text()
+    pi.ensure_provider_entry(mj, PROXY_URL, "toy-model:latest")
+    assert mj.read_text() == before
+
+    # A second tag appends and keeps the first.
+    pi.ensure_provider_entry(mj, PROXY_URL, "other-model:8b")
+    ids = [
+        m["id"]
+        for m in json.loads(mj.read_text())["providers"]["eval-proxy"]["models"]
+    ]
+    assert ids == ["toy-model:latest", "other-model:8b"]
+
+
+def test_ensure_provider_entry_creates_missing_file(tmp_path):
+    mj = tmp_path / "agent" / "models.json"  # parent dir doesn't exist yet
+    pi.ensure_provider_entry(mj, PROXY_URL, "toy-model:latest")
+    data = json.loads(mj.read_text())
+    assert set(data["providers"]) == {"eval-proxy"}
+    assert data["providers"]["eval-proxy"]["models"] == [{"id": "toy-model:latest"}]

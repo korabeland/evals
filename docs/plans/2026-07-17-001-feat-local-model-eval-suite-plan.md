@@ -1,7 +1,7 @@
 ---
 title: "feat: Local Model Eval Suite v1"
 type: feat
-status: active
+status: completed
 date: 2026-07-17
 origin: docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md
 ---

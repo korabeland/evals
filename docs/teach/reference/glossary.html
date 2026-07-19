@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eval Suite · Glossary</title>
+<style>
+  :root{
+    --ink:#1a1a18; --ink-soft:#55524c; --ink-faint:#8b877f;
+    --paper:#fdfcf9; --rule:#d8d4cb; --accent:#8a2f16; --code-bg:#f4f1ea;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ink:#e8e5de; --ink-soft:#b0aca3; --ink-faint:#7d796f;
+      --paper:#16150f; --rule:#33312a; --accent:#e08c6a; --code-bg:#1f1e17;
+    }
+  }
+  @media print{
+    :root{--paper:#fff;--ink:#000;--ink-soft:#333;--ink-faint:#666;--code-bg:#f2f2f2;--rule:#bbb}
+    body{font-size:10.5pt} .wrap{padding:0;max-width:none} .noprint{display:none}
+    section{break-inside:avoid}
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    font-size:17px; line-height:1.5;
+  }
+  .wrap{max-width:48rem; margin:0 auto; padding:3rem 1.5rem 5rem}
+  header{border-bottom:2px solid var(--ink); padding-bottom:1rem; margin-bottom:2rem}
+  .eyebrow{font-family:ui-monospace,Menlo,monospace; font-size:.68rem; letter-spacing:.16em;
+    text-transform:uppercase; color:var(--accent); margin:0 0 .5rem}
+  h1{font-size:1.9rem; margin:0 0 .4rem; font-weight:400}
+  .sub{margin:0; color:var(--ink-soft); font-style:italic; font-size:.95rem}
+  h2{font-size:.8rem; font-weight:700; letter-spacing:.1em; text-transform:uppercase;
+    font-family:system-ui,sans-serif; color:var(--accent);
+    margin:2.4rem 0 .9rem; padding-bottom:.3rem; border-bottom:1px solid var(--rule)}
+  dl{margin:0}
+  dt{font-weight:600; font-size:.98rem; margin:1rem 0 .15rem}
+  dt code{font-size:.88em}
+  dd{margin:0; color:var(--ink-soft); font-size:.92rem}
+  dd .src{font-family:ui-monospace,Menlo,monospace; font-size:.72rem; color:var(--ink-faint)}
+  code{font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:.83em;
+    background:var(--code-bg); padding:.1em .34em; border-radius:3px}
+  .warn{border-left:3px solid var(--accent); padding-left:.8rem; margin:.35rem 0 0;
+    font-size:.87rem; color:var(--ink-soft)}
+  footer{margin-top:3.5rem; padding-top:1rem; border-top:1px solid var(--rule);
+    font-size:.8rem; color:var(--ink-faint)}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">Reference · Adhered to in every lesson</p>
+  <h1>Eval Suite Glossary</h1>
+  <p class="sub">The vocabulary of the suite, with the code that defines each term.</p>
+</header>
+
+<h2>The unit of work</h2>
+<dl>
+  <dt>Cell</dt>
+  <dd>One <code>(model, harness, task, repetition)</code> tuple. The atomic operation. Produces exactly one row in <code>results.csv</code>. <span class="src">runner.py:375-381</span></dd>
+
+  <dt>Sweep</dt>
+  <dd>One invocation of <code>cli.py run</code>; the full matrix of cells it expands into. Shares one <code>run_id</code>. Always sequential — never parallel. <span class="src">runner.py:10-14</span></dd>
+
+  <dt>Workspace</dt>
+  <dd>A fresh <code>evalrun-*</code> temp directory created per cell, seeded flat by basename. The agent's cwd. Deleted on pass, kept on fail/error. <span class="src">workspace.py:23, :42</span></dd>
+
+  <dt>Task-pack</dt>
+  <dd>A versioned directory of tasks (<code>tasks/coding_python/</code>). Harness-neutral by rule: nothing under <code>tasks/</code> may name a harness — a structural test enforces it.</dd>
+
+  <dt>Artifact</dt>
+  <dd>A file path the task declares the model must produce. The grader checks the filesystem for it. Declared in <code>task.toml</code>'s <code>artifacts</code>.</dd>
+
+  <dt>Seed</dt>
+  <dd>A pre-existing file copied into the workspace before the agent starts — e.g. the <code>calc.py</code> that <code>edit_code</code> asks it to modify.</dd>
+</dl>
+
+<h2>The moving parts</h2>
+<dl>
+  <dt>Harness</dt>
+  <dd>The agent CLI driving the model: Pi, Qwen-Code, or Goose. Runs headless. A first-class eval variable, not a detail — the same model scores differently under different harnesses.</dd>
+
+  <dt>Adapter</dt>
+  <dd>The module in <code>harnesses/</code> that translates a task prompt + model entry into <code>(argv, env)</code>. The <em>only</em> legal home for harness-specific prompt shaping. Optional <code>prepare()</code> hook for pre-run setup.</dd>
+
+  <dt>Proxy</dt>
+  <dd>A logging HTTP proxy on <code>:11435</code>, between every harness and Ollama on <code>:11434</code>. Forwards bodies byte-identically, re-frames the HTTP, counts tokens and timings. Harness-neutral by construction. <span class="src">proxy.py:430</span></dd>
+
+  <dt>Backend</dt>
+  <dd>Where the model runs: <code>local</code>, <code>ollama-cloud</code>, or <code>metered</code>. Only <code>metered</code> gets a <code>cost_usd</code>; the others are subscription-flat and log blank. <span class="src">runner.py:274-289</span></dd>
+
+  <dt>Generation counter</dt>
+  <dd>A monotonic counter bumped on every <code>metrics.reset()</code>. Calls pin their generation before dispatch; stale ones are dropped. Stops a killed cell's still-streaming calls bleeding into the next cell's numbers. <span class="src">proxy.py:62-69, :94-95</span></dd>
+</dl>
+
+<h2>Outcomes</h2>
+<dl>
+  <dt><code>status = pass</code></dt>
+  <dd>The grader confirmed the artifact does what was asked. The only status that deletes the workspace.</dd>
+
+  <dt><code>status = fail</code></dt>
+  <dd>The model didn't deliver. Counted in the pass-rate denominator. Reasons: <code>wrong_answer</code>, <code>no_artifact</code>, <code>timeout</code>, <code>crash</code>.</dd>
+
+  <dt><code>status = error</code></dt>
+  <dd>Infra was invalid — binary missing, adapter bug, grader crash. <strong>Excluded from every aggregate</strong> and re-run rather than scored. <span class="src">report.py:75</span></dd>
+  <dd class="warn">The dividing line is <em>"did the model's output cause this"</em>, not "which process died". A harness hang is <code>fail</code> — filing it as <code>error</code> would drop it from the denominator and rank a hang-prone model too high.</dd>
+</dl>
+
+<h2>Metrics</h2>
+<dl>
+  <dt><code>prompt_tokens</code> / <code>completion_tokens</code></dt>
+  <dd>Sums across <em>all</em> model calls in the cell, not one call. Read from <code>prompt_eval_count</code>/<code>eval_count</code> on the native API, or <code>usage.*</code> on the <code>/v1</code> compat path. <span class="src">proxy.py:122-139</span></dd>
+
+  <dt><code>wall_time_s</code></dt>
+  <dd>The <strong>sum of per-call generation durations</strong> — not the cell's elapsed time. Agent thinking, tool execution, and file I/O between calls are excluded. <span class="src">runner.py:233-234</span></dd>
+
+  <dt>TTFB / TTFT</dt>
+  <dd>Time to first byte of a streamed response, measured from just before the upstream request goes out. Used as an approximation of time-to-first-token, and thus of prefill time. <span class="src">proxy.py:274, :346</span></dd>
+
+  <dt><code>prefill_tokens_per_sec</code></dt>
+  <dd><code>prompt_tokens ÷ sum(TTFBs)</code>. How fast the model ingests context. Blank when the split is unavailable. <span class="src">runner.py:266</span></dd>
+
+  <dt><code>decode_tokens_per_sec</code></dt>
+  <dd><code>completion_tokens ÷ (wall − sum(TTFBs))</code>. How fast it generates. The suite's headline throughput number and the daily-driver tiebreak.</dd>
+  <dd class="warn"><strong>Burst fallback:</strong> when responses arrive in one lump, TTFB ≈ the whole call, the denominator collapses, and the rate explodes. Below a 0.1s decode window the suite reports a single <em>blended</em> <code>completion ÷ wall</code> here and leaves prefill blank. A row with prefill blank but decode present is a blended number — don't compare it like-for-like. <span class="src">runner.py:241-247, :268-270</span></dd>
+
+  <dt><code>peak_memory_mb</code></dt>
+  <dd>Highest <code>size_vram</code> seen for this model by a 2-second <code>/api/ps</code> poller during the run. Local backends only. <span class="src">runner.py:138</span></dd>
+
+  <dt>Blank vs zero</dt>
+  <dd>A blank metric cell means <em>not measured</em>. Zero would look like a measurement, so when the proxy saw no calls, every metric stays blank. <span class="src">runner.py:249-250</span></dd>
+</dl>
+
+<h2>Grading</h2>
+<dl>
+  <dt>Behavioural grading</dt>
+  <dd>The grader <em>runs the code the model wrote</em> and asserts on its behaviour. It reads the filesystem, never the transcript — what the model <em>said</em> it did is irrelevant.</dd>
+
+  <dt>Mutation grading</dt>
+  <dd>Used by <code>write_tests</code>. The model's test file is run against the correct implementation (must pass) and then against three deliberately broken mutants (must fail each). Kills <code>assert True</code> tests that pass everything and catch nothing. <span class="src">tasks/coding_python/write_tests/grade.py</span></dd>
+
+  <dt>Verdict</dt>
+  <dd>One JSON line on the grader's stdout: <code>{"status": ..., "failure_reason": ...}</code>. Parsed by scanning stdout <em>in reverse</em>, so stray prints from imported model code can't corrupt it. <span class="src">grading.py:140-155</span></dd>
+
+  <dt>Keep-on-fail</dt>
+  <dd>Failing workspaces survive with their path in <code>notes</code>, alongside <code>harness_stdout.txt</code> and <code>harness_stderr.txt</code>. Your post-mortem trail.</dd>
+</dl>
+
+<h2>Rules that bind</h2>
+<dl>
+  <dt>Harness-neutrality</dt>
+  <dd>Task-packs never mention a harness. Any harness-specific shaping lives in the adapter. Violating it contaminates cross-harness comparison — the suite's whole point.</dd>
+
+  <dt>Append-only log</dt>
+  <dd><code>results.csv</code> is never rewritten or migrated. Rows are appended after every cell, so a killed sweep keeps everything finished. Carve-out: hand-fixing a demonstrably-wrong row is allowed; editing a legitimate outcome is not.</dd>
+
+  <dt>R12 containment</dt>
+  <dd>Any unexpected exception inside a cell becomes a <code>status=error</code> row and the loop advances. One broken combo can never kill an overnight sweep. <code>KeyboardInterrupt</code> deliberately passes through. <span class="src">runner.py:461-468</span></dd>
+
+  <dt>Daily-driver rule (F2)</dt>
+  <dd>The output the suite exists to produce. Best local <em>cell</em> wins — pass rate ranks, tok/s tiebreaks. The answer is a <em>(model, harness) pair</em>, never a model alone.</dd>
+</dl>
+
+<footer>
+  <p class="noprint">Lesson 1: <a href="../lessons/0001-anatomy-of-one-cell.html">Anatomy of One Cell</a> · Mission: <a href="../MISSION.md">own this suite end-to-end</a></p>
+  <p>Citations accurate as of commit <code>1890d86</code>. Designed to print.</p>
+</footer>
+
+</div>
+</body>
+</html>

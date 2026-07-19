@@ -1,32 +1,55 @@
 # Teaching Notes
 
+## HARD CONSTRAINT — read this first
+
+**Korab is not a coder.** Not Python, and not shell, config formats, HTML, or any
+other language (established 2026-07-19, see `learning-records/0001`). Every lesson
+is **language-free**:
+
+- No source code, no `file:line` citations, no "as you can see in X.py".
+- Mechanisms are taught through analogy + diagram + behaviour.
+- The only literal strings allowed are things he will *see in his results file* or
+  *type on the command line* — and those are styled as data, not code.
+- Citing a line number as evidence is worse than useless: it looks like proof and
+  isn't readable, so it just asks him to take the claim on trust.
+
+Lesson 1 broke this rule and still landed ("lesson was good") — the structure and
+level are right, so **keep the format, drop the code**.
+
 ## Preferences (carried from global CLAUDE.md + memory)
 
 - Lead with the answer. Terse, direct, no build-up.
-- Plain English over jargon-stacking, even for technical material.
-- Responds well to grilling and concrete examples (see `korab-learning-style` memory).
-- Wants top-3 option sets rather than exhaustive surveys.
+- Plain English over jargon-stacking.
+- Responds well to grilling and concrete examples (`korab-learning-style` memory).
+- Top-3 option sets rather than exhaustive surveys.
 - Docs are living drafts, not contracts.
 
 ## Workspace decisions
 
-- 2026-07-19: Teaching files live in `docs/teach/` (not repo root) — keeps the
-  suite's root clean and versions the learning next to the code it describes.
-- Lessons cite `file:line` against the real source. When the code changes, lesson
-  line numbers rot — treat citations as of the commit noted in each lesson footer.
+- 2026-07-19: Teaching files live in `docs/teach/`, committed to the repo.
+- 2026-07-19: Glossary rewritten language-free after the disclosure above.
 
-## Planned lesson arc (revise as understanding lands)
+## Lesson arc (revised 2026-07-19 for the language-free path)
 
-1. **Anatomy of one cell** — the atomic unit; read a `results.csv` row. ✅ written
-2. **The proxy** — why measurement sits outside the harness; what it does and doesn't compute.
-3. **tok/s, honestly** — the prefill/decode split, the TTFB≈TTFT approximation, the burst fallback.
-4. **fail vs error** — the outcome taxonomy and why it changes rankings.
-5. **Behavioural grading + mutation grading** — the filesystem-not-transcript rule.
-6. **The three seams** — adding a model / a task / a harness.
-7. **Patterns to steal** — what generalises to future benchmark work.
+1. **Anatomy of one cell** ✅ — the atomic unit. *Has code citations; grandfathered
+   in because it landed, but do not imitate its style.*
+2. **The meter on the wire** ✅ — the proxy, why measurement sits outside the agent.
+3. **Speed, honestly** — the two speeds, and spotting untrustworthy rows in his own file.
+4. **Didn't deliver vs didn't run** — the fail/error split and why it changes rankings.
+5. **Grading by consequence** — filesystem-not-transcript, and mutation grading.
+6. **Reading the verdict** — running a sweep and interpreting the report end-to-end.
+7. **Commissioning a task** — specifying a new task an agent will build, and
+   reviewing what comes back. Replaces the old "extension seams" lesson.
+8. **Patterns to steal** — what generalises to future benchmarking work.
 
-## Open questions to grill on later
+**Removed from the arc:** "three extension seams" (adding a task / model / harness
+by hand). Resolved 2026-07-19 — extension happens by directing an agent, so the
+skill needed is *specification and review*, not authorship. See
+`learning-records/0002`. **Do not offer a Python track again unless he raises it.**
 
-- Can Korab defend *why* runs are sequential, unprompted?
-- Does he spot that `wall_time_s` is a **sum of per-call durations**, not elapsed sweep time?
-- Would he catch the harness-neutrality violation if a task prompt mentioned a harness?
+## Grilling questions for later
+
+- Can he defend *why* runs are sequential, unprompted?
+- Does he notice that "wall time" excludes the agent's own thinking?
+- Given a results row with a blank prefill speed, does he catch that the decode
+  figure is blended and not comparable?

@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 2 · The Meter on the Wire</title>
+<style>
+  :root{
+    --ink:#1a1a18; --ink-soft:#55524c; --ink-faint:#8b877f;
+    --paper:#fdfcf9; --rule:#d8d4cb; --accent:#8a2f16; --accent-soft:#f3ebe6;
+    --tag-bg:#f0ece3; --ok:#2f6b3f;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ink:#e8e5de; --ink-soft:#b0aca3; --ink-faint:#7d796f;
+      --paper:#16150f; --rule:#33312a; --accent:#e08c6a; --accent-soft:#2a211c;
+      --tag-bg:#252319; --ok:#7fbf8f;
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    font-size:19px; line-height:1.62;
+  }
+  .wrap{max-width:44rem; margin:0 auto; padding:4rem 1.5rem 6rem}
+  header{border-bottom:1px solid var(--rule); padding-bottom:1.6rem; margin-bottom:2.4rem}
+  .eyebrow{font-family:system-ui,sans-serif; font-size:.7rem; font-weight:600;
+    letter-spacing:.16em; text-transform:uppercase; color:var(--accent); margin:0 0 .7rem}
+  h1{font-size:2.15rem; line-height:1.15; margin:0 0 .6rem; font-weight:400; letter-spacing:-.01em}
+  .standfirst{font-size:1.08rem; color:var(--ink-soft); font-style:italic; margin:0}
+  h2{font-size:1.02rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase;
+    margin:3.2rem 0 1rem; padding-bottom:.4rem; border-bottom:1px solid var(--rule);
+    font-family:system-ui,-apple-system,sans-serif}
+  p{margin:0 0 1.1rem}
+  .lede{font-size:1.06rem}
+  a{color:var(--accent); text-decoration:none; border-bottom:1px solid rgba(138,47,22,.3)}
+  a:hover{border-bottom-color:var(--accent)}
+  .val{font-family:system-ui,sans-serif; font-size:.84em; background:var(--tag-bg);
+    padding:.12em .45em; border-radius:3px; white-space:nowrap}
+  .keypoint{background:var(--accent-soft); border-left:3px solid var(--accent);
+    padding:1rem 1.2rem; margin:1.8rem 0; font-size:.97rem}
+  .keypoint p:last-child{margin-bottom:0}
+  aside.margin{font-size:.86rem; color:var(--ink-faint); line-height:1.5;
+    border-left:2px solid var(--rule); padding-left:.9rem; margin:1.4rem 0}
+  .analogy{border:1px dashed var(--rule); padding:.9rem 1.1rem; margin:1.4rem 0;
+    font-size:.93rem; color:var(--ink-soft)}
+  .analogy b{color:var(--ink); font-style:normal}
+  .analogy p:last-child{margin-bottom:0}
+  figure{margin:2rem 0}
+  figure svg{width:100%; height:auto; display:block}
+  figcaption{font-size:.84rem; color:var(--ink-faint); margin-top:.7rem; text-align:center}
+  ul.plain{list-style:none; padding:0; margin:1.2rem 0}
+  ul.plain li{padding:0 0 .85rem 1.6rem; position:relative; font-size:.96rem}
+  ul.plain li::before{content:"—"; position:absolute; left:0; color:var(--accent)}
+  ul.plain b{display:block}
+  .quiz{border:1px solid var(--rule); padding:1.4rem 1.5rem; margin:1.6rem 0; background:var(--tag-bg)}
+  .quiz .q{font-weight:600; margin:0 0 1rem; font-size:1rem}
+  .opt{display:block; width:100%; text-align:left; margin:0 0 .5rem; padding:.6rem .9rem;
+    background:var(--paper); border:1px solid var(--rule); border-radius:4px;
+    font-family:inherit; font-size:.92rem; color:var(--ink); cursor:pointer; line-height:1.4}
+  .opt:hover:not(:disabled){border-color:var(--accent)}
+  .opt:disabled{cursor:default; opacity:.75}
+  .opt.right{border-color:var(--ok); background:rgba(47,107,63,.09); opacity:1}
+  .opt.wrong{border-color:var(--accent); background:rgba(138,47,22,.08); opacity:1}
+  .fb{margin:.8rem 0 0; font-size:.9rem; color:var(--ink-soft); display:none}
+  .fb.show{display:block}
+  .nextup{background:var(--accent-soft); padding:1.1rem 1.3rem; margin-top:2rem; font-size:.95rem}
+  .nextup p:last-child{margin-bottom:0}
+  footer{margin-top:4rem; padding-top:1.4rem; border-top:1px solid var(--rule);
+    font-size:.85rem; color:var(--ink-faint)}
+  footer a{font-size:.85rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">Lesson 02 · Eval Suite</p>
+  <h1>The Meter on the Wire</h1>
+  <p class="standfirst">Every speed number you will ever quote from this suite comes from one small, stubborn component. Here is what it does, and what it refuses to do.</p>
+</header>
+
+<p class="lede">Start with an awkward question. You want to say <em>"this model writes 69 words per second."</em> Where does that number actually come from?</p>
+
+<h2>The obvious answer, and why it's poison</h2>
+
+<p>The obvious answer is: ask the agent. Pi knows how long it waited. So does Goose. Just read what they print and write it down.</p>
+
+<p>That would quietly destroy the entire experiment, for three reasons.</p>
+
+<ul class="plain">
+  <li><b>They don't measure the same thing.</b> Each agent program was written by different people with different ideas about when the clock starts and stops. Comparing Pi's number to Goose's number is comparing a stopwatch to a sundial and calling it a race.</li>
+  <li><b>They don't all report it.</b> Some print timing, some don't, some only in certain modes.</li>
+  <li><b>They change.</b> An agent update reformats its output, and suddenly your numbers stop arriving — or worse, keep arriving and mean something new. Your results file spans months. It cannot quietly change units halfway down.</li>
+</ul>
+
+<p>So the suite refuses to ask. It measures somewhere the agents cannot influence, and do not even know about.</p>
+
+<h2>Put a meter on the pipe</h2>
+
+<p>Every agent, whatever else it does, must eventually talk to the model. And Ollama — the program serving your models — listens at one single place on your machine. That's a chokepoint. <em>Everything</em> goes through it.</p>
+
+<p>So the suite slides a meter into that pipe. The agents are told the model lives at a slightly different address; that address is the meter. It passes everything straight through to the real Ollama and hands the replies back, counting as it goes.</p>
+
+<figure>
+<svg viewBox="0 0 660 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagram: the harness talks to the proxy, which forwards to Ollama and counts what passes.">
+  <defs>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="currentColor"/>
+    </marker>
+  </defs>
+  <g fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55" marker-end="url(#ar)">
+    <path d="M158,72 L246,72"/>
+    <path d="M414,72 L502,72"/>
+  </g>
+  <g fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55" marker-end="url(#ar)"
+     stroke-dasharray="4 3">
+    <path d="M502,112 L414,112"/>
+    <path d="M246,112 L158,112"/>
+  </g>
+
+  <g stroke="currentColor" fill="none" stroke-width="1.4">
+    <rect x="18" y="46" width="140" height="92" rx="5"/>
+    <rect x="246" y="46" width="168" height="92" rx="5" stroke-width="2.2"/>
+    <rect x="502" y="46" width="140" height="92" rx="5"/>
+  </g>
+
+  <g font-family="system-ui,sans-serif" fill="currentColor" text-anchor="middle">
+    <text x="88" y="80" font-size="15" font-weight="600">The agent</text>
+    <text x="88" y="101" font-size="11.5" opacity=".62">Pi · Qwen-Code</text>
+    <text x="88" y="117" font-size="11.5" opacity=".62">· Goose</text>
+
+    <text x="330" y="80" font-size="15" font-weight="600">The meter</text>
+    <text x="330" y="101" font-size="11.5" opacity=".62">passes everything through</text>
+    <text x="330" y="117" font-size="11.5" opacity=".62">unchanged — and counts</text>
+
+    <text x="572" y="80" font-size="15" font-weight="600">Ollama</text>
+    <text x="572" y="101" font-size="11.5" opacity=".62">runs the model</text>
+    <text x="572" y="117" font-size="11.5" opacity=".62">on your GPU</text>
+
+    <text x="202" y="64" font-size="10.5" opacity=".7">asks</text>
+    <text x="458" y="64" font-size="10.5" opacity=".7">asks</text>
+    <text x="202" y="132" font-size="10.5" opacity=".7">replies</text>
+    <text x="458" y="132" font-size="10.5" opacity=".7">replies</text>
+
+    <text x="330" y="176" font-size="11.5" opacity=".8">how many words in · how many out · how long · how soon the first one</text>
+  </g>
+  <path d="M330,143 L330,160" stroke="currentColor" stroke-width="1.2" opacity=".45"
+        marker-end="url(#ar)" fill="none"/>
+</svg>
+<figcaption>Neither the agent nor the model knows the meter is there. That is the whole trick.</figcaption>
+</figure>
+
+<div class="keypoint">
+  <p><strong>This is what "harness-neutral" means in practice.</strong> The measurement is not <em>adjusted</em> to be fair across the three agents. It is taken at a place where being unfair isn't possible — the same instrument, the same clock, the same definition, for all of them. Fairness by construction, not by care.</p>
+</div>
+
+<h2>The meter's prime directive</h2>
+
+<p>A meter that changes what flows through it is worse than no meter. So the rule is absolute: <strong>the contents pass through untouched.</strong> Not cleaned up, not reformatted, not "improved". Byte for byte, what Ollama said is what the agent hears.</p>
+
+<p>But there's a wrinkle that eats a surprising amount of the code, and it's worth understanding because it explains a whole class of bugs.</p>
+
+<div class="analogy">
+  <p><b>Think of parcels.</b> Ollama doesn't send a reply as one lump — it sends it as a stream of small packages, each labelled <em>"more coming"</em>. To read them, the meter has to open them.</p>
+  <p>Now it's holding the contents, but the original outer boxes are gone. It cannot pass on the old shipping labels — they described a packaging arrangement that no longer exists. So it must put the contents into fresh boxes with honest new labels.</p>
+  <p><strong>Same contents. New packaging. Always.</strong> Reusing the old labels is what makes the agent hang forever waiting for a parcel that will never arrive.</p>
+</div>
+
+<h2>The one thing it is allowed to change</h2>
+
+<p>Exactly one exception, and it exists because of a real problem you hit live.</p>
+
+<p>Two of your three agents talk to Ollama in a dialect that, by default, <strong>doesn't include the receipt</strong> — the reply arrives with no note of how many words were involved. Ollama will include it, but only if asked, and these agents never ask.</p>
+
+<p>So the meter adds that request on the way past: <em>"and please itemise it."</em> Without this, two of your three agents would log blank token counts forever, and you'd have a comparison with a hole in it.</p>
+
+<aside class="margin">This is the kind of detail that only surfaces by running the thing for real. It isn't in any design document — it was found, diagnosed, and fixed live. Your suite has several of these scars, and they are the most valuable code in it.</aside>
+
+<h2>Two problems of timing</h2>
+
+<p><strong>First: the meter must never hoard.</strong> It would be easier to collect a decent handful of words before passing them on. But that would ruin two things at once — the agent would feel sluggish, and worse, the clock would lie. "How long until the first word came back" is a number the suite depends on. If the meter sits on the first word waiting for eighty more friends, that measurement is fiction. So it forwards whatever has arrived, the instant it arrives, however little that is.</p>
+
+<p><strong>Second: stragglers.</strong> Picture a cell that gets killed for running too long. The agent is gone — but a request it fired off is still trickling back from the model. The next cell starts. That trickle is still arriving. Whose numbers does it join?</p>
+
+<div class="analogy">
+  <p><b>Race numbers.</b> Every request is stamped with the number of the round it belongs to. When a new cell begins, the round number ticks over. Anything arriving late, still wearing the old number, is counted and discarded rather than added to the new total.</p>
+  <p>Without this, one hung run would silently inflate the run that followed it — and you would never know, because the number would look perfectly reasonable.</p>
+</div>
+
+<h2>What the meter does <em>not</em> do</h2>
+
+<p>This surprised me when I checked, and it's the thing to carry into the next lesson: <strong>the meter does no arithmetic.</strong> It never calculates a speed.</p>
+
+<p>All it keeps is a tally — words in, words out, seconds elapsed, and a list of how long each reply took to start. Plain counting. Every rate you see in your results file is worked out <em>afterwards</em>, elsewhere, from those tallies.</p>
+
+<p>That separation is deliberate and it matters: the tallies are <strong>observations</strong>, and the speeds are <strong>interpretations</strong>. Lesson 3 is entirely about the second thing — because that is where the numbers can start to mislead you.</p>
+
+<h2>Check yourself</h2>
+
+<div class="quiz" id="quiz"></div>
+
+<h2>Read next</h2>
+
+<p><strong>Primary source:</strong> <a href="https://arxiv.org/html/2405.14782">Lessons from the Trenches on Reproducible Evaluation of Language Models</a> — the EleutherAI team on what actually breaks model evaluation in practice. Skip the equations; read the sections on why independently-implemented benchmarks stop agreeing with each other. It is the published version of the argument this lesson just made about not asking the agent.</p>
+
+<p><strong>Reference:</strong> <a href="../reference/glossary.html">The Glossary</a> — <em>Proxy</em>, <em>Harness</em>, <em>Adapter</em>, and every measurement term, in plain English.</p>
+
+<div class="nextup">
+  <p><strong>Lesson 3 will be:</strong> speed, honestly. What "69 words per second" is really claiming, the two speeds every model has, and how to spot the rows in your own results file where that number should not be trusted.</p>
+  <p style="margin-top:.7rem"><strong>Ask me things.</strong> The parcel analogy and the race-number analogy are both standing in for real mechanisms — if you want the actual behaviour rather than the picture, ask and I'll go further without reaching for code.</p>
+</div>
+
+<footer>
+  <p>Mission: <a href="../MISSION.md">own this suite end-to-end</a> · Lesson 1: <a href="0001-anatomy-of-one-cell.html">Anatomy of One Cell</a></p>
+</footer>
+
+</div>
+
+<script>
+const QUESTIONS = [
+  {
+    q: "Goose ships an update that completely changes how it reports its own timing. What happens to your measurements?",
+    opts: [
+      "Nothing — the meter reads the wire, not what Goose says",
+      "Goose rows lose their token counts until it is fixed",
+      "All three agents need their adapters rewritten to match",
+      "Only the speed columns break; the word counts survive"
+    ],
+    right: 0,
+    fb: "Exactly. This is the payoff for the whole design. The meter never reads a word the agent prints — it watches the conversation between agent and model, which is a far more stable thing. Agents can change their output format freely and your months-old results stay comparable to today's."
+  },
+  {
+    q: "Why must the meter pass each fragment on the instant it arrives, rather than gathering a batch first?",
+    opts: [
+      "It would record the wrong start time, and feel sluggish",
+      "Ollama closes any connection that holds its output open",
+      "Batched replies would arrive out of their original order",
+      "The agent would resend each request it believed was lost"
+    ],
+    right: 0,
+    fb: "Right — and note that the measurement reason is the serious one. Sluggishness is annoying; a corrupted clock is a corrupted experiment. If the meter waited to accumulate a batch, 'time until the first word' would silently become 'time until roughly eighty words', and every reading-speed number in your file would be wrong in a way nothing would flag."
+  },
+  {
+    q: "A cell is killed for running too long, but one of its requests is still trickling back. Why doesn't it corrupt the next cell?",
+    opts: [
+      "Each request carries a round number; late ones are dropped",
+      "The meter is shut down and restarted between every cell",
+      "Killed cells are left out of the results file altogether",
+      "The next cell waits until all traffic has drained away"
+    ],
+    right: 0,
+    fb: "Yes. And the reason this guard exists at all is worth noticing: it defends against a bug that would produce no error, no warning, and a perfectly plausible-looking number. Those are the dangerous ones. A crash you can see; a slightly-too-high speed reading you would simply believe."
+  }
+];
+
+const box = document.getElementById('quiz');
+QUESTIONS.forEach((item, qi) => {
+  const wrap = document.createElement('div');
+  if (qi) wrap.style.cssText = 'margin-top:1.9rem;padding-top:1.5rem;border-top:1px solid var(--rule)';
+  const q = document.createElement('p');
+  q.className = 'q'; q.textContent = item.q;
+  wrap.appendChild(q);
+  const fb = document.createElement('p');
+  fb.className = 'fb'; fb.textContent = item.fb;
+  const btns = item.opts.map((text, i) => {
+    const b = document.createElement('button');
+    b.className = 'opt'; b.type = 'button'; b.textContent = text;
+    b.addEventListener('click', () => {
+      btns.forEach(x => x.disabled = true);
+      b.classList.add(i === item.right ? 'right' : 'wrong');
+      if (i !== item.right) btns[item.right].classList.add('right');
+      fb.classList.add('show');
+    });
+    wrap.appendChild(b);
+    return b;
+  });
+  wrap.appendChild(fb);
+  box.appendChild(wrap);
+});
+</script>
+</body>
+</html>

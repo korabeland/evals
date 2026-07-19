@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import subprocess
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -144,8 +146,28 @@ def _evolve_schema_if_needed(path: Path) -> None:
         content, ending = _split_line_ending(line)
         new_lines.append(content + pad + ending)
 
-    with path.open("wb") as f:
-        f.writelines(new_lines)
+    # This is the one place the append-only log gets rewritten, so it must
+    # never be able to half-happen. Keep a .bak of the pre-migration bytes
+    # (cheap insurance for the history; an older .bak gets overwritten),
+    # then write the migrated content to a temp file in the same directory
+    # and os.replace() it over the original - atomic on POSIX, so a crash
+    # mid-migration leaves either the old file or the new one, never a
+    # truncated in-between.
+    backup_path = path.with_name(path.name + ".bak")
+    backup_path.write_bytes(raw)
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.writelines(new_lines)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        os.unlink(tmp_name)
+        raise
 
 
 def append(path: str | Path, row: dict) -> None:

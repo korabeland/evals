@@ -114,8 +114,21 @@ def test_header_evolution_pads_old_rows_and_preserves_bytes(tmp_path):
         writer.writerow(old_columns)
         writer.writerow(old_row_1)
         writer.writerow(old_row_2)
+    pre_migration_bytes = log_path.read_bytes()
+
+    # An older .bak from a previous migration gets overwritten, not kept.
+    stale_backup = log_path.with_name(log_path.name + ".bak")
+    stale_backup.write_bytes(b"stale backup from an earlier migration\n")
 
     append(log_path, _row(run_id="run-new", repetition_index=0))
+
+    # The one-time rewrite left a .bak with the exact pre-migration bytes.
+    assert stale_backup.read_bytes() == pre_migration_bytes
+    # ... and no half-written temp files behind.
+    assert sorted(p.name for p in log_path.parent.iterdir()) == [
+        "results.csv",
+        "results.csv.bak",
+    ]
 
     lines = log_path.read_text().splitlines(keepends=False)
     pad = "," * (len(COLUMNS) - len(old_columns))

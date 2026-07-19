@@ -24,6 +24,7 @@ case. A nonzero exit means this script itself crashed, which the grading
 engine treats as an infra error (grader_crash), not a model failure.
 """
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -44,6 +45,13 @@ def _verdict(status: str, failure_reason: str = "") -> dict:
     return {"status": status, "failure_reason": failure_reason}
 
 
+def _pytest_available() -> bool:
+    """This grader's whole mechanism is running pytest; if pytest isn't
+    importable in this interpreter, every round would "fail" for infra
+    reasons and misgrade the model. Preflight it instead."""
+    return importlib.util.find_spec("pytest") is not None
+
+
 def _run_pytest(test_file: Path, impl_file: Path) -> int:
     """Copy test_file + impl_file (as is_valid.py) into a fresh temp dir,
     run pytest there, and return its exit code."""
@@ -61,6 +69,10 @@ def _run_pytest(test_file: Path, impl_file: Path) -> int:
 
 
 def main() -> None:
+    if not _pytest_available():
+        print(json.dumps(_verdict("error", "pytest_missing")))
+        return
+
     workspace_dir = Path(sys.argv[1])
     test_file = workspace_dir / "test_is_valid.py"
 

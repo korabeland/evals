@@ -3,9 +3,9 @@ against a workspace, and translates the outcome into the pass/fail/error
 taxonomy.
 
 The engine stays ignorant of task internals - it only knows two contracts:
-the task.toml manifest shape, and the one-line JSON verdict a grade.py must
-print. Everything task-specific (what "correct" means) lives in the task's
-own grade.py, never here.
+the task.toml manifest shape, and the JSON verdict line a grade.py must
+print to stdout. Everything task-specific (what "correct" means) lives in
+the task's own grade.py, never here.
 """
 
 from __future__ import annotations
@@ -87,25 +87,33 @@ def load_task(task_dir: str | Path) -> Task:
 def grade(task: Task, workspace_dir: str | Path) -> Verdict:
     """Run the task's grade.py against workspace_dir and return a Verdict.
 
-    grade.py runs as `python3 grade.py <workspace_dir>` with cwd=task.path,
-    in its own process group (start_new_session=True) so a timeout can kill
-    the whole tree - model-written code the grader executes can hang or
-    fork, and a lone-pid kill would leave orphans running.
+    grade.py runs as `python3 grade.py <workspace_dir>` with
+    cwd=workspace_dir - model code imported during grading that does
+    relative-path I/O must land in the temp workspace, never in the
+    checked-in tasks/ tree (graders resolve their own assets via
+    Path(__file__).parent, so they don't need cwd=task dir). It runs in its
+    own process group (start_new_session=True) so a timeout can kill the
+    whole tree - model-written code the grader executes can hang or fork,
+    and a lone-pid kill would leave orphans running.
+
+    The Popen is used as a context manager so its stdout/stderr pipe fds
+    are closed on every path, including the timeout-kill one.
     """
-    grade_script = task.path / "grade.py"
-    proc = subprocess.Popen(
+    grade_script = (task.path / "grade.py").resolve()
+    workspace_dir = Path(workspace_dir).resolve()
+    with subprocess.Popen(
         [sys.executable, str(grade_script), str(workspace_dir)],
-        cwd=task.path,
+        cwd=workspace_dir,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
-    )
-    try:
-        stdout, _stderr = proc.communicate(timeout=task.timeout_s)
-    except subprocess.TimeoutExpired:
-        kill_process_group(proc)
-        return Verdict("fail", "timeout")
+    ) as proc:
+        try:
+            stdout, _stderr = proc.communicate(timeout=task.timeout_s)
+        except subprocess.TimeoutExpired:
+            kill_process_group(proc)
+            return Verdict("fail", "timeout")
 
     if proc.returncode != 0:
         # A grader that crashes is an infra bug, not a model shortfall.
@@ -130,20 +138,20 @@ def kill_process_group(proc: subprocess.Popen) -> None:
 
 
 def _parse_verdict(stdout: str) -> Verdict:
-    """A valid verdict is exactly one non-blank line of JSON on stdout with
-    a recognized status. Anything else (no output, extra lines, garbage,
-    an unrecognized status) is a grader bug, not a real verdict.
+    """Take the LAST stdout line that parses as a valid verdict (JSON dict
+    with a recognized status). Stray non-verdict lines are tolerated and
+    ignored - model code the grader imports in-process can print() at
+    import time, and that must not flip a real verdict into grader_crash.
+    No valid verdict line anywhere is still a grader bug, not a verdict.
     """
-    lines = [line for line in stdout.splitlines() if line.strip()]
-    if len(lines) != 1:
-        return Verdict("error", "grader_crash")
+    for line in reversed(stdout.splitlines()):
+        if not line.strip():
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data.get("status") in _VALID_STATUSES:
+            return Verdict(data["status"], data.get("failure_reason", ""))
 
-    try:
-        data = json.loads(lines[0])
-    except json.JSONDecodeError:
-        return Verdict("error", "grader_crash")
-
-    if not isinstance(data, dict) or data.get("status") not in _VALID_STATUSES:
-        return Verdict("error", "grader_crash")
-
-    return Verdict(data["status"], data.get("failure_reason", ""))
+    return Verdict("error", "grader_crash")

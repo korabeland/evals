@@ -211,6 +211,17 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float) -> tupl
         except subprocess.TimeoutExpired:
             grading.kill_process_group(proc)
             return "timeout", ""
+        except KeyboardInterrupt:
+            # The 2am scenario: the harness runs in its own session
+            # (start_new_session=True), so a terminal Ctrl-C never reaches
+            # it — without this kill, interrupting the sweep would leave a
+            # model-driving agent running headless in the background.
+            # Re-raise so the whole sweep stops (the cell's finally still
+            # stops the memory poller, run()'s finally still stops the
+            # proxy); the loop's `except Exception` deliberately lets
+            # KeyboardInterrupt through.
+            grading.kill_process_group(proc)
+            raise
     return "ok", ""
 
 
@@ -326,6 +337,17 @@ def run(
             if name not in registry:
                 raise config.ConfigError(
                     f"unknown model {name!r}; valid models: {', '.join(sorted(registry))}"
+                )
+            if registry[name].host:
+                # config parses `host` but nothing routes it — the proxy
+                # always forwards to PROXY_UPSTREAM. Silently accepting the
+                # field would run a "cloud" model against the local daemon
+                # and log rows attributed to the wrong backend, so reject
+                # loudly instead.
+                raise config.ConfigError(
+                    f"model {name!r}: per-model host overrides are not "
+                    f"supported yet — cloud models route through the local "
+                    f"Ollama daemon; unset 'host' in models.toml"
                 )
         for name in harnesses:
             if name not in config.HARNESSES:

@@ -11,11 +11,13 @@ Also covers pi.ensure_provider_entry against tmp models.json files (never
 the real ~/.pi path).
 """
 
+import _thread
 import json
 import os
 import shutil
 import sys
 import textwrap
+import threading
 import time
 import types
 
@@ -376,6 +378,59 @@ def test_harness_timeout_is_model_failure_and_kills_process_group(rig, monkeypat
 
 
 # ---------------------------------------------------------------------------
+# Scenario (e2): Ctrl-C mid-harness — the 2am scenario. start_new_session
+# means terminal SIGINT never reaches the harness, so the runner must kill
+# the process group itself and re-raise so the sweep stops.
+# ---------------------------------------------------------------------------
+
+
+def test_keyboard_interrupt_kills_harness_group_and_propagates(rig):
+    sleep_script = write_script(
+        rig.tmp_path,
+        "sleep_script.py",
+        textwrap.dedent(
+            """\
+            import os, subprocess, sys, time
+            open("pid.txt", "w").write(str(os.getpid()))
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"])
+            open("child_pid.txt", "w").write(str(child.pid))
+            time.sleep(60)
+            """
+        ),
+    )
+    rig.adapters["fake-sleep"] = fake_adapter(sleep_script)
+
+    def interrupt_once_harness_is_running():
+        # Wait for the harness script's child to exist — by then the main
+        # thread is parked in proc.wait() inside _run_harness — then raise
+        # KeyboardInterrupt in the main thread, like a terminal Ctrl-C.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if rig.created and (rig.created[0] / "child_pid.txt").exists():
+                time.sleep(0.1)  # let the main thread settle into wait()
+                _thread.interrupt_main()
+                return
+            time.sleep(0.02)
+
+    trigger = threading.Thread(
+        target=interrupt_once_harness_is_running, daemon=True)
+    trigger.start()
+
+    # The interrupt must propagate out of run() — a sweep the operator
+    # killed must actually stop, not swallow the signal as an error row.
+    with pytest.raises(KeyboardInterrupt):
+        run_rig(rig, ["fake-sleep"])
+    trigger.join(timeout=5)
+
+    # And the harness process group must be dead: neither the script nor
+    # the child it spawned survives the interrupt.
+    kept = rig.created[0]
+    assert_process_gone(int((kept / "pid.txt").read_text()))
+    assert_process_gone(int((kept / "child_pid.txt").read_text()))
+
+
+# ---------------------------------------------------------------------------
 # Scenario (f): missing binary — infra error naming the path
 # ---------------------------------------------------------------------------
 
@@ -519,6 +574,36 @@ def test_unknown_harness_is_config_error_before_any_row(tmp_path, capsys):
     assert "nope" in err
     for harness_name in config.HARNESSES:
         assert harness_name in err
+
+
+def test_host_override_is_rejected_before_any_row(tmp_path, capsys):
+    """`host` parses from models.toml but nothing routes it — the proxy
+    always forwards to the local daemon. A silent no-op would misattribute
+    rows, so preflight rejects it loudly (decision: reject, don't wire)."""
+    tasks_dir = make_pack(tmp_path)
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        '["cloudy"]\n'
+        'tag = "cloudy:latest"\n'
+        'backend = "ollama-cloud"\n'
+        'host = "https://ollama.com"\n'
+    )
+    results_path = tmp_path / "results.csv"
+
+    rc = runner.run(
+        models=["cloudy"],
+        harnesses=["pi"],  # valid harness — the host check must fire first
+        pack="toy-pack",
+        models_toml=models_toml,
+        tasks_dir=tasks_dir,
+        results_path=results_path,
+    )
+
+    assert rc == 1
+    assert not results_path.exists()  # config typo never reaches the log
+    err = capsys.readouterr().err
+    assert "'cloudy'" in err  # names the offending model
+    assert "host" in err and "not supported" in err
 
 
 # ---------------------------------------------------------------------------

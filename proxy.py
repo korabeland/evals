@@ -59,6 +59,14 @@ class RunMetrics:
 
     def __init__(self):
         self._lock = threading.Lock()
+        # Generation counter — the cross-run attribution guard. A harness
+        # killed on timeout can leave an in-flight Ollama generation still
+        # streaming through a laggard handler thread; without the guard, that
+        # call's completion would land in the NEXT cell's sums after reset().
+        # Handlers pin their call to the generation current when the upstream
+        # request went out; add_call/add_error silently drop stale ones.
+        # Lives outside _zero() so it survives (and is bumped by) reset().
+        self.generation = 0
         self._zero()
 
     def _zero(self):
@@ -74,9 +82,17 @@ class RunMetrics:
     def reset(self):
         with self._lock:
             self._zero()
+            self.generation += 1
 
-    def add_call(self, prompt_tokens, completion_tokens, wall_time_s, ttfb_s):
+    def current_generation(self):
         with self._lock:
+            return self.generation
+
+    def add_call(self, prompt_tokens, completion_tokens, wall_time_s, ttfb_s,
+                 generation=None):
+        with self._lock:
+            if generation is not None and generation != self.generation:
+                return  # stale call from before a reset() — not this run's
             self.calls += 1
             self.prompt_tokens += prompt_tokens
             self.completion_tokens += completion_tokens
@@ -84,8 +100,10 @@ class RunMetrics:
             if ttfb_s is not None:  # None only if the body was empty
                 self.first_token_latencies.append(ttfb_s)
 
-    def add_error(self):
+    def add_error(self, generation=None):
         with self._lock:
+            if generation is not None and generation != self.generation:
+                return  # stale error from before a reset() — not this run's
             self.errored_calls += 1
 
     def snapshot(self):
@@ -246,6 +264,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # proxy-imposed latency a harness talking directly would not feel.
         # A stale kept-alive connection (upstream closed it between calls)
         # gets one rebuild-and-retry before we give up with a 502.
+        #
+        # Pin this call to the accumulator generation BEFORE the upstream
+        # request goes out: if the runner reset()s mid-flight (harness killed
+        # at its timeout while Ollama keeps streaming through this laggard
+        # thread), the recorded generation won't match and add_call/add_error
+        # drop the stale sums instead of bleeding them into the next cell.
+        gen = proxy.metrics.current_generation()
         start = time.monotonic()  # wall clock: request-sent -> body streamed
         resp = None
         for attempt in (1, 2):
@@ -266,11 +291,29 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     # Upstream genuinely unreachable (refused, DNS, reset
                     # before headers). Tell the harness plainly; the handler
                     # thread survives and the next request starts fresh.
-                    proxy.metrics.add_error()
+                    proxy.metrics.add_error(generation=gen)
                     self._send_502()
                     return
 
         # ---- response side (the load-bearing part) ------------------------
+        # Bodiless responses first: HEAD replies and 204/304/1xx statuses
+        # carry no body by definition, so declaring chunked encoding and
+        # writing a terminal chunk here would desync a kept-alive client —
+        # it would read our framing bytes as the start of its NEXT response.
+        # Unreachable with current harnesses, but free to be correct.
+        if (self.command == "HEAD" or resp.status in (204, 304)
+                or 100 <= resp.status < 200):
+            resp.read()  # zero-length drain; keeps the upstream conn reusable
+            try:
+                self.send_response(resp.status)
+                for name, value in resp.getheaders():
+                    if name.lower() not in _HOP_BY_HOP:
+                        self.send_header(name, value)
+                self.end_headers()
+            except OSError:
+                self.close_connection = True  # client gone; nothing recorded
+            return
+
         # http.client has ALREADY de-chunked resp for us, so we must not echo
         # the upstream's framing headers. Forward status + end-to-end headers,
         # then declare our own chunked encoding and write the framing
@@ -313,7 +356,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # already be on the wire, so a 502 is impossible — count the
             # call as errored and drop this connection. The upstream
             # connection is half-read and unusable — discard it too.
-            proxy.metrics.add_error()
+            proxy.metrics.add_error(generation=gen)
             self.close_connection = True
             conn.close()
             self._upstream_conn = None
@@ -332,7 +375,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # calls/wall-time sums ("record nothing").
         usage = _extract_usage(tee)  # bytearray decodes directly; no copy
         if usage is not None:
-            proxy.metrics.add_call(usage[0], usage[1], wall, ttfb)
+            proxy.metrics.add_call(usage[0], usage[1], wall, ttfb,
+                                   generation=gen)
 
         try:
             # Terminal zero-length chunk ends the chunked body.

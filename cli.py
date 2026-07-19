@@ -3,9 +3,10 @@
 
 This module only does argument parsing. The actual work (running a matrix of
 model x harness x task combinations, or aggregating the results log into a
-table) lives in runner.py and report.py — and validation of model/harness/
-pack names lives in runner.run, the single validation home, so a typo fails
-the same way no matter which entry point hit it.
+table) lives in runner.py and report.py. Validation of model/harness/pack
+names for `run` lives in runner.run; `bench` validates its own --model here
+via validate_choices (it loads the registry itself and never goes through
+runner).
 """
 
 from __future__ import annotations
@@ -129,6 +130,12 @@ def build_parser() -> argparse.ArgumentParser:
     report_parser.add_argument(
         "--until", metavar="DATE", help="Only include runs on or before this ISO date."
     )
+    report_parser.add_argument(
+        "--format",
+        choices=["table", "json"],
+        default="table",
+        help="Output format: fixed-width table (default) or machine-readable JSON.",
+    )
 
     return parser
 
@@ -176,7 +183,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    return report.run(pack=args.pack, since=args.since, until=args.until)
+    return report.run(
+        pack=args.pack, since=args.since, until=args.until, fmt=args.format
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

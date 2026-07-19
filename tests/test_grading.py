@@ -95,6 +95,7 @@ def test_grader_that_raises_is_grader_crash(tmp_path):
 
 
 def test_grader_printing_garbage_is_grader_crash(tmp_path):
+    # Garbage-only stdout: no line anywhere parses as a verdict.
     task_dir = _write_toy_task(
         tmp_path,
         "toy_garbage",
@@ -107,6 +108,68 @@ def test_grader_printing_garbage_is_grader_crash(tmp_path):
     verdict = grade(task, workspace)
 
     assert verdict == Verdict("error", "grader_crash")
+
+
+def test_stray_stdout_lines_tolerated_verdict_wins(tmp_path):
+    # Model code imported in-process by a grader can print() at import time.
+    # Stray non-verdict lines must be ignored; the verdict line still counts.
+    task_dir = _write_toy_task(
+        tmp_path,
+        "toy_stray",
+        "import json\n"
+        "print('hello from model code at import')\n"
+        "print('another stray line')\n"
+        "print(json.dumps({'status': 'fail', 'failure_reason': 'wrong_answer'}))\n",
+    )
+    workspace = tmp_path / "workspace_stray"
+    workspace.mkdir()
+
+    task = load_task(task_dir)
+    verdict = grade(task, workspace)
+
+    assert verdict == Verdict("fail", "wrong_answer")
+
+
+def test_last_valid_verdict_line_wins(tmp_path):
+    # If several lines parse as verdicts (should not happen, but stray model
+    # output could coincidentally be verdict-shaped), the LAST one - the
+    # grader's own final print - is the verdict.
+    task_dir = _write_toy_task(
+        tmp_path,
+        "toy_last_wins",
+        "import json\n"
+        "print(json.dumps({'status': 'fail', 'failure_reason': 'wrong_answer'}))\n"
+        "print(json.dumps({'status': 'pass', 'failure_reason': ''}))\n",
+    )
+    workspace = tmp_path / "workspace_last_wins"
+    workspace.mkdir()
+
+    task = load_task(task_dir)
+    verdict = grade(task, workspace)
+
+    assert verdict == Verdict("pass", "")
+
+
+def test_grader_runs_with_cwd_in_workspace_not_task_dir(tmp_path):
+    # Model code imported during grading may do relative-path I/O; it must
+    # land in the throwaway workspace, never in the checked-in task dir.
+    task_dir = _write_toy_task(
+        tmp_path,
+        "toy_cwd",
+        "import json\n"
+        "with open('relative_artifact.txt', 'w') as f:\n"
+        "    f.write('written via a relative path')\n"
+        "print(json.dumps({'status': 'pass', 'failure_reason': ''}))\n",
+    )
+    workspace = tmp_path / "workspace_cwd"
+    workspace.mkdir()
+
+    task = load_task(task_dir)
+    verdict = grade(task, workspace)
+
+    assert verdict == Verdict("pass", "")
+    assert (workspace / "relative_artifact.txt").exists()
+    assert not (task_dir / "relative_artifact.txt").exists()
 
 
 def test_grader_timeout_kills_process_group_no_orphan(tmp_path):
@@ -136,7 +199,9 @@ def test_grader_timeout_kills_process_group_no_orphan(tmp_path):
     # sleeps to finish on their own.
     assert elapsed < 10
 
-    child_pid_file = task_dir / "child_pid.txt"
+    # The grader wrote child_pid.txt via a relative path, so it lands in the
+    # workspace (the grader subprocess cwd), not the task dir.
+    child_pid_file = workspace / "child_pid.txt"
     assert child_pid_file.exists(), "grader didn't get far enough to spawn its child"
     child_pid = int(child_pid_file.read_text())
 

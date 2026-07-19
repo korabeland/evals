@@ -31,33 +31,44 @@ def post_json(url: str, payload: dict, timeout: float):
         return json.load(resp)
 
 
-def tag_matches(ps_name: str, tag: str) -> bool:
-    """Fuzzy tag match for /api/ps rows: prefix either way, or same base name.
+def tag_matches(ps_name: str, tag: str, *, exact: bool = False) -> bool:
+    """Tag match for /api/ps rows: exact name first, prefix as the fallback.
 
-    Ollama's ps listing may carry a more (or less) qualified spelling of the
-    tag than the registry does ("qwen3:8b" vs "qwen3:8b-q4_K_M"), so an exact
-    == would silently drop memory readings.
+    exact=True accepts only the exact spelling (`tag`, or the bare-tag
+    "name:latest" form Ollama lists). exact=False additionally accepts a
+    prefix either way, because the ps listing may carry a more (or less)
+    qualified spelling of the tag than the registry does ("qwen3:8b" vs
+    "qwen3:8b-q4_K_M"), and an exact-only match would silently drop memory
+    readings there. Deliberately NO bare base-name equality: that matched
+    across quantizations/sizes of the same family (qwen3.5:9b-nvfp4 vs
+    qwen3.5:4b-nvfp4) and attributed one model's memory to another.
     """
-    return (
-        ps_name.startswith(tag)
-        or tag.startswith(ps_name)
-        or ps_name.split(":")[0] == tag.split(":")[0]
-    )
+    if ps_name == tag or ps_name == tag + ":latest":
+        return True
+    if exact:
+        return False
+    return ps_name.startswith(tag) or tag.startswith(ps_name)
 
 
 def size_vram_for_tag(ps_payload: dict, tag: str) -> int | None:
     """Find `tag`'s size_vram (in BYTES) in a GET /api/ps payload, or None.
 
     Walks the models[] list tolerating either "name" or "model" as the key
-    (both spellings appear in the wild), matches via tag_matches, and only
-    accepts a numeric size_vram. Callers convert bytes to MB themselves.
+    (both spellings appear in the wild), and only accepts a numeric
+    size_vram. Exact-first: if any row matches the tag exactly, only exact
+    rows are considered - the prefix fallback only kicks in when no exact
+    spelling is resident, so a same-family resident can't shadow the real
+    model. Callers convert bytes to MB themselves.
     """
-    for m in ps_payload.get("models", []):
-        if not isinstance(m, dict):
-            continue
-        name = m.get("name") or m.get("model") or ""
-        if not tag_matches(name, tag):
-            continue
+    named = [
+        (m.get("name") or m.get("model") or "", m)
+        for m in ps_payload.get("models", [])
+        if isinstance(m, dict)
+    ]
+    matched = [m for name, m in named if tag_matches(name, tag, exact=True)]
+    if not matched:
+        matched = [m for name, m in named if tag_matches(name, tag)]
+    for m in matched:
         size = m.get("size_vram")
         if isinstance(size, (int, float)):
             return int(size)

@@ -8,6 +8,7 @@ end-to-end, no pandas) -- at this suite's scale that is plenty fast.
 
 from __future__ import annotations
 
+import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -96,6 +97,8 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "model_tag": model_tag,
         "harness": harness,
         "is_local": is_local,
+        "passes": passes,
+        "valid_runs": valid_runs,
         "pass_fraction": pass_fraction,
         "pass_str": pass_str,
         "mean_tokps": mean_tokps,
@@ -177,44 +180,107 @@ def _render_table(cells: list[dict]) -> list[str]:
     return lines
 
 
+def _aggregate(rows: list[dict]) -> dict:
+    """Group filtered rows into cells and compute the notices, once, for
+    both renderers (table and json) - the numbers can never diverge between
+    formats because they come from this single place.
+
+    Bench rows (harness == "direct") are aggregated the same way but kept
+    out of `cells`: a direct API call isn't a daily-driver candidate, so it
+    must not compete in the F2 ranking or trigger the close-call rule. They
+    come back separately as `benches` so the data stays visible.
+    """
+    grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for row in rows:
+        grouped[(row.get("model_tag"), row.get("harness"))].append(row)
+
+    all_cells = [_build_cell(key, cell_rows) for key, cell_rows in grouped.items()]
+    cells = [c for c in all_cells if c["harness"] != "direct"]
+    benches = [c for c in all_cells if c["harness"] == "direct"]
+    cells.sort(key=_sort_key)
+    benches.sort(key=_sort_key)
+
+    error_rows = [r for r in rows if r.get("status") == "error"]
+    return {
+        "cells": cells,
+        "benches": benches,
+        "error_notice": _error_notice(error_rows),
+        "close_call": _close_call_notice(cells),
+    }
+
+
+def _render_report(agg: dict, out: IO[str]) -> None:
+    for line in _render_table(agg["cells"]):
+        print(line, file=out)
+
+    if agg["benches"]:
+        print("", file=out)
+        print("direct benches (not ranked -- harness=direct rows never "
+              "compete for daily driver):", file=out)
+        for line in _render_table(agg["benches"]):
+            print(line, file=out)
+
+    if agg["error_notice"]:
+        print(agg["error_notice"], file=out)
+    if agg["close_call"]:
+        print(agg["close_call"], file=out)
+
+
+def _cell_to_json(cell: dict) -> dict:
+    return {
+        "model_tag": cell["model_tag"],
+        "harness": cell["harness"],
+        "local": cell["is_local"],
+        "passes": cell["passes"],
+        "valid_runs": cell["valid_runs"],
+        "pass_rate": cell["pass_fraction"],
+        "decode_tps_mean": cell["mean_tokps"],
+        "peak_memory_mb_mean": cell["mean_mem"],
+        "cost_usd_sum": cell["total_cost"],
+        "last_run": cell["last_run_date"],
+        "errors": cell["error_count"],
+    }
+
+
+def _render_json(agg: dict, out: IO[str]) -> None:
+    payload = {
+        "cells": [_cell_to_json(c) for c in agg["cells"]],
+        "benches": [_cell_to_json(c) for c in agg["benches"]],
+        "error_notice": agg["error_notice"],
+        "close_call": agg["close_call"],
+    }
+    print(json.dumps(payload, indent=2), file=out)
+
+
 def run(
     pack: str | None = None,
     since: str | None = None,
     until: str | None = None,
     path: str | Path = DEFAULT_LOG_PATH,
     out: IO[str] | None = None,
+    fmt: str = "table",
 ) -> int:
-    """Print the comparison table for the given filters. Returns an exit code."""
+    """Print the comparison report for the given filters. Returns an exit
+    code. fmt is "table" (fixed-width text, the default) or "json" (one
+    machine-readable dump of the same aggregation)."""
     if out is None:
         out = sys.stdout
 
     rows = resultslog.read(path)
-    if not rows:
-        print("no runs yet", file=out)
-        return 0
-
     rows = _filter_rows(rows, pack=pack, since=since, until=until)
     if not rows:
-        print("no runs yet", file=out)
+        if fmt == "json":
+            _render_json(
+                {"cells": [], "benches": [], "error_notice": None, "close_call": None},
+                out,
+            )
+        else:
+            print("no runs yet", file=out)
         return 0
 
-    grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for row in rows:
-        grouped[(row.get("model_tag"), row.get("harness"))].append(row)
-
-    cells = [_build_cell(key, cell_rows) for key, cell_rows in grouped.items()]
-    cells.sort(key=_sort_key)
-
-    for line in _render_table(cells):
-        print(line, file=out)
-
-    error_rows = [r for r in rows if r.get("status") == "error"]
-    error_notice = _error_notice(error_rows)
-    if error_notice:
-        print(error_notice, file=out)
-
-    close_call = _close_call_notice(cells)
-    if close_call:
-        print(close_call, file=out)
-
+    agg = _aggregate(rows)
+    if fmt == "json":
+        _render_json(agg, out)
+    else:
+        _render_report(agg, out)
     return 0

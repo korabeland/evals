@@ -12,6 +12,7 @@ case. A nonzero exit means this script itself crashed, which the grading
 engine treats as an infra error (grader_crash), not a model failure.
 """
 
+import contextlib
 import importlib.util
 import json
 import sys
@@ -37,39 +38,49 @@ def main() -> None:
         print(json.dumps(_verdict("fail", "no_artifact")))
         return
 
+    # Model code runs in-process here: redirect its stdout to stderr so a
+    # stray print() can't pollute the verdict line, and catch BaseException
+    # so a sys.exit()/KeyboardInterrupt from model code grades as a crash
+    # instead of killing this grader (which would look like an infra error).
     try:
-        module = _load_module(module_path)
-    except Exception:
+        with contextlib.redirect_stdout(sys.stderr):
+            module = _load_module(module_path)
+    except BaseException:
         print(json.dumps(_verdict("fail", "crash")))
         return
 
     try:
-        # Regression check: the pre-existing ops, untouched.
-        assert module.add(2, 3) == 5
-        assert module.add(-1, 1) == 0
-        assert module.subtract(10, 4) == 6
-        assert module.subtract(0, 5) == -5
-        assert module.multiply(3, 4) == 12
-        assert module.multiply(-2, 5) == -10
+        with contextlib.redirect_stdout(sys.stderr):
+            # Regression check: the pre-existing ops, untouched.
+            assert module.add(2, 3) == 5
+            assert module.add(-1, 1) == 0
+            assert module.subtract(10, 4) == 6
+            assert module.subtract(0, 5) == -5
+            assert module.multiply(3, 4) == 12
+            assert module.multiply(-2, 5) == -10
 
-        # New behavior: divide.
-        divide = module.divide
-        assert divide(10, 2) == 5
-        assert divide(7, 2) == 3.5
-        assert divide(-9, 3) == -3
+            # New behavior: divide.
+            divide = module.divide
+            assert divide(10, 2) == 5
+            assert divide(7, 2) == 3.5
+            assert divide(-9, 3) == -3
 
-        try:
-            divide(5, 0)
-        except ValueError:
-            pass
-        except Exception as e:
-            raise AssertionError(
-                f"divide(5, 0) raised {type(e).__name__}, expected ValueError"
-            ) from e
-        else:
-            raise AssertionError("divide(5, 0) did not raise")
+            try:
+                divide(5, 0)
+            except ValueError:
+                pass
+            except Exception as e:
+                raise AssertionError(
+                    f"divide(5, 0) raised {type(e).__name__}, expected ValueError"
+                ) from e
+            else:
+                raise AssertionError("divide(5, 0) did not raise")
     except Exception:
         print(json.dumps(_verdict("fail", "wrong_answer")))
+        return
+    except BaseException:
+        # SystemExit/KeyboardInterrupt raised by model code mid-call.
+        print(json.dumps(_verdict("fail", "crash")))
         return
 
     print(json.dumps(_verdict("pass")))

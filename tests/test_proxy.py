@@ -19,6 +19,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 # Flat layout: proxy.py lives at the repo root, one level up from tests/.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -72,8 +74,10 @@ def stub_upstream(responder):
     """Canned-response upstream on an ephemeral port.
 
     Yields (port, received): `received` collects one dict per request —
-    method, path, headers, raw body — so tests can assert what the proxy
-    actually sent upstream.
+    method, path, headers, raw body, plus the client (host, port) the request
+    arrived on — so tests can assert what the proxy actually sent upstream
+    AND how many distinct upstream TCP connections carried it (same source
+    port == same connection).
     """
     received = []
 
@@ -91,11 +95,13 @@ def stub_upstream(responder):
                 "path": self.path,
                 "headers": dict(self.headers),
                 "body": body,
+                "client": self.client_address,
             })
             responder(self)
 
         do_GET = _serve
         do_POST = _serve
+        do_HEAD = _serve
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -359,3 +365,222 @@ def test_v1_stream_gets_include_usage_injected():
                  body=b'{"model":"m","stream":true,"stream_options":{"chunk_size":1}}')
             sent = json.loads(received[4]["body"])
             assert sent["stream_options"] == {"chunk_size": 1, "include_usage": True}
+
+
+# ---------------------------------------------------------------------------
+# 10. Generation guard: an in-flight call from before reset() must not bleed
+#     its sums into the next run's accumulator
+# ---------------------------------------------------------------------------
+
+def test_inflight_call_from_before_reset_is_dropped():
+    """The cross-cell metric bleed scenario: a harness killed at its timeout
+    can leave an in-flight Ollama generation still streaming through a
+    laggard handler thread. When the runner reset()s for the next cell, that
+    call's completion must be dropped, not added to the fresh sums."""
+    streaming = threading.Event()  # stub has sent headers + first chunk
+    release = threading.Event()    # test lets the stub finish the stream
+
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/x-ndjson")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        first = NDJSON_LINES[0]
+        handler.wfile.write(f"{len(first):X}\r\n".encode("ascii"))
+        handler.wfile.write(first + b"\r\n")
+        handler.wfile.flush()
+        streaming.set()
+        assert release.wait(timeout=10), "test never released the stub"
+        last = NDJSON_LINES[2]  # the done=true line carrying the counts
+        handler.wfile.write(f"{len(last):X}\r\n".encode("ascii"))
+        handler.wfile.write(last + b"\r\n")
+        handler.wfile.write(b"0\r\n\r\n")
+        handler.wfile.flush()
+
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            result = {}
+
+            def client():
+                result["status"], result["body"] = call(proxy, timeout=15)
+
+            t = threading.Thread(target=client, daemon=True)
+            t.start()
+            assert streaming.wait(timeout=10)
+            # The "run" ends while the call is mid-stream: next cell resets.
+            proxy.metrics.reset()
+            release.set()
+            t.join(timeout=15)
+            assert not t.is_alive()
+            # The stale call itself completed normally toward the client...
+            assert result["status"] == 200
+            # ...but its counts must NOT land in the fresh accumulator.
+            # (add_call runs before the terminal chunk reaches the client,
+            # so once the client read returns, recording already happened.)
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 0
+            assert snap["prompt_tokens"] == 0
+            assert snap["completion_tokens"] == 0
+            assert snap["wall_time_s"] == 0.0
+            assert snap["first_token_latencies"] == []
+
+
+# ---------------------------------------------------------------------------
+# 11. Bodiless responses (204 etc.): no chunk framing, kept-alive client
+#     stays in sync for its next request
+# ---------------------------------------------------------------------------
+
+def test_204_no_body_keeps_kept_alive_client_in_sync():
+    def responder(handler):
+        handler.send_response(204)
+        handler.end_headers()
+
+    with stub_upstream(responder) as (port, received):
+        with proxy_for(port) as proxy:
+            conn = http.client.HTTPConnection("127.0.0.1", proxy.port,
+                                              timeout=5)
+            try:
+                conn.request("GET", "/first")
+                resp = conn.getresponse()
+                assert resp.status == 204
+                assert resp.read() == b""
+                # Second request on the SAME client connection: had the proxy
+                # emitted chunked framing on the 204, its stray terminal
+                # chunk would now be misread as this response's status line.
+                conn.request("GET", "/second")
+                resp2 = conn.getresponse()
+                assert resp2.status == 204
+                assert resp2.read() == b""
+            finally:
+                conn.close()
+    assert [r["path"] for r in received] == ["/first", "/second"]
+
+
+# ---------------------------------------------------------------------------
+# 12. Upstream connection reuse across a client's kept-alive requests
+# ---------------------------------------------------------------------------
+
+def test_upstream_connection_reused_across_kept_alive_requests():
+    with stub_upstream(chunked_responder(NDJSON_LINES)) as (port, received):
+        with proxy_for(port) as proxy:
+            conn = http.client.HTTPConnection("127.0.0.1", proxy.port,
+                                              timeout=5)
+            try:
+                for _ in range(2):
+                    conn.request("POST", "/api/chat", body=b"{}",
+                                 headers={"Content-Type": "application/json"})
+                    resp = conn.getresponse()
+                    assert resp.status == 200
+                    assert resp.read() == NDJSON_BODY
+            finally:
+                conn.close()
+    assert len(received) == 2
+    # Same upstream-side source port == both requests rode ONE upstream
+    # TCP connection (no per-call reconnect inside the timed window).
+    assert received[0]["client"] == received[1]["client"]
+
+
+# ---------------------------------------------------------------------------
+# 13. Stale cached upstream connection: silently closed between requests,
+#     the proxy's rebuild-and-retry still serves the second call
+# ---------------------------------------------------------------------------
+
+def test_stale_upstream_connection_is_rebuilt():
+    body = b'{"ok":true}'
+
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+        # Close the server side WITHOUT a Connection: close header — the
+        # proxy's cached upstream conn goes stale silently, exactly like an
+        # upstream idle-timeout between agentic calls.
+        handler.close_connection = True
+
+    with stub_upstream(responder) as (port, received):
+        with proxy_for(port) as proxy:
+            conn = http.client.HTTPConnection("127.0.0.1", proxy.port,
+                                              timeout=5)
+            try:
+                for _ in range(2):
+                    conn.request("GET", "/api/version")
+                    resp = conn.getresponse()
+                    assert resp.status == 200
+                    assert resp.read() == body
+                    time.sleep(0.05)  # let the upstream's FIN land
+            finally:
+                conn.close()
+    assert len(received) == 2
+    # Different upstream-side source ports: the retry built a fresh
+    # connection instead of failing the client's second request.
+    assert received[0]["client"] != received[1]["client"]
+
+
+# ---------------------------------------------------------------------------
+# 14. Upstream dies mid-stream: client sees a truncated body, errored_calls
+#     increments (same generation), and the proxy serves the next request
+# ---------------------------------------------------------------------------
+
+def test_midstream_upstream_death_errors_call_and_proxy_survives():
+    died_once = threading.Event()
+
+    def responder(handler):
+        if not died_once.is_set():
+            died_once.set()
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/x-ndjson")
+            handler.send_header("Transfer-Encoding", "chunked")
+            handler.end_headers()
+            first = NDJSON_LINES[0]
+            handler.wfile.write(f"{len(first):X}\r\n".encode("ascii"))
+            handler.wfile.write(first + b"\r\n")
+            handler.wfile.flush()
+            # Die without the terminal chunk: FIN mid-stream.
+            handler.connection.shutdown(socket.SHUT_WR)
+            handler.close_connection = True
+        else:
+            chunked_responder(NDJSON_LINES)(handler)
+
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            conn = http.client.HTTPConnection("127.0.0.1", proxy.port,
+                                              timeout=5)
+            try:
+                conn.request("POST", "/api/chat", body=b"{}",
+                             headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                # Truncated/aborted mid-body: the read must fail, not hang
+                # or silently return a short "complete" body.
+                with pytest.raises((http.client.HTTPException, OSError)):
+                    resp.read()
+            finally:
+                conn.close()
+            snap = proxy.metrics.snapshot()
+            assert snap["errored_calls"] == 1  # no reset -> same generation
+            assert snap["calls"] == 0
+
+            # The proxy is still alive: a fresh request completes fully and
+            # is recorded as a normal call.
+            status, full = call(proxy, path="/api/chat")
+            assert status == 200
+            assert full == NDJSON_BODY
+            snap = proxy.metrics.snapshot()
+            assert snap["calls"] == 1
+            assert snap["errored_calls"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 15. Malformed /v1 body: injection is best-effort, bytes pass through intact
+# ---------------------------------------------------------------------------
+
+def test_malformed_v1_body_forwarded_byte_identical():
+    bad = b'{"model": "m", this is not json'
+    with stub_upstream(content_length_responder(b'{"ok":true}')) \
+            as (port, received):
+        with proxy_for(port) as proxy:
+            status, _ = call(proxy, path="/v1/chat/completions", body=bad)
+            assert status == 200
+    assert received[0]["body"] == bad
+    assert received[0]["headers"]["Content-Length"] == str(len(bad))

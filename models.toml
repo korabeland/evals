@@ -7,10 +7,10 @@
 # Fields:
 #   tag             (required) full Ollama tag, incl. quantization if any.
 #   backend         (required) "local" | "ollama-cloud" | "metered"
-#   host            (optional) override upstream host for this model's
-#                   backend. Defaults: local -> http://localhost:11434,
-#                   ollama-cloud -> https://ollama.com. Only set this if a
-#                   model needs a non-default host.
+#   host            reserved — per-model host overrides are NOT supported
+#                   yet (the runner rejects entries that set it). Local and
+#                   :cloud models both route through the local Ollama
+#                   daemon, which handles cloud forwarding itself.
 #   context_length  (optional) default context window, in tokens.
 #   temperature     (optional) default sampling temperature.
 #   thinking        (optional) default reasoning level/budget, harness-

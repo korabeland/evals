@@ -7,6 +7,8 @@ script in isolation. Graders are the suite's ground truth, so these get the
 strictest coverage (per the plan's execution note).
 """
 
+import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -181,6 +183,39 @@ def test_implement_function_syntax_error_crashes(tmp_path, implement_function_ta
     assert verdict == Verdict("fail", "crash")
 
 
+def test_implement_function_prints_at_import_but_correct_passes(
+    tmp_path, implement_function_task
+):
+    # A correct solution with a stray top-level print() must still pass -
+    # the print must not pollute the grader's verdict line (redirected to
+    # stderr in-grader, and the engine tolerates stray lines regardless).
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "wordcount.py").write_text(
+        'print("loading wordcount module...")\n' + _WORDCOUNT_CORRECT
+    )
+
+    verdict = grade(implement_function_task, workspace)
+
+    assert verdict == Verdict("pass", "")
+
+
+def test_implement_function_sys_exit_at_import_is_crash_not_engine_error(
+    tmp_path, implement_function_task
+):
+    # sys.exit(0) raises SystemExit (a BaseException) - it must grade as
+    # the model's crash, not kill the grader into an infra grader_crash.
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "wordcount.py").write_text(
+        "import sys\nsys.exit(0)\n" + _WORDCOUNT_CORRECT
+    )
+
+    verdict = grade(implement_function_task, workspace)
+
+    assert verdict == Verdict("fail", "crash")
+
+
 # --- edit_code -----------------------------------------------------------
 
 _SEED_CALC = (EDIT_CODE_TASK_DIR / "seed" / "calc.py").read_text()
@@ -245,6 +280,20 @@ def test_edit_code_wrong_location_fails(tmp_path, edit_code_task):
     verdict = grade(edit_code_task, workspace)
 
     assert verdict == Verdict("fail", "no_artifact")
+
+
+def test_edit_code_sys_exit_at_import_is_crash_not_engine_error(
+    tmp_path, edit_code_task
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "calc.py").write_text(
+        "import sys\nsys.exit(0)\n" + _CALC_CORRECT
+    )
+
+    verdict = grade(edit_code_task, workspace)
+
+    assert verdict == Verdict("fail", "crash")
 
 
 # --- write_tests (mutation-graded) ---------------------------------------
@@ -400,3 +449,55 @@ def test_multi_step_missing_report_fails(tmp_path, multi_step_task):
     verdict = grade(multi_step_task, workspace)
 
     assert verdict == Verdict("fail", "no_artifact")
+
+
+def test_multi_step_prints_at_import_but_correct_passes(tmp_path, multi_step_task):
+    # A stats.py that print()s at import (a leftover debug line, or the
+    # model re-running its report generation on import) must still pass.
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "sales.csv").write_text(_SEED_SALES_CSV)
+    (workspace / "stats.py").write_text(
+        'print("computing stats...")\n' + _STATS_CORRECT
+    )
+    (workspace / "report.txt").write_text(_REPORT_CORRECT)
+
+    verdict = grade(multi_step_task, workspace)
+
+    assert verdict == Verdict("pass", "")
+
+
+# --- write_tests pytest preflight ------------------------------------------
+
+
+def _load_write_tests_grader_module():
+    spec = importlib.util.spec_from_file_location(
+        "write_tests_grade", WRITE_TESTS_TASK_DIR / "grade.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_write_tests_pytest_available_helper(monkeypatch):
+    grader = _load_write_tests_grader_module()
+
+    # pytest is importable in the suite's own interpreter.
+    assert grader._pytest_available() is True
+
+    # Simulate an interpreter without pytest installed.
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert grader._pytest_available() is False
+
+
+def test_write_tests_pytest_missing_emits_error_verdict(monkeypatch, capsys):
+    grader = _load_write_tests_grader_module()
+    monkeypatch.setattr(grader, "_pytest_available", lambda: False)
+
+    grader.main()
+
+    out = capsys.readouterr().out
+    assert json.loads(out) == {
+        "status": "error",
+        "failure_reason": "pytest_missing",
+    }

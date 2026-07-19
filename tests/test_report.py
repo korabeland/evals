@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 
+import cli
 import resultslog
 import report
 
@@ -139,6 +141,37 @@ def test_ae3_three_weeks_one_view_since_excludes_oldest(tmp_path):
     assert "week3-model" in filtered_output
 
 
+def test_until_excludes_newest(tmp_path):
+    log_path = tmp_path / "results.csv"
+
+    resultslog.append(log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z"))
+    resultslog.append(log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z"))
+    resultslog.append(log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z"))
+
+    filtered_output = _run_report(log_path, until="2026-06-15")
+    assert "week1-model" in filtered_output
+    assert "week2-model" in filtered_output
+    assert "week3-model" not in filtered_output
+
+    # until is inclusive: a run ON the boundary date stays in.
+    boundary_output = _run_report(log_path, until="2026-06-10")
+    assert "week2-model" in boundary_output
+    assert "week3-model" not in boundary_output
+
+
+def test_since_and_until_combined_keep_only_the_window(tmp_path):
+    log_path = tmp_path / "results.csv"
+
+    resultslog.append(log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z"))
+    resultslog.append(log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z"))
+    resultslog.append(log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z"))
+
+    windowed = _run_report(log_path, since="2026-06-05", until="2026-06-15")
+    assert "week1-model" not in windowed
+    assert "week2-model" in windowed
+    assert "week3-model" not in windowed
+
+
 def test_error_rows_excluded_from_denominator_and_surfaced_in_notice(tmp_path):
     log_path = tmp_path / "results.csv"
 
@@ -200,3 +233,136 @@ def test_empty_and_missing_log_prints_friendly_message(tmp_path):
     missing = tmp_path / "does-not-exist.csv"
     output = _run_report(missing)
     assert "no runs yet" in output
+
+
+# --- direct bench rows (harness == "direct") -------------------------------
+
+
+def _mixed_log_with_direct_rows(log_path):
+    """Harness cells: model-a/pi at 100%, model-b/pi at 40% (gap 60 -> no
+    close call among real cells). Direct bench: model-a/direct at 80% - if
+    it wrongly competed, it would sit 20 points behind the top cell and
+    trigger the close-call notice."""
+    for i in range(5):
+        resultslog.append(log_path, _row(model_tag="model-a", harness="pi", repetition_index=i, status="pass"))
+    for i, status in enumerate(["pass", "pass", "fail", "fail", "fail"]):
+        resultslog.append(log_path, _row(model_tag="model-b", harness="pi", repetition_index=i, status=status))
+    for i, status in enumerate(["pass"] * 4 + ["fail"]):
+        resultslog.append(
+            log_path,
+            _row(
+                model_tag="model-a",
+                harness="direct",
+                task_pack="benches",
+                task="speed",
+                repetition_index=i,
+                status=status,
+                decode_tokens_per_sec=500.0,
+            ),
+        )
+
+
+def test_direct_rows_excluded_from_main_table_shown_in_benches_section(tmp_path):
+    log_path = tmp_path / "results.csv"
+    _mixed_log_with_direct_rows(log_path)
+
+    output = _run_report(log_path)
+    lines = output.splitlines()
+
+    bench_header_idx = next(
+        i for i, l in enumerate(lines) if l.startswith("direct benches")
+    )
+    main_lines = lines[:bench_header_idx]
+    bench_lines = lines[bench_header_idx:]
+
+    # The main table has the two harness cells and no direct row.
+    assert any(l.startswith("model-a") and " pi " in l for l in main_lines)
+    assert any(l.startswith("model-b") and " pi " in l for l in main_lines)
+    assert not any(" direct " in l for l in main_lines)
+
+    # The benches section carries the direct cell, clearly labeled.
+    assert any(l.startswith("model-a") and " direct " in l for l in bench_lines)
+    assert any("4/5 (80%)" in l for l in bench_lines)
+
+
+def test_direct_rows_do_not_trigger_close_call(tmp_path):
+    # model-a/direct is within 20 points of the top cell; the real runner-up
+    # is 60 points behind. A close call here would mean the bench competed.
+    log_path = tmp_path / "results.csv"
+    _mixed_log_with_direct_rows(log_path)
+
+    output = _run_report(log_path)
+    assert "close call" not in output
+
+
+# --- --format json ---------------------------------------------------------
+
+
+def test_json_format_parses_and_matches_table_numbers(tmp_path):
+    log_path = tmp_path / "results.csv"
+    _mixed_log_with_direct_rows(log_path)
+
+    payload = json.loads(_run_report(log_path, fmt="json"))
+
+    assert set(payload) == {"cells", "benches", "error_notice", "close_call"}
+
+    # Same F2 order and the same numbers the table shows.
+    cells = payload["cells"]
+    assert [(c["model_tag"], c["harness"]) for c in cells] == [
+        ("model-a", "pi"),
+        ("model-b", "pi"),
+    ]
+    top = cells[0]
+    assert top["local"] is True
+    assert top["passes"] == 5
+    assert top["valid_runs"] == 5
+    assert top["pass_rate"] == 1.0
+    assert top["decode_tps_mean"] == 50.0
+    assert top["peak_memory_mb_mean"] == 4096
+    assert top["cost_usd_sum"] is None
+    assert top["last_run"] == "2026-07-17"
+    assert top["errors"] == 0
+
+    runner_up = cells[1]
+    assert runner_up["passes"] == 2
+    assert runner_up["valid_runs"] == 5
+    assert runner_up["pass_rate"] == 0.4
+
+    # Direct bench rows land in "benches", not "cells".
+    assert [(b["model_tag"], b["harness"]) for b in payload["benches"]] == [
+        ("model-a", "direct")
+    ]
+    assert payload["benches"][0]["pass_rate"] == 0.8
+    assert payload["benches"][0]["decode_tps_mean"] == 500.0
+
+    assert payload["error_notice"] is None
+    assert payload["close_call"] is None
+
+
+def test_json_format_close_call_present_when_triggered(tmp_path):
+    log_path = tmp_path / "results.csv"
+    for i, status in enumerate(["pass"] * 4 + ["fail"]):
+        resultslog.append(log_path, _row(model_tag="model-a", harness="pi", repetition_index=i, status=status))
+    for i in range(5):
+        resultslog.append(log_path, _row(model_tag="model-b", harness="pi", repetition_index=i, status="pass"))
+
+    payload = json.loads(_run_report(log_path, fmt="json"))
+    assert payload["close_call"] is not None
+    assert "close call" in payload["close_call"]
+
+
+def test_json_format_empty_log_is_still_json(tmp_path):
+    missing = tmp_path / "does-not-exist.csv"
+    payload = json.loads(_run_report(missing, fmt="json"))
+    assert payload == {
+        "cells": [],
+        "benches": [],
+        "error_notice": None,
+        "close_call": None,
+    }
+
+
+def test_cli_report_format_flag_wiring():
+    parser = cli.build_parser()
+    assert parser.parse_args(["report"]).format == "table"
+    assert parser.parse_args(["report", "--format", "json"]).format == "json"

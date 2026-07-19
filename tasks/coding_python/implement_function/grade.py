@@ -12,6 +12,7 @@ case. A nonzero exit means this script itself crashed, which the grading
 engine treats as an infra error (grader_crash), not a model failure.
 """
 
+import contextlib
 import importlib.util
 import json
 import sys
@@ -37,10 +38,15 @@ def main() -> None:
         print(json.dumps(_verdict("fail", "no_artifact")))
         return
 
+    # Model code runs in-process here: redirect its stdout to stderr so a
+    # stray print() can't pollute the verdict line, and catch BaseException
+    # so a sys.exit()/KeyboardInterrupt from model code grades as a crash
+    # instead of killing this grader (which would look like an infra error).
     try:
-        module = _load_module(module_path)
-        top_words = module.top_words
-    except Exception:
+        with contextlib.redirect_stdout(sys.stderr):
+            module = _load_module(module_path)
+            top_words = module.top_words
+    except BaseException:
         print(json.dumps(_verdict("fail", "crash")))
         return
 
@@ -63,13 +69,18 @@ def main() -> None:
     ]
 
     try:
-        for text, n, expected in cases:
-            result = top_words(text, n)
-            assert result == expected, (
-                f"top_words({text!r}, {n}) = {result!r}, expected {expected!r}"
-            )
+        with contextlib.redirect_stdout(sys.stderr):
+            for text, n, expected in cases:
+                result = top_words(text, n)
+                assert result == expected, (
+                    f"top_words({text!r}, {n}) = {result!r}, expected {expected!r}"
+                )
     except Exception:
         print(json.dumps(_verdict("fail", "wrong_answer")))
+        return
+    except BaseException:
+        # SystemExit/KeyboardInterrupt raised by model code mid-call.
+        print(json.dumps(_verdict("fail", "crash")))
         return
 
     print(json.dumps(_verdict("pass")))

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from config import HARNESSES, ModelEntry
-from harnesses import get_adapter, goose, pi, qwen_code
+from harnesses import claude_code, get_adapter, goose, pi, qwen_code
 
 PROXY_URL = "http://127.0.0.1:11435"
 
@@ -35,6 +35,10 @@ def test_get_adapter_resolves_qwen_code():
 
 def test_get_adapter_resolves_goose():
     assert get_adapter("goose") is goose
+
+
+def test_get_adapter_resolves_claude_code():
+    assert get_adapter("claude-code") is claude_code
 
 
 # ---------------------------------------------------------------------------
@@ -109,10 +113,54 @@ def test_goose_has_no_ensure_provider_entry():
 
 
 # ---------------------------------------------------------------------------
+# claude_code.command
+# ---------------------------------------------------------------------------
+
+
+def test_claude_code_command_argv_and_env(monkeypatch):
+    monkeypatch.setenv("EVAL_SUITE_MARKER", "keep-me")
+    entry = make_entry("qwen2.5-coder:7b")
+    argv, env = claude_code.command("PROMPT", entry, PROXY_URL)
+
+    assert argv == [
+        claude_code.BINARY,
+        "-p", "PROMPT",
+        "--allowedTools", "Write,Edit,Read,Bash,Glob,Grep",
+        "--strict-mcp-config",
+    ]
+    assert env["ANTHROPIC_BASE_URL"] == PROXY_URL  # passed as-is, no path appended
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "ollama"
+    assert env["ANTHROPIC_MODEL"] == "qwen2.5-coder:7b"
+    assert env["CLAUDE_CONFIG_DIR"] == str(claude_code.CLAUDE_CONFIG_DIR)
+    # Unrelated os.environ keys pass through the overlay.
+    assert env["EVAL_SUITE_MARKER"] == "keep-me"
+
+
+def test_claude_code_command_scrubs_leaked_api_key(monkeypatch):
+    # A real ANTHROPIC_API_KEY leaking into the child env would let Claude
+    # Code authenticate against the hosted Anthropic API instead of the
+    # local proxy — silently benchmarking a frontier model. Must be absent
+    # from the returned env, not just left unused.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-real-secret-key")
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    monkeypatch.setenv("CLAUDE_CODE_USE_VERTEX", "1")
+    entry = make_entry("qwen2.5-coder:7b")
+    argv, env = claude_code.command("PROMPT", entry, PROXY_URL)
+
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "CLAUDE_CODE_USE_BEDROCK" not in env
+    assert "CLAUDE_CODE_USE_VERTEX" not in env
+
+
+def test_claude_code_has_no_ensure_provider_entry():
+    assert not hasattr(claude_code, "ensure_provider_entry")
+
+
+# ---------------------------------------------------------------------------
 # AE4: tasks/ must never reference a harness name (harness-neutrality seam)
 # ---------------------------------------------------------------------------
 
-HARNESS_WORDS = {"pi", "qwen", "goose"}
+HARNESS_WORDS = {"pi", "qwen", "goose", "claude"}
 TASKS_DIR = Path(__file__).resolve().parent.parent / "tasks"
 
 
@@ -120,6 +168,12 @@ def test_tasks_are_harness_neutral():
     offenders = []
     for path in TASKS_DIR.rglob("*"):
         if not path.is_file():
+            continue
+        # Only authored task content is in scope. Compiled caches embed their
+        # own absolute build path, so a checkout living under a directory
+        # named after a harness (e.g. ~/.claude/worktrees/...) would trip this
+        # guard on bytecode rather than on anything anyone wrote.
+        if "__pycache__" in path.parts or path.suffix == ".pyc":
             continue
         text = path.read_text(errors="ignore").lower()
         for word in HARNESS_WORDS:

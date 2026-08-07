@@ -24,7 +24,7 @@ import pytest
 # Flat layout: proxy.py lives at the repo root, one level up from tests/.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from proxy import LoggingProxy  # noqa: E402
+from proxy import LoggingProxy, _extract_usage, _usage_from_obj  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -584,3 +584,63 @@ def test_malformed_v1_body_forwarded_byte_identical():
             assert status == 200
     assert received[0]["body"] == bad
     assert received[0]["headers"]["Content-Length"] == str(len(bad))
+
+
+# ---------------------------------------------------------------------------
+# 16. _usage_from_obj / _extract_usage: Anthropic-style usage.input_tokens/
+#     usage.output_tokens (Claude Code's harness, U11), plus a regression
+#     guard that the existing two field styles still work alongside it.
+# ---------------------------------------------------------------------------
+
+def test_usage_from_obj_anthropic_non_streaming():
+    obj = {
+        "id": "msg_1",
+        "type": "message",
+        "usage": {"input_tokens": 23167, "output_tokens": 42},
+    }
+    assert _usage_from_obj(obj) == (23167, 42)
+
+
+def test_usage_from_obj_ollama_native_still_works():
+    obj = {"done": True, "prompt_eval_count": 11, "eval_count": 42}
+    assert _usage_from_obj(obj) == (11, 42)
+
+
+def test_usage_from_obj_openai_compat_still_works():
+    obj = {"usage": {"prompt_tokens": 7, "completion_tokens": 9}}
+    assert _usage_from_obj(obj) == (7, 9)
+
+
+def test_usage_from_obj_anthropic_style_does_not_shadow_openai_style():
+    # A usage dict carrying OpenAI-style keys must not be misread as
+    # Anthropic-style (both branches check membership, not just "usage
+    # exists"), and vice versa — asserted directly since the two new/old
+    # branches sit side by side in the same function.
+    openai_obj = {"usage": {"prompt_tokens": 1, "completion_tokens": 2}}
+    anthropic_obj = {"usage": {"input_tokens": 3, "output_tokens": 4}}
+    assert _usage_from_obj(openai_obj) == (1, 2)
+    assert _usage_from_obj(anthropic_obj) == (3, 4)
+
+
+def test_extract_usage_anthropic_sse_final_message_delta_wins():
+    """The regression test that matters most: a realistic Anthropic SSE
+    stream carries message_start with usage NESTED under message.usage
+    (output_tokens still 0 at that point) followed by message_delta with a
+    TOP-LEVEL usage carrying the real final counts. _extract_usage must
+    pick message_delta's numbers, not message_start's — proving the "last
+    line with counts wins" scan isn't fooled by message_start's shape."""
+    sse = "\n".join([
+        'event: message_start',
+        'data: {"type":"message_start","message":{"id":"msg_1",'
+        '"usage":{"input_tokens":23167,"output_tokens":0}}}',
+        '',
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta",'
+        '"text":"hi"}}',
+        '',
+        'event: message_delta',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},'
+        '"usage":{"input_tokens":23167,"output_tokens":314}}',
+        '',
+    ]).encode("utf-8")
+    assert _extract_usage(sse) == (23167, 314)

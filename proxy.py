@@ -122,10 +122,19 @@ class RunMetrics:
 def _usage_from_obj(obj):
     """Pull (prompt_tokens, completion_tokens) out of one decoded JSON object.
 
-    Handles both field styles Ollama speaks (verified live 2026-07-17):
-    native /api/* uses top-level prompt_eval_count/eval_count; the
-    OpenAI-compat /v1 path nests them under usage.{prompt,completion}_tokens.
-    Returns None if this object carries neither.
+    Handles three field styles Ollama speaks: native /api/* uses top-level
+    prompt_eval_count/eval_count; the OpenAI-compat /v1 path nests them under
+    usage.{prompt,completion}_tokens; the Anthropic-compat /v1/messages path
+    (verified live: Claude Code's harness) nests them under
+    usage.{input,output}_tokens instead. Returns None if this object carries
+    none of the three.
+
+    Anthropic's streaming message_start event nests its usage under
+    message.usage (not top-level), so this function correctly returns None
+    for it — _extract_usage's "last line with counts wins" scan then falls
+    through to the later message_delta event, whose usage IS top-level and
+    carries the final counts. No change needed there; the shape mismatch
+    does the filtering for us.
     """
     if not isinstance(obj, dict):
         return None
@@ -137,6 +146,10 @@ def _usage_from_obj(obj):
             "prompt_tokens" in usage or "completion_tokens" in usage):
         return (int(usage.get("prompt_tokens") or 0),
                 int(usage.get("completion_tokens") or 0))
+    if isinstance(usage, dict) and (
+            "input_tokens" in usage or "output_tokens" in usage):
+        return (int(usage.get("input_tokens") or 0),
+                int(usage.get("output_tokens") or 0))
     return None
 
 

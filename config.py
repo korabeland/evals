@@ -55,6 +55,7 @@ HARNESSES: dict[str, str] = {
     "pi": "harnesses.pi",
     "qwen-code": "harnesses.qwen_code",
     "goose": "harnesses.goose",
+    "claude-code": "harnesses.claude_code",
 }
 
 

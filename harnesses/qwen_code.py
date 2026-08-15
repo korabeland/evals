@@ -15,7 +15,7 @@ from pathlib import Path
 
 from harnesses import run_version_command
 
-BINARY = str(Path("~/.hermes/node/bin/qwen").expanduser())
+BINARY = str(Path("~/.local/bin/qwen").expanduser())
 
 
 def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], dict]:

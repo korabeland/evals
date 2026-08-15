@@ -20,7 +20,7 @@ from pathlib import Path
 
 from harnesses import run_version_command
 
-BINARY = str(Path("~/.hermes/node/bin/pi").expanduser())
+BINARY = str(Path("~/.local/bin/pi").expanduser())
 
 # The provider name the eval suite owns inside models.json. Everything under
 # this key is ours to overwrite; everything else in the file is untouchable.

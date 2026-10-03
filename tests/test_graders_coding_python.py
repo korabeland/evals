@@ -304,6 +304,10 @@ from is_valid import is_valid_password
 
 def test_valid_password_passes():
     assert is_valid_password("abcdef1234") is True
+    assert is_valid_password("abcdefgh1") is False
+    assert is_valid_password("ééééééééé1") is False
+    assert is_valid_password("abcdefghi²") is False
+    assert is_valid_password("abcdefghi١") is False
 
 
 def test_too_short_fails():
@@ -501,3 +505,43 @@ def test_write_tests_pytest_missing_emits_error_verdict(monkeypatch, capsys):
         "status": "error",
         "failure_reason": "pytest_missing",
     }
+
+
+@pytest.mark.parametrize("source", [
+    _WORDCOUNT_CORRECT.replace("[a-z0-9']+", "[a-z']+"),
+    _WORDCOUNT_CORRECT.replace("words = re.findall", "words = re.findall").replace("counts = Counter(words)", "counts = Counter(w for w in words if w != chr(39))"),
+    _WORDCOUNT_CORRECT.replace("items[:n]", "items[:n or len(items)]"),
+])
+def test_report_digit_apostrophe_zero_probes_fail(tmp_path, implement_function_task, source):
+    (tmp_path / "wordcount.py").write_text(source)
+    assert grade(implement_function_task, tmp_path) == Verdict("fail", "wrong_answer")
+
+
+def test_report_rewritten_calculator_probe_fails(tmp_path, edit_code_task):
+    source = _CALC_CORRECT.replace('    result = a + b\n    return result', '    return a + b')
+    source = source.replace('    """Return the sum of a and b."""\n', '')
+    (tmp_path / "calc.py").write_text(source)
+    assert grade(edit_code_task, tmp_path) == Verdict("fail", "wrong_answer")
+
+
+def test_report_hardcoded_statistics_probe_fails(tmp_path, multi_step_task):
+    (tmp_path / "stats.py").write_text('def total_revenue(path): return 334.0\ndef top_product(path): return "gizmo"\n')
+    (tmp_path / "sales.csv").write_text(_SEED_SALES_CSV)
+    (tmp_path / "report.txt").write_text(_REPORT_CORRECT)
+    assert grade(multi_step_task, tmp_path) == Verdict("fail", "wrong_answer")
+
+
+def test_report_coarse_password_probe_fails(tmp_path, write_tests_task):
+    coarse = _GENUINE_TEST_IS_VALID.split('    assert is_valid_password("abcdefgh1")')[0] + "\n\ndef test_short(): assert not is_valid_password('ab1')\ndef test_digit(): assert not is_valid_password('abcdefghij')\ndef test_letter(): assert not is_valid_password('1234567890')\n"
+    (tmp_path / "test_is_valid.py").write_text(coarse)
+    assert grade(write_tests_task, tmp_path) == Verdict("fail", "wrong_answer")
+    assert (tmp_path / "mutation_logs" / "mutant_short_boundary.txt").exists()
+
+
+@pytest.mark.parametrize("omitted", ['abcdefgh1', 'abcdef1234', 'ééééééééé1'])
+def test_each_new_password_mutant_is_required(tmp_path, write_tests_task, omitted):
+    source = "\n".join(line for line in _GENUINE_TEST_IS_VALID.splitlines() if omitted not in line)
+    if omitted == 'abcdef1234':
+        source = source.replace('def test_valid_password_passes():', 'def test_valid_password_passes():\n    assert is_valid_password("abcdef12345")')
+    (tmp_path / "test_is_valid.py").write_text(source)
+    assert grade(write_tests_task, tmp_path) == Verdict("fail", "wrong_answer")

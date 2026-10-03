@@ -12,6 +12,7 @@ case. A nonzero exit means this script itself crashed, which the grading
 engine treats as an infra error (grader_crash), not a model failure.
 """
 
+import ast
 import contextlib
 import importlib.util
 import json
@@ -58,6 +59,22 @@ def main() -> None:
             assert module.subtract(0, 5) == -5
             assert module.multiply(3, 4) == 12
             assert module.multiply(-2, 5) == -10
+
+            # Enforce the surgical edit, including bodies and docstrings.
+            seed = (Path(__file__).parent / "seed" / "calc.py").read_text()
+            source = module_path.read_text()
+            old_tree, new_tree = ast.parse(seed), ast.parse(source)
+            old_nodes = [ast.dump(node) for node in old_tree.body]
+            kept_nodes = [ast.dump(node) for node in new_tree.body
+                          if not (isinstance(node, ast.FunctionDef) and node.name == "divide")]
+            assert kept_nodes == old_nodes
+            # Source of each untouched function must match, including comments.
+            for node in old_tree.body:
+                if isinstance(node, ast.FunctionDef):
+                    matches = [n for n in new_tree.body if isinstance(n, ast.FunctionDef)
+                               and n.name == node.name]
+                    assert len(matches) == 1
+                    assert ast.get_source_segment(seed, node) == ast.get_source_segment(source, matches[0])
 
             # New behavior: divide.
             divide = module.divide

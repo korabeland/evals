@@ -6,15 +6,24 @@
 #
 # Fields:
 #   tag             (required) full Ollama tag, incl. quantization if any.
-#   backend         (required) "local" | "ollama-cloud" | "metered"
-#   host            reserved — per-model host overrides are NOT supported
-#                   yet (the runner rejects entries that set it). Local and
-#                   :cloud models both route through the local Ollama
-#                   daemon, which handles cloud forwarding itself.
-#   context_length  (optional) default context window, in tokens.
-#   temperature     (optional) default sampling temperature.
-#   thinking        (optional) default reasoning level/budget, harness-
-#                   dependent (e.g. "low"/"medium"/"high" or a token budget).
+#   backend         (required) "local" | "ollama-cloud" | "openrouter"
+#   upstream        optional base URL, before /v1 (host is a legacy alias).
+#                   Ollama Cloud: https://ollama.com
+#                   OpenRouter: https://openrouter.ai/api (default for that backend)
+#   api_key_env     optional environment variable containing the API key.
+#                   Defaults: OPENROUTER_API_KEY for OpenRouter;
+#                   OLLAMA_API_KEY for remote Ollama. Missing keys skip the model.
+#   free_tier       must be true for every cloud run. This is your declaration
+#                   that the Ollama model is included in your free allowance.
+#                   OpenRouter additionally requires a tag ending in :free.
+#                   The suite does not buy credits or create credentials.
+#   context_length  optional native num_ctx override. The current MLX engine
+#                   ignores it; results record the verified engine default
+#                   and condition says context_override=not-applied.
+#   temperature     optional sampling temperature, sent on every model call.
+#   thinking        optional requested level, resolved using /api/show for
+#                   local models. Boolean-only models log on/off, not a
+#                   fabricated medium level. Unsupported overrides stay blank.
 #
 # Copy-paste template for a new entry (quote the key if it contains dots,
 # otherwise TOML reads the dots as nested tables):
@@ -51,8 +60,8 @@ context_length = 32768
 temperature = 0.7
 thinking = "medium"
 
-# Reference bar: a big open model on Ollama Cloud (subscription-flat, so
-# cost_usd stays blank). The signed-in local daemon proxies :cloud tags to
+# Historical reference model. Cloud usage is credit-metered; this entry is
+# not authorized for new runs until free eligibility is declared explicitly. The signed-in local daemon proxies :cloud tags to
 # ollama.com itself — same localhost pipe, same proxy, same metrics; only
 # peak_memory_mb is blank (no local VRAM) and tok/s is network-inclusive.
 ["gpt-oss-120b-cloud"]

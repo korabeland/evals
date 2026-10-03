@@ -3,3 +3,5 @@ prompt = "prompt.md"
 artifacts = ["test_is_valid.py"]
 timeout_s = 180
 seeds = ["seed/is_valid.py"]
+
+agent_timeout_s = 360

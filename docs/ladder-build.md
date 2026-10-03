@@ -1,0 +1,34 @@
+# Coding ladder build
+
+The smoke pack is coding-python version 2. Historical version 1 rows remain unchanged and reports never pool the versions. Version 2 closes the calculator preservation, word-count edge-case, hard-coded CSV and password mutation gaps.
+
+Coding-python-ladder version 1 contains three T1 tasks and three T2 tasks. The tasks are original. T1 checks parser rules, room allocation and a CSV CLI. T2 checks persistent reservations, a compatible multi-file rename and two implementations of an event journal. The graders and their fixtures stay outside the agent workspace. T1 has a 240-second agent cap; T2 has a 600-second cap. Each smoke task also declares its own cap. Grader timeouts remain separate.
+
+Run tests from the repository root:
+
+    /opt/homebrew/Caskroom/miniforge/base/bin/python3 -m pytest tests/
+
+The password grader verifies a pytest-equipped interpreter before running. It prefers miniforge and falls back to the suite interpreter. Set EVAL_PYTEST_PYTHON to select a different verified interpreter. The harness receives that interpreter's directory on PATH for the password task.
+
+Install mini-swe-agent locally, after checking for existing copies:
+
+    /opt/homebrew/Caskroom/miniforge/base/bin/python3 -m venv .venv-mini
+    .venv-mini/bin/python -m pip install -r requirements-mini.txt
+
+Run a short daily-driver screen on the three adapters:
+
+    /opt/homebrew/Caskroom/miniforge/base/bin/python3 scripts/smoke_screen.py
+
+The screen checks that the daily driver is already resident. It does not pull or load an absent model. It runs create_file once per harness with a 90-second upper cap. Add --full-t0 --reps 3 for a full smoke tier screen. Measurements go to artifacts/smoke-results.csv, separate from historical results.
+
+Pi uses checkout-local configuration, an explicit read/write/edit/bash tool list, medium harness thinking, and disabled context-file, skill, extension, prompt-template and session discovery. Each condition records the actual Pi version and a settings hash. OpenCode uses isolated configuration and JSON output. Mini-swe-agent uses its own text-based bash agent loop and saves its trajectory.
+
+Local requests apply temperature and supported thinking values through the native Ollama API. Boolean-only models record on or off. For the current MLX engine, two live probes showed that num_ctx does not limit the prompt: requested 256 processed 612 tokens; requested 4096 processed 5012. The build leaves that override unapplied, records the live engine default, and explains the limitation in condition. No model is unloaded or reloaded to change the setting. Native context overrides remain available for GGUF engines. Unsupported route settings are not recorded as applied.
+
+Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. Remote Ollama uses https://ollama.com, OLLAMA_API_KEY, and explicit free eligibility. No cloud entry is enabled for paid use. Missing keys skip cleanly. T3/T4 tasks are refused on cloud routes.
+
+Reports show pass rate, a 95% Wilson interval, and total seconds per passing run. Failures charge their full time. Zero-pass cells have no finite seconds-per-pass value. Decode speed remains diagnostic. New rows measure the full harness duration; older rows retain their original timing meaning and condition.
+
+Failed workspaces retain harness stdout/stderr, grader stdout/stderr, mutation or hidden-test logs, and requested/applied settings. Their location is in the row's notes.
+
+T3/T4, a Pi extension, nightly submission, model pulls and paid cloud calibration remain follow-up work. T1/T2 difficulty is not yet calibrated by model sweeps.

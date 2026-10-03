@@ -3,3 +3,5 @@ prompt = "prompt.md"
 artifacts = ["calc.py"]
 timeout_s = 180
 seeds = ["seed/calc.py"]
+
+agent_timeout_s = 180

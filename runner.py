@@ -23,6 +23,10 @@ adapter bug, grader crash.
 
 from __future__ import annotations
 
+import json
+import re
+import os
+import time
 import subprocess
 import sys
 import threading
@@ -47,11 +51,6 @@ RESULTS_PATH = resultslog.DEFAULT_PATH
 # the proxy forwards to PROXY_UPSTREAM (local Ollama by default).
 PROXY_UPSTREAM = "http://127.0.0.1:11434"
 PROXY_PORT = 11435
-
-# Generous harness wall-clock cap, distinct from each task's grader timeout —
-# a hung agent must not stall the sweep. Exceeding it is fail/timeout (see
-# module docstring). Tests monkeypatch this down to seconds.
-HARNESS_TIMEOUT_S = 600
 
 MEMORY_POLL_INTERVAL_S = 2.0  # /api/ps cadence while a harness runs
 MIN_DECODE_SPLIT_S = 0.1  # below this, the TTFB split is noise (see _metric_fields)
@@ -222,7 +221,7 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float) -> tupl
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
             raise
-    return "ok", ""
+    return ("crash", f"exit code {proc.returncode}") if proc.returncode else ("ok", "")
 
 
 def _metric_fields(snap: dict) -> dict:
@@ -306,6 +305,71 @@ def _load_pack_tasks(pack_info, task_filter: str | None):
     return tasks
 
 
+def _credential_env(entry):
+    if entry.api_key_env:
+        return entry.api_key_env
+    if entry.backend == "openrouter":
+        return "OPENROUTER_API_KEY"
+    if entry.backend != "local" and (entry.host or entry.upstream):
+        return "OLLAMA_API_KEY"
+    return None
+
+
+def _runtime_settings(entry, upstream):
+    """Resolve requested levels and identify overrides the engine ignores.
+
+    The MLX limitation was verified with over-limit prompts on 2026-10-03.
+    Model metadata and resident defaults are fetched afresh, never inferred
+    from yesterday's results or from the requested registry values.
+    """
+    settings = {"context_length": None, "temperature": entry.temperature, "thinking": entry.thinking}
+    defaults = {}
+    notes = []
+    if entry.backend != "local":
+        if entry.context_length is not None:
+            notes.append("context_override=not-applied:cloud-managed")
+        return settings, defaults, notes
+    try:
+        info = ollamaapi.post_json(upstream + "/api/show", {"model": entry.tag}, API_TIMEOUT_S)
+    except Exception:
+        # Unknown capabilities must not turn a label into a claimed setting.
+        settings["thinking"] = None
+        notes.append("model-capabilities=unavailable")
+        if entry.context_length is not None:
+            notes.append("context_override=not-applied:capabilities-unavailable")
+        return settings, defaults, notes
+    is_mlx = info.get("details", {}).get("format") == "safetensors"
+    if is_mlx:
+        effective = None
+        try:
+            resident = ollamaapi.fetch_json(upstream + "/api/ps", API_TIMEOUT_S)
+            effective = next((m.get("context_length") for m in resident.get("models", [])
+                              if ollamaapi.tag_matches(m.get("name", ""), entry.tag, exact=True)), None)
+        except Exception:
+            pass
+        if effective is None:
+            match = re.search(r"^num_ctx\s+(\d+)\s*$", info.get("parameters", ""), re.MULTILINE)
+            effective = int(match.group(1)) if match else None
+        if effective is not None:
+            defaults["context_length"] = effective
+        if entry.context_length is not None:
+            notes.append(f"context_override=not-applied:mlx-ignores-num_ctx,default={effective or 'unknown'}")
+    elif info.get("details", {}).get("format") == "gguf":
+        settings["context_length"] = entry.context_length
+    elif entry.context_length is not None:
+        notes.append("context_override=not-applied:unknown-engine")
+    values = info.get("thinking", {}).get("values", [])
+    if entry.thinking is not None:
+        if entry.thinking in ("off", "none") and False in values:
+            settings["thinking"] = False
+        elif True in values and all(type(v) is bool for v in values):
+            settings["thinking"] = True
+        elif entry.thinking not in values:
+            settings["thinking"] = None
+            notes.append("thinking_override=not-applied:unsupported-level")
+    return settings, defaults, notes
+
+
 def run(
     models: list[str],
     harnesses: list[str],
@@ -316,6 +380,7 @@ def run(
     models_toml: str | Path | None = None,
     tasks_dir: str | Path | None = None,
     results_path: str | Path | None = None,
+    agent_cap_s: float | None = None,
 ) -> int:
     """Run the requested matrix slice. Called by cli.py's run subcommand.
 
@@ -323,6 +388,8 @@ def run(
     module defaults. Returns a process exit code (0 = the sweep ran; failed
     cells are rows in the log, not a nonzero exit).
     """
+    if agent_cap_s is not None and agent_cap_s <= 0:
+        raise ValueError("agent_cap_s must be positive")
     models_toml = Path(models_toml) if models_toml else MODELS_TOML
     tasks_dir = Path(tasks_dir) if tasks_dir else TASKS_DIR
     results_path = Path(results_path) if results_path else RESULTS_PATH
@@ -338,17 +405,13 @@ def run(
                 raise config.ConfigError(
                     f"unknown model {name!r}; valid models: {', '.join(sorted(registry))}"
                 )
-            if registry[name].host:
-                # config parses `host` but nothing routes it — the proxy
-                # always forwards to PROXY_UPSTREAM. Silently accepting the
-                # field would run a "cloud" model against the local daemon
-                # and log rows attributed to the wrong backend, so reject
-                # loudly instead.
-                raise config.ConfigError(
-                    f"model {name!r}: per-model host overrides are not "
-                    f"supported yet — cloud models route through the local "
-                    f"Ollama daemon; unset 'host' in models.toml"
-                )
+            entry = registry[name]
+            if entry.backend == "metered":
+                raise config.ConfigError(f"model {name!r}: paid metered routes are disabled")
+            if entry.backend != "local" and not entry.free_tier:
+                raise config.ConfigError(f"model {name!r}: cloud runs require free_tier=true; no paid routes enabled")
+            if entry.backend == "openrouter" and not entry.tag.endswith(":free"):
+                raise config.ConfigError(f"model {name!r}: OpenRouter model must end in :free")
         for name in harnesses:
             if name not in config.HARNESSES:
                 raise config.ConfigError(
@@ -365,6 +428,20 @@ def run(
         print(f"error: {e}", file=sys.stderr)
         return 1
 
+    eligible = []
+    for name in models:
+        entry = registry[name]
+        key_env = _credential_env(entry)
+        if key_env and not os.environ.get(key_env):
+            print(f"skip {name}: missing {key_env}", flush=True)
+            continue
+        if entry.backend != "local" and any(t.id.startswith(("t3_", "t4_")) for t in tasks):
+            print(f"skip {name}: private T3/T4 tasks are local only", flush=True)
+            continue
+        eligible.append(name)
+    models = eligible
+    if not models:
+        return 0
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
     digests = _digest_map(PROXY_UPSTREAM)
@@ -397,15 +474,28 @@ def run(
                 "task_pack_version": pack_info.version,
                 "task": task_obj.id,
                 "repetition_index": rep,
-                "context_length": entry.context_length,
-                "temperature": entry.temperature,
-                "thinking": entry.thinking,
                 "suite_commit": commit,
             }
             ws = None
             try:
+                upstream = entry.upstream or entry.host or ("https://openrouter.ai/api" if entry.backend == "openrouter" else PROXY_UPSTREAM)
+                # Recreate the proxy between cells, never redirect a live request.
+                proxy.stop()
+                key_env = _credential_env(entry)
+                headers = {"Authorization": "Bearer " + os.environ[key_env]} if key_env else None
+                proxy = LoggingProxy(upstream, PROXY_PORT, extra_headers=headers)
+                proxy.start()
+                settings, defaults, setting_notes = _runtime_settings(entry, upstream)
+                proxy.request_settings = settings
+                proxy.applied_settings = set()
+                proxy.native_settings = entry.backend == "local"
+
                 adapter = get_adapter(harness_name)
                 row["harness_version"] = adapter.version()
+                condition = getattr(adapter, "condition", None)
+                row["condition"] = condition(entry) if condition else "protocol=2"
+                if setting_notes:
+                    row["condition"] += ";" + ";".join(setting_notes)
 
                 # Optional adapter hook (see the harnesses contract): setup a
                 # harness needs before its first run, e.g. Pi's models.json
@@ -417,6 +507,11 @@ def run(
                 ws = workspace.create(task_obj)
                 proxy.metrics.reset()
                 argv, env = adapter.command(task_obj.prompt_text, entry, proxy_url)
+                if task_obj.id == "write_tests":
+                    interpreter = grading.pytest_interpreter()
+                    if interpreter is None:
+                        raise RuntimeError("pytest_missing: no verified interpreter")
+                    env["PATH"] = str(Path(interpreter).parent) + os.pathsep + env.get("PATH", "")
 
                 poller = None
                 if entry.backend == "local":
@@ -425,12 +520,26 @@ def run(
                     )
                     poller.start()
                 try:
-                    outcome, detail = _run_harness(argv, env, ws, HARNESS_TIMEOUT_S)
+                    started = time.monotonic()
+                    outcome, detail = _run_harness(argv, env, ws, min(task_obj.agent_timeout_s, agent_cap_s) if agent_cap_s else task_obj.agent_timeout_s)
+                    elapsed = time.monotonic() - started
                 finally:
                     peak_mb = poller.stop() if poller else None
 
                 snap = proxy.metrics.snapshot()
                 row.update(_metric_fields(snap))
+                row["wall_time_s"] = round(elapsed, 3)
+                if snap.get("calls", 0):
+                    row.update(defaults)
+                for key in proxy.applied_settings:
+                    value = proxy.request_settings[key]
+                    row[key] = ("on" if value is True else "off" if value is False else value)
+                (ws / "settings.json").write_text(json.dumps({
+                    "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
+                    "sent": settings, "applied": sorted(proxy.applied_settings),
+                    "engine_defaults": defaults, "condition": row["condition"],
+                    "agent_timeout_s": min(task_obj.agent_timeout_s, agent_cap_s) if agent_cap_s else task_obj.agent_timeout_s,
+                }, indent=2))
                 if peak_mb is not None:
                     row["peak_memory_mb"] = peak_mb
                 row["cost_usd"] = _compute_cost(
@@ -438,6 +547,8 @@ def run(
 
                 if outcome == "timeout":
                     verdict = Verdict("fail", "timeout")
+                elif outcome == "crash":
+                    verdict = Verdict("fail", "crash")
                 elif outcome == "oserror":
                     verdict = Verdict("error", detail)
                 else:

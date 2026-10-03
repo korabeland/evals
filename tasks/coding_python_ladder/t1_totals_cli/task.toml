@@ -1,0 +1,6 @@
+id = "t1_totals_cli"
+prompt = "prompt.md"
+artifacts = ["totals.py"]
+timeout_s = 180
+agent_timeout_s = 240
+seeds = []

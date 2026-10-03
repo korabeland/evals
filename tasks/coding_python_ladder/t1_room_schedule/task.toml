@@ -1,0 +1,6 @@
+id = "t1_room_schedule"
+prompt = "prompt.md"
+artifacts = ["schedule.py"]
+timeout_s = 180
+agent_timeout_s = 240
+seeds = []

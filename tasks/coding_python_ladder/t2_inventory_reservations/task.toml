@@ -1,0 +1,6 @@
+id = "t2_inventory_reservations"
+prompt = "prompt.md"
+artifacts = ["app/model.py", "app/storage.py", "app/service.py", "app/cli.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = ["seed/app"]

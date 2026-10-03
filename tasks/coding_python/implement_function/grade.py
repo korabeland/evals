@@ -51,6 +51,9 @@ def main() -> None:
         return
 
     cases = [
+        ("v2 123 v2 007", 10, [("v2", 2), ("007", 1), ("123", 1)]),
+        ("' ' a", 3, [("'", 2), ("a", 1)]),
+        ("apple apple banana", 0, []),
         # (text, n, expected)
         ("apple banana apple cherry banana apple", 2,
          [("apple", 3), ("banana", 2)]),

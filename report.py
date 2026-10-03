@@ -8,6 +8,8 @@ end-to-end, no pandas) -- at this suite's scale that is plenty fast.
 
 from __future__ import annotations
 
+import math
+import re
 import json
 import sys
 from collections import defaultdict
@@ -71,7 +73,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     are not valid measurements) except the last-run date, which reflects
     the most recent activity on the cell regardless of outcome.
     """
-    model_tag, harness = key
+    model_tag, harness = key[:2]
     valid = [r for r in rows_in_cell if r.get("status") != "error"]
     error_count = len(rows_in_cell) - len(valid)
 
@@ -93,7 +95,26 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     backend_source = valid[0] if valid else rows_in_cell[0]
     is_local = backend_source.get("backend_type") == "local"
 
+    z = 1.959963984540054
+    if valid_runs:
+        centre = (pass_fraction + z*z/(2*valid_runs))/(1+z*z/valid_runs)
+        radius = z*math.sqrt(pass_fraction*(1-pass_fraction)/valid_runs+z*z/(4*valid_runs**2))/(1+z*z/valid_runs)
+        interval = [max(0, centre-radius), min(1, centre+radius)]
+    else:
+        interval = None
+    walls = [r.get("wall_time_s") for r in valid]
+    seconds_per_pass = sum(walls)/passes if passes and all(w is not None for w in walls) else None
+    counts = defaultdict(int)
+    for r in valid:
+        counts[r.get("task")] += 1
     return {
+        "pack": rows_in_cell[0].get("task_pack"),
+        "pack_version": rows_in_cell[0].get("task_pack_version"),
+        "tier": tier_for(rows_in_cell[0]),
+        "condition": rows_in_cell[0].get("condition") or "historical",
+        "interval": interval,
+        "seconds_per_pass": seconds_per_pass,
+        "min_reps": min(counts.values(), default=0),
         "model_tag": model_tag,
         "harness": harness,
         "is_local": is_local,
@@ -113,8 +134,8 @@ def _sort_key(cell: dict) -> tuple:
     # F2: pass rate desc, mean decode tok/s desc as tiebreak. Cells with no
     # valid runs at all (pass_fraction is None) sort last.
     pass_rank = cell["pass_fraction"] if cell["pass_fraction"] is not None else -1
-    tokps_rank = cell["mean_tokps"] if cell["mean_tokps"] is not None else float("-inf")
-    return (-pass_rank, -tokps_rank)
+    speed = cell["seconds_per_pass"] if cell["seconds_per_pass"] is not None else float("inf")
+    return (-pass_rank, speed)
 
 
 def _close_call_notice(cells: list[dict]) -> str | None:
@@ -132,6 +153,8 @@ def _close_call_notice(cells: list[dict]) -> str | None:
         return None
 
     top, runner_up = local_cells[0], local_cells[1]
+    if top["min_reps"] >= 5 and runner_up["min_reps"] >= 5:
+        return None
     gap = abs(top["pass_fraction"] - runner_up["pass_fraction"]) * 100
     if gap > 20:
         return None
@@ -159,6 +182,11 @@ def _blank(value, fmt: str = "{}") -> str:
     return "" if value is None else fmt.format(value)
 
 
+def tier_for(row):
+    match = re.match(r"t([0-4])_", row.get("task") or "")
+    return "T" + match.group(1) if match else "T0" if row.get("task_pack") == "coding-python" else "bench"
+
+
 def _render_table(cells: list[dict]) -> list[str]:
     w = _COL_WIDTHS
     header = (
@@ -166,6 +194,7 @@ def _render_table(cells: list[dict]) -> list[str]:
         f"{'pass':<{w['pass']}} {'tok/s':<{w['tokps']}} {'mem(MB)':<{w['mem']}} "
         f"{'cost($)':<{w['cost']}} {'last run':<{w['last_run']}}"
     )
+    header += "  95% interval  seconds/pass  pack/version tier condition"
     lines = [header]
     for c in cells:
         lines.append(
@@ -175,7 +204,9 @@ def _render_table(cells: list[dict]) -> list[str]:
             f"{_blank(c['mean_tokps'], '{:.1f}'):<{w['tokps']}} "
             f"{_blank(c['mean_mem'], '{:.0f}'):<{w['mem']}} "
             f"{_blank(c['total_cost'], '{:.2f}'):<{w['cost']}} "
-            f"{_blank(c['last_run_date']):<{w['last_run']}}"
+            f"{_blank(c['last_run_date']):<{w['last_run']}} "
+            + (f"{c['interval'][0]:.1%}..{c['interval'][1]:.1%}" if c['interval'] else "")
+            + f"  {_blank(c['seconds_per_pass'], '{:.1f}')}  {_blank(c['pack'])}/{_blank(c['pack_version'])} {c['tier']} {c['condition']}"
         )
     return lines
 
@@ -192,7 +223,8 @@ def _aggregate(rows: list[dict]) -> dict:
     """
     grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for row in rows:
-        grouped[(row.get("model_tag"), row.get("harness"))].append(row)
+        grouped[(row.get("model_tag"), row.get("harness"), row.get("task_pack"),
+                 row.get("task_pack_version"), tier_for(row), row.get("condition") or "historical")].append(row)
 
     all_cells = [_build_cell(key, cell_rows) for key, cell_rows in grouped.items()]
     cells = [c for c in all_cells if c["harness"] != "direct"]
@@ -200,12 +232,20 @@ def _aggregate(rows: list[dict]) -> dict:
     cells.sort(key=_sort_key)
     benches.sort(key=_sort_key)
 
-    error_rows = [r for r in rows if r.get("status") == "error"]
+    def identity(r):
+        return tuple(r.get(k) for k in ("model_tag", "harness", "task_pack", "task_pack_version", "task", "condition", "repetition_index"))
+    error_rows = [r for r in rows if r.get("status") == "error" and not any(
+        identity(later) == identity(r) and later.get("status") in ("pass", "fail")
+        and (later.get("timestamp") or "") > (r.get("timestamp") or "") for later in rows)]
+    comparable = defaultdict(list)
+    for c in cells:
+        comparable[(c['pack'], c['pack_version'], c['tier'], c['condition'])].append(c)
+    notices = [n for group in comparable.values() if (n := _close_call_notice(group))]
     return {
         "cells": cells,
         "benches": benches,
         "error_notice": _error_notice(error_rows),
-        "close_call": _close_call_notice(cells),
+        "close_call": "\n".join(notices) or None,
     }
 
 
@@ -228,6 +268,9 @@ def _render_report(agg: dict, out: IO[str]) -> None:
 
 def _cell_to_json(cell: dict) -> dict:
     return {
+        "pack": cell["pack"], "pack_version": cell["pack_version"],
+        "tier": cell["tier"], "condition": cell["condition"],
+        "pass_rate_interval_95": cell["interval"], "seconds_per_passing_run": cell["seconds_per_pass"],
         "model_tag": cell["model_tag"],
         "harness": cell["harness"],
         "local": cell["is_local"],

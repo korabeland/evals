@@ -21,6 +21,8 @@ Stdlib only. Runs execute sequentially (an origin decision), so per-run
 attribution is just "reset the accumulator at run start, snapshot at run end".
 """
 
+from request_settings import native_request, openai_response
+
 import errno
 import http.client
 import json
@@ -238,6 +240,69 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     Reaches its LoggingProxy through self.server.proxy (attached in start()).
     """
 
+    def _native_chat(self, body):
+        """Translate local OpenAI chat to native Ollama, including streamed tools."""
+        proxy = self.server.proxy
+        obj = json.loads(body)
+        native = native_request(obj, proxy.request_settings)
+        conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
+        gen = proxy.metrics.current_generation()
+        start = time.monotonic()
+        try:
+            conn.request("POST", proxy.path_prefix + "/api/chat", json.dumps(native),
+                         {"Content-Type": "application/json", **proxy.extra_headers})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                payload = resp.read()
+                proxy.metrics.add_error(generation=gen)
+                self.send_response(resp.status)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            proxy.applied_settings.update(k for k, v in proxy.request_settings.items() if v is not None)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream" if native["stream"] else "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            def send(payload):
+                self.wfile.write(b"%X\r\n" % len(payload) + payload + b"\r\n")
+                self.wfile.flush()
+            first = None
+            last = {}
+            tool_index = 0
+            if native["stream"]:
+                while line := resp.readline():
+                    item = json.loads(line)
+                    first = first if first is not None else time.monotonic() - start
+                    last = item
+                    translated = openai_response(item, obj["model"])
+                    choice = translated["choices"][0]
+                    delta = choice.pop("message")
+                    for call in delta.get("tool_calls", []):
+                        call["index"] = tool_index
+                        call["id"] = f"call_{tool_index}"
+                        tool_index += 1
+                    choice["delta"] = delta
+                    choice["finish_reason"] = ("tool_calls" if tool_index else "length" if item.get("done_reason") == "length" else "stop") if item.get("done") else None
+                    translated["object"] = "chat.completion.chunk"
+                    if not item.get("done"):
+                        translated.pop("usage", None)
+                    send(b"data: " + json.dumps(translated).encode() + b"\n\n")
+                send(b"data: [DONE]\n\n")
+            else:
+                last = json.loads(resp.read())
+                first = time.monotonic() - start
+                send(json.dumps(openai_response(last, obj["model"])).encode())
+            proxy.metrics.add_call(last.get("prompt_eval_count", 0), last.get("eval_count", 0),
+                                   time.monotonic() - start, first, generation=gen)
+            self.wfile.write(b"0\r\n\r\n")
+        except (OSError, http.client.HTTPException):
+            proxy.metrics.add_error(generation=gen)
+            self.close_connection = True
+        finally:
+            conn.close()
+
     # Chunked transfer-encoding only exists in HTTP/1.1. Under the default
     # HTTP/1.0 the client would ignore our chunk framing and read raw framing
     # bytes as body until the connection closed.
@@ -255,6 +320,35 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # so reading exactly that many bytes is the whole story.
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        if (self.command == "POST" and self.path.endswith("/chat/completions")
+                and proxy.request_settings and proxy.native_settings):
+            self._native_chat(body)
+            return
+        applied = set()
+        if self.command == "POST" and body and proxy.request_settings:
+            obj = json.loads(body)
+            if self.path in ("/api/chat", "/api/generate"):
+                obj.setdefault("options", {})
+                for key, target in (("context_length", "num_ctx"), ("temperature", "temperature")):
+                    if proxy.request_settings.get(key) is not None:
+                        obj["options"][target] = proxy.request_settings[key]
+                        applied.add(key)
+                if proxy.request_settings.get("thinking") is not None:
+                    obj["think"] = proxy.request_settings["thinking"]
+                    applied.add("thinking")
+            elif self.path.endswith("/chat/completions"):
+                if proxy.request_settings.get("temperature") is not None:
+                    obj["temperature"] = proxy.request_settings["temperature"]
+                    applied.add("temperature")
+                if proxy.request_settings.get("thinking") is not None:
+                    level = proxy.request_settings["thinking"]
+                    obj["reasoning"] = {"enabled": False} if level in ("off", "none", False) else {"effort": level}
+                    applied.add("thinking")
+            elif self.path.endswith("/messages"):
+                if proxy.request_settings.get("temperature") is not None:
+                    obj["temperature"] = proxy.request_settings["temperature"]
+                    applied.add("temperature")
+            body = json.dumps(obj).encode()
         body = _ensure_v1_usage(self.path, self.command, body)
 
         # Rebuild headers for the upstream: end-to-end headers pass through,
@@ -307,6 +401,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     proxy.metrics.add_error(generation=gen)
                     self._send_502()
                     return
+
+        if resp.status == 200:
+            proxy.applied_settings.update(applied)
 
         # ---- response side (the load-bearing part) ------------------------
         # Bodiless responses first: HEAD replies and 204/304/1xx statuses
@@ -465,6 +562,9 @@ class LoggingProxy:
                                   if parts.scheme == "https"
                                   else http.client.HTTPConnection)
         self.extra_headers = dict(extra_headers or {})
+        self.request_settings = {}
+        self.applied_settings = set()
+        self.native_settings = True
         self.port = port
         self.metrics = RunMetrics()
         self._server = None

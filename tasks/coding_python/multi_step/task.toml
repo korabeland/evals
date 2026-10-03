@@ -3,3 +3,5 @@ prompt = "prompt.md"
 artifacts = ["stats.py", "report.txt"]
 timeout_s = 180
 seeds = ["seed/sales.csv"]
+
+agent_timeout_s = 240

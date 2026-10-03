@@ -198,7 +198,7 @@ def test_repetitions_aggregate_never_binary(tmp_path):
     assert "3/5 (60%)" in output
 
 
-def test_close_call_notice_within_20_points(tmp_path):
+def test_close_call_notice_satisfied_after_five_reps(tmp_path):
     log_path = tmp_path / "results.csv"
 
     for i, status in enumerate(["pass"] * 4 + ["fail"]):
@@ -207,7 +207,7 @@ def test_close_call_notice_within_20_points(tmp_path):
         resultslog.append(log_path, _row(model_tag="model-b", harness="pi", repetition_index=i, status="pass"))
 
     output = _run_report(log_path)
-    assert "close call" in output
+    assert "close call" not in output
 
 
 def test_close_call_notice_absent_beyond_20_points(tmp_path):
@@ -339,7 +339,7 @@ def test_json_format_parses_and_matches_table_numbers(tmp_path):
     assert payload["close_call"] is None
 
 
-def test_json_format_close_call_present_when_triggered(tmp_path):
+def test_json_format_close_call_satisfied_after_five_reps(tmp_path):
     log_path = tmp_path / "results.csv"
     for i, status in enumerate(["pass"] * 4 + ["fail"]):
         resultslog.append(log_path, _row(model_tag="model-a", harness="pi", repetition_index=i, status=status))
@@ -347,8 +347,7 @@ def test_json_format_close_call_present_when_triggered(tmp_path):
         resultslog.append(log_path, _row(model_tag="model-b", harness="pi", repetition_index=i, status="pass"))
 
     payload = json.loads(_run_report(log_path, fmt="json"))
-    assert payload["close_call"] is not None
-    assert "close call" in payload["close_call"]
+    assert payload["close_call"] is None
 
 
 def test_json_format_empty_log_is_still_json(tmp_path):
@@ -366,3 +365,19 @@ def test_cli_report_format_flag_wiring():
     parser = cli.build_parser()
     assert parser.parse_args(["report"]).format == "table"
     assert parser.parse_args(["report", "--format", "json"]).format == "json"
+
+
+def test_unfinished_close_call_still_requests_more_repetitions(tmp_path):
+    log_path = tmp_path / "rows.csv"
+    for model in ("a", "b"):
+        for rep in range(3):
+            resultslog.append(log_path, _row(model_tag=model, repetition_index=rep))
+    assert "close call" in _run_report(log_path)
+
+
+def test_replaced_error_no_longer_requests_rerun(tmp_path):
+    log_path = tmp_path / "rows.csv"
+    resultslog.append(log_path, _row(status="error", timestamp="2026-07-17T00:00:00Z"))
+    resultslog.append(log_path, _row(status="pass", timestamp="2026-07-18T00:00:00Z"))
+    assert "re-run:" not in _run_report(log_path)
+    assert len(resultslog.read(log_path)) == 2

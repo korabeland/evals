@@ -23,6 +23,7 @@ import contextlib
 import importlib.util
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 EXPECTED_REVENUE = 334.00
@@ -90,6 +91,13 @@ def main() -> None:
         assert abs(revenue - EXPECTED_REVENUE) <= REVENUE_TOLERANCE, (
             f"total_revenue = {revenue!r}, expected ~{EXPECTED_REVENUE}"
         )
+        # A second CSV at an unrelated path defeats constants and ignored arguments.
+        with tempfile.TemporaryDirectory(prefix="hidden-sales-") as hidden:
+            second = Path(hidden) / "different.csv"
+            second.write_text("product,quantity,unit_price\nbolt,3,2.50\nnut,7,1.00\nbolt,2,4.00\n")
+            with contextlib.redirect_stdout(sys.stderr):
+                assert abs(module.total_revenue(str(second)) - 22.5) < 0.0001
+                assert module.top_product(str(second)) == "bolt"
         assert top == EXPECTED_TOP_PRODUCT, (
             f"top_product = {top!r}, expected {EXPECTED_TOP_PRODUCT!r}"
         )

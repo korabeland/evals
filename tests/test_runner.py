@@ -228,15 +228,15 @@ def test_pass_row(rig):
     assert row["task_pack"] == "toy-pack"
     assert row["task_pack_version"] == "1"
     assert row["task"] == "toy"
-    assert row["context_length"] == 8192
-    assert row["temperature"] == 0.2
+    assert row["context_length"] is None
+    assert row["temperature"] is None
     assert row["run_id"] is not None
     assert row["timestamp"] is not None
     # Metrics from the stubbed accumulator.
     assert row["prompt_tokens"] == 100
     assert row["completion_tokens"] == 50
     assert row["total_tokens"] == 150
-    assert row["wall_time_s"] == 10.0
+    assert row["wall_time_s"] > 0
     assert row["prefill_tokens_per_sec"] == 100.0
     assert row["decode_tokens_per_sec"] == pytest.approx(50 / 9.0, abs=0.01)
     # Dead upstream -> blank digest and memory, not a crash.
@@ -330,7 +330,8 @@ def test_fail_keeps_workspace_with_path_in_notes(rig):
 
 
 def test_harness_timeout_is_model_failure_and_kills_process_group(rig, monkeypatch):
-    monkeypatch.setattr(runner, "HARNESS_TIMEOUT_S", 2)
+    task_manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
+    task_manifest.write_text(task_manifest.read_text() + "agent_timeout_s = 2\n")
     sleep_script = write_script(
         rig.tmp_path,
         "sleep_script.py",
@@ -603,7 +604,7 @@ def test_host_override_is_rejected_before_any_row(tmp_path, capsys):
     assert not results_path.exists()  # config typo never reaches the log
     err = capsys.readouterr().err
     assert "'cloudy'" in err  # names the offending model
-    assert "host" in err and "not supported" in err
+    assert "free_tier=true" in err
 
 
 # ---------------------------------------------------------------------------
@@ -689,3 +690,21 @@ def test_metric_fields_blended_rate_on_burst_delivery():
     fields = runner._metric_fields(snap)
     assert "prefill_tokens_per_sec" not in fields
     assert fields["decode_tokens_per_sec"] == pytest.approx(35.0, abs=0.1)
+
+
+def test_mlx_row_records_engine_default_and_unapplied_context(rig, monkeypatch):
+    monkeypatch.setattr(runner.ollamaapi, "post_json", lambda *args, **kwargs: {
+        "details": {"format": "safetensors"}, "parameters": "num_ctx 64000\n",
+        "thinking": {"values": [False, True]},
+    })
+    monkeypatch.setattr(runner.ollamaapi, "fetch_json", lambda *args, **kwargs: {
+        "models": [{"name": "toy-model:latest", "context_length": 64000}],
+    })
+    script = write_script(rig.tmp_path, "mlx_pass.py", 'open("output.txt","w").write("READY")\n')
+    rig.adapters["fake-mlx"] = fake_adapter(script)
+    assert run_rig(rig, ["fake-mlx"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["context_length"] == 64000
+    assert row["context_length"] != 8192
+    assert "context_override=not-applied:mlx-ignores-num_ctx,default=64000" in row["condition"]
+    assert row["temperature"] is None  # no observed settings application in the stub

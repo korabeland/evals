@@ -1,27 +1,6 @@
-"""Grader for the write_tests task (mutation-graded).
-
-The model wrote <workspace>/test_is_valid.py against the seeded, correct
-is_valid.py. This grader never reads the test file's source - it proves the
-tests actually pin the three validation rules by running pytest four times,
-swapping the implementation the tests import each time:
-
-  1. the real, correct is_valid.py -> pytest must PASS (else wrong_answer:
-     the tests don't even hold up against a correct implementation).
-  2. each of three mutants (mutants/mutant_no_*.py), one at a time, standing
-     in as is_valid.py -> pytest must FAIL each time. A mutant that survives
-     (pytest still passes) means the tests never pin the rule that mutant
-     dropped -> wrong_answer. This is what kills `assert True`-style files:
-     they pass round 1 but kill nothing.
-
-Each round copies test_is_valid.py plus the round's is_valid.py into a
-fresh temp dir and runs `python3 -m pytest test_is_valid.py -q` there, so
-rounds never interfere with each other's imports.
-
-Usage: python3 grade.py <workspace_dir>
-
-Prints exactly one JSON verdict line to stdout and exits 0 in every graded
-case. A nonzero exit means this script itself crashed, which the grading
-engine treats as an infra error (grader_crash), not a model failure.
+"""Mutation grader: tests must pass the corrected ASCII-only seed and fail
+six mutants: missing rules, length boundaries and Unicode letters.
+Every round writes a diagnostic log beside the submitted test file.
 """
 
 import importlib.util
@@ -38,6 +17,9 @@ MUTANTS = [
     TASK_DIR / "mutants" / "mutant_no_length.py",
     TASK_DIR / "mutants" / "mutant_no_digit.py",
     TASK_DIR / "mutants" / "mutant_no_letter.py",
+    TASK_DIR / "mutants" / "mutant_short_boundary.py",
+    TASK_DIR / "mutants" / "mutant_long_boundary.py",
+    TASK_DIR / "mutants" / "mutant_unicode_letter.py",
 ]
 
 
@@ -65,6 +47,9 @@ def _run_pytest(test_file: Path, impl_file: Path) -> int:
             capture_output=True,
             text=True,
         )
+        log_dir = test_file.parent / "mutation_logs"
+        log_dir.mkdir(exist_ok=True)
+        (log_dir / (impl_file.stem + ".txt")).write_text(result.stdout + result.stderr)
         return result.returncode
 
 
@@ -89,7 +74,7 @@ def main() -> None:
     # Rounds 2-4: each mutant must be killed (pytest must fail).
     for mutant in MUTANTS:
         mutant_exit = _run_pytest(test_file, mutant)
-        if mutant_exit == 0:
+        if mutant_exit != 1:
             print(json.dumps(_verdict("fail", "wrong_answer")))
             return
 

@@ -21,6 +21,20 @@ from pathlib import Path
 
 from config import ConfigError
 
+def pytest_interpreter():
+    """Select and verify an interpreter once; never trust PATH's python3."""
+    candidates = [os.environ["EVAL_PYTEST_PYTHON"]] if os.environ.get("EVAL_PYTEST_PYTHON") else [
+        "/opt/homebrew/Caskroom/miniforge/base/bin/python3", sys.executable]
+    for candidate in candidates:
+        try:
+            check = subprocess.run([candidate, "-c", "import pytest"], capture_output=True, timeout=10)
+            if check.returncode == 0:
+                return candidate
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
 _VALID_STATUSES = {"pass", "fail", "error"}
 
 
@@ -31,7 +45,8 @@ class Task:
     artifacts: list[str]
     timeout_s: int
     seed_paths: list[Path]
-    path: Path  # the task directory - where grade.py and task.toml live
+    agent_timeout_s: int = 600
+    path: Path = Path(".")  # the task directory - where grade.py and task.toml live
 
 
 @dataclass
@@ -66,6 +81,9 @@ def load_task(task_dir: str | Path) -> Task:
             f"{manifest_path}: missing required field {e.args[0]!r}"
         ) from e
 
+    agent_timeout_s = raw.get("agent_timeout_s", 600)
+    if type(agent_timeout_s) is not int or agent_timeout_s <= 0:
+        raise ConfigError(f"{manifest_path}: agent_timeout_s must be a positive integer")
     prompt_path = task_dir / prompt_file
     try:
         prompt_text = prompt_path.read_text()
@@ -81,6 +99,7 @@ def load_task(task_dir: str | Path) -> Task:
         timeout_s=timeout_s,
         seed_paths=[task_dir / seed for seed in seeds],
         path=task_dir,
+        agent_timeout_s=agent_timeout_s,
     )
 
 
@@ -99,10 +118,15 @@ def grade(task: Task, workspace_dir: str | Path) -> Verdict:
     The Popen is used as a context manager so its stdout/stderr pipe fds
     are closed on every path, including the timeout-kill one.
     """
+    interpreter = sys.executable
+    if task.id == "write_tests":
+        interpreter = pytest_interpreter()
+        if interpreter is None:
+            return Verdict("error", "pytest_missing")
     grade_script = (task.path / "grade.py").resolve()
     workspace_dir = Path(workspace_dir).resolve()
     with subprocess.Popen(
-        [sys.executable, str(grade_script), str(workspace_dir)],
+        [interpreter, str(grade_script), str(workspace_dir)],
         cwd=workspace_dir,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -110,11 +134,13 @@ def grade(task: Task, workspace_dir: str | Path) -> Verdict:
         start_new_session=True,
     ) as proc:
         try:
-            stdout, _stderr = proc.communicate(timeout=task.timeout_s)
+            stdout, stderr = proc.communicate(timeout=task.timeout_s)
         except subprocess.TimeoutExpired:
             kill_process_group(proc)
             return Verdict("fail", "timeout")
 
+    (workspace_dir / "grader_stdout.txt").write_text(stdout)
+    (workspace_dir / "grader_stderr.txt").write_text(stderr)
     if proc.returncode != 0:
         # A grader that crashes is an infra bug, not a model shortfall.
         return Verdict("error", "grader_crash")

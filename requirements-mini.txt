@@ -1,0 +1,2 @@
+# Install only in .venv-mini. The primary runner remains stdlib-only.
+mini-swe-agent==2.4.0

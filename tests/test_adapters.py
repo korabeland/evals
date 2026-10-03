@@ -55,11 +55,15 @@ def test_pi_command_argv_and_env(monkeypatch):
         pi.BINARY,
         "--provider", "eval-proxy",
         "--model", "qwen2.5-coder:7b",
+        "--no-context-files", "--no-skills", "--no-extensions", "--no-session",
+        "--no-prompt-templates", "--offline", "--no-approve",
+        "--tools", "read,write,edit,bash", "--thinking", "medium", "--mode", "json",
         "-p", "PROMPT",
     ]
     # Plain overlay of os.environ: unrelated keys pass through untouched.
     assert env["EVAL_SUITE_MARKER"] == "keep-me"
-    assert env == dict(os.environ)
+    assert env["PI_CODING_AGENT_DIR"] == str(pi.MODELS_JSON.parent)
+    assert env["PI_TELEMETRY"] == "0"
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +164,7 @@ def test_claude_code_has_no_ensure_provider_entry():
 # AE4: tasks/ must never reference a harness name (harness-neutrality seam)
 # ---------------------------------------------------------------------------
 
-HARNESS_WORDS = {"pi", "qwen", "goose", "claude"}
+HARNESS_WORDS = {"pi", "qwen", "goose", "claude", "opencode", "mini-swe-agent"}
 TASKS_DIR = Path(__file__).resolve().parent.parent / "tasks"
 
 

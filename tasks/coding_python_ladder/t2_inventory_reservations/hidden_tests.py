@@ -29,11 +29,21 @@ with tempfile.TemporaryDirectory() as temp:
     assert p.read_bytes()==before
     inv.release('legacy',5);inv.remove('legacy');assert 'legacy' not in dict(inv.list())
     data=json.loads(p.read_text());assert all(set(v)=={'quantity','reserved'} for v in data.values())
-    for command in [('reserve','s00','1'),('release','s00','1'),('availability',)]:
-        r=subprocess.run([sys.executable,'-m','app.cli',str(p),*command],capture_output=True,text=True);assert r.returncode==0,r.stderr
+    expected={f's{i:02}':{'quantity':i+2,'reserved':0} for i in range(40)}
+    assert json.loads(p.read_text())==expected
+    for command,reserved in [(('reserve','s00','1'),1),(('release','s00','1'),0)]:
+        r=subprocess.run([sys.executable,'-m','app.cli',str(p),*command],capture_output=True,text=True)
+        assert (r.returncode,r.stdout,r.stderr)==(0,'','')
+        expected['s00']['reserved']=reserved
+        assert json.loads(p.read_text())==expected
+        r=subprocess.run([sys.executable,'-m','app.cli',str(p),'availability'],capture_output=True,text=True)
+        assert (r.returncode,r.stderr)==(0,'')
+        assert json.loads(r.stdout)==[[f's{i:02}',i+2-(reserved if i==0 else 0)] for i in range(40)]
     for args,code,msg in [(('reserve','missing','1'),3,'unknown sku'),(('reserve','s00','-1'),4,'invalid reservation'),(('release','s00','99'),4,'invalid reservation'),(('reserve','s00','abc'),4,'invalid reservation'),(('reserve','s00','1.5'),4,'invalid reservation')]:
+        before=p.read_bytes()
         r=subprocess.run([sys.executable,'-m','app.cli',str(p),*args],capture_output=True,text=True)
         assert (r.returncode,r.stdout,r.stderr)==(code,'',f'error: {msg}\n')
+        assert p.read_bytes()==before
 for reserved in [-1,3,True,1.5]:
     try:Item('x',2,reserved).validate()
     except ValueError:pass

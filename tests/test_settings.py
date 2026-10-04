@@ -1,5 +1,6 @@
 """Settings are tested at the receiving HTTP endpoint, including tool replay."""
 import json
+import pytest
 from pathlib import Path
 from proxy import LoggingProxy
 from request_settings import native_request
@@ -75,14 +76,155 @@ def test_gguf_context_is_sent_as_a_real_override(monkeypatch):
     assert defaults=={} and notes==[]
 
 
-def test_rejected_settings_are_not_logged_as_applied():
-    def responder(handler):
-        payload=b'{"error":"unsupported option"}'
-        handler.send_response(400);handler.send_header('Content-Length',str(len(payload)));handler.end_headers();handler.wfile.write(payload)
-    with stub_upstream(responder) as (port,_):
-        proxy=LoggingProxy(f'http://127.0.0.1:{port}',free_port())
-        proxy.request_settings={'temperature':0.7};proxy.start()
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('thinking,context', [(False, 4096), ('low', 4096), (True, None)])
+def test_anthropic_native_settings_and_tool_replay(stream, thinking, context):
+    from test_proxy import chunked_responder, content_length_responder
+    answer = {'message': {'thinking': 'check', 'content': 'working', 'tool_calls': [
+        {'function': {'name': 'write', 'arguments': {'path': 'out', 'content': 'ok'}}}]},
+        'done': True, 'prompt_eval_count': 12, 'eval_count': 7}
+    pieces = [{'message': {'thinking': 'ch'}, 'done': False},
+              {'message': {'thinking': 'eck'}, 'done': False},
+              {'message': {'content': 'work'}, 'done': False},
+              {'message': {'content': 'ing'}, 'done': False},
+              {'message': {'tool_calls': answer['message']['tool_calls']}, 'done': False},
+              dict(answer, message={})]
+    responder = (chunked_responder([(json.dumps(item)+'\n').encode() for item in pieces]) if stream
+                 else content_length_responder(json.dumps(answer).encode()))
+    with stub_upstream(responder) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.request_settings = {'thinking': thinking, 'context_length': context, 'temperature': 0.2}
+        proxy.start()
         try:
-            assert call(proxy,path='/v1/chat/completions',body=b'{"model":"m","messages":[]}')[0]==400
-            assert proxy.applied_settings==set()
-        finally:proxy.stop()
+            request = {'model': 'm', 'stream': stream, 'max_tokens': 99, 'top_p': 0.8,
+                       'top_k': 30, 'stop_sequences': ['halt'], 'system': [{'type': 'text', 'text': 'guide'}],
+                       'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': 'hello'}]}],
+                       'tools': [{'name': 'write', 'description': 'write output',
+                                  'input_schema': {'type': 'object', 'properties': {'path': {'type': 'string'}}}}]}
+            status, body = call(proxy, path='/v1/messages', body=json.dumps(request).encode())
+            assert status == 200
+            sent = json.loads(received[0]['body'])
+            assert received[0]['path'] == '/api/chat'
+            assert sent['think'] == thinking
+            assert sent['options'] == {'temperature': 0.2, 'num_predict': 99, 'top_p': 0.8,
+                                       'top_k': 30, 'stop': ['halt'], **({'num_ctx': 4096} if context else {})}
+            assert sent['messages'] == [{'role': 'system', 'content': 'guide'}, {'role': 'user', 'content': 'hello'}]
+            assert sent['tools'][0]['function']['parameters'] == request['tools'][0]['input_schema']
+            if stream:
+                events = [json.loads(line[6:]) for line in body.decode().splitlines() if line.startswith('data: ')]
+                assert events[0]['type'] == 'message_start' and events[-1]['type'] == 'message_stop'
+                starts = [event for event in events if event['type'] == 'content_block_start']
+                assert [event['content_block']['type'] for event in starts] == ['thinking', 'text', 'tool_use']
+                deltas = [event['delta'] for event in events if event['type'] == 'content_block_delta']
+                assert ''.join(delta['thinking'] for delta in deltas if delta['type'] == 'thinking_delta') == 'check'
+                assert ''.join(delta['text'] for delta in deltas if delta['type'] == 'text_delta') == 'working'
+                tool = starts[-1]['content_block']
+                tool['input'] = json.loads(next(delta['partial_json'] for delta in deltas if delta['type'] == 'input_json_delta'))
+                final = events[-2]
+                assert final['delta']['stop_reason'] == 'tool_use'
+                assert final['usage'] == {'input_tokens': 12, 'output_tokens': 7}
+                replay = [{'type': 'thinking', 'thinking': 'check', 'signature': ''},
+                          {'type': 'text', 'text': 'working'}, tool]
+            else:
+                message = json.loads(body)
+                assert message['type'] == 'message' and message['stop_reason'] == 'tool_use'
+                assert message['usage'] == {'input_tokens': 12, 'output_tokens': 7}
+                replay = message['content']
+                tool = replay[-1]
+            request['messages'] += [{'role': 'assistant', 'content': replay},
+                                    {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': tool['id'],
+                                                                 'content': [{'type': 'text', 'text': 'written'}]}]}]
+            assert call(proxy, path='/v1/messages', body=json.dumps(request).encode())[0] == 200
+            history = json.loads(received[1]['body'])['messages']
+            assert history[-2] == {'role': 'assistant', 'content': 'working', 'thinking': 'check',
+                                   'tool_calls': [{'id': tool['id'], 'function': {'name': 'write', 'arguments': {'path': 'out', 'content': 'ok'}}}]}
+            assert history[-1] == {'role': 'tool', 'tool_name': 'write', 'tool_call_id': tool['id'], 'content': 'written'}
+            assert proxy.applied_settings == {'thinking', 'temperature', *({'context_length'} if context else set())}
+            assert proxy.metrics.snapshot()['prompt_tokens'] == 24
+        finally:
+            proxy.stop()
+
+
+@pytest.mark.parametrize('stream,done_reason,expected', [(False, 'length', 'max_tokens'),
+                                                         (True, 'length', 'max_tokens'),
+                                                         (False, 'stop', 'end_turn'),
+                                                         (True, 'stop', 'end_turn')])
+def test_anthropic_native_completion_reasons(stream, done_reason, expected):
+    from test_proxy import content_length_responder
+    answer = {'message': {'content': 'answer'}, 'done': True, 'done_reason': done_reason,
+              'prompt_eval_count': 3, 'eval_count': 2}
+    with stub_upstream(content_length_responder(json.dumps(answer).encode())) as (port, _):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.request_settings = {'temperature': 0.2}
+        proxy.start()
+        try:
+            status, body = call(proxy, path='/v1/messages', body=json.dumps({'model': 'm', 'stream': stream, 'messages': []}).encode())
+            assert status == 200
+            if stream:
+                events = [json.loads(line[6:]) for line in body.decode().splitlines() if line.startswith('data: ')]
+                assert events[-2]['delta']['stop_reason'] == expected
+            else:
+                assert json.loads(body)['stop_reason'] == expected
+        finally:
+            proxy.stop()
+
+
+@pytest.mark.parametrize('path', ['/v1/chat/completions', '/v1/messages'])
+def test_native_bridge_rejections_leave_settings_unapplied(path):
+    def rejected(handler):
+        handler.send_response(400)
+        handler.send_header('Content-Length', '2')
+        handler.end_headers()
+        handler.wfile.write(b'{}')
+    with stub_upstream(rejected) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.request_settings = {'thinking': False, 'context_length': 4096, 'temperature': 0.7}
+        proxy.start()
+        try:
+            status, _ = call(proxy, path=path, body=b'{"model":"m","messages":[]}')
+            assert status == 400 and received[0]['path'] == '/api/chat'
+            assert proxy.applied_settings == set()
+        finally:
+            proxy.stop()
+
+
+def test_anthropic_unsupported_blocks_reject_before_upstream():
+    from test_proxy import content_length_responder
+    with stub_upstream(content_length_responder(b'{}')) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.request_settings = {'temperature': 0.2}
+        proxy.start()
+        try:
+            status, body = call(proxy, path='/v1/messages', body=json.dumps({'model': 'm', 'messages': [
+                {'role': 'user', 'content': [{'type': 'image', 'source': {}}]}]}).encode())
+            assert status == 400
+            assert json.loads(body)['error']['type'] == 'invalid_request_error'
+            assert received == [] and proxy.applied_settings == set()
+            assert call(proxy, path='/v1/messages/count_tokens', body=b'{"model":"m","messages":[]}')[0] == 200
+            assert received[0]['path'] == '/v1/messages/count_tokens'
+        finally:
+            proxy.stop()
+
+
+@pytest.mark.parametrize('provider,level,reasoning', [('ollama', 'off', {'effort': 'none'}),
+                                                    ('ollama', 'none', {'effort': 'none'}),
+                                                    ('ollama', False, {'effort': 'none'}),
+                                                    ('ollama', 'high', {'effort': 'high'}),
+                                                    ('openrouter', 'off', {'enabled': False}),
+                                                    ('openrouter', 'high', {'effort': 'high'})])
+def test_cloud_reasoning_uses_provider_contract(provider, level, reasoning):
+    from test_proxy import content_length_responder
+    with stub_upstream(content_length_responder(b'{}')) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.native_settings = False
+        proxy.reasoning_provider = provider
+        proxy.request_settings = {'thinking': level}
+        proxy.start()
+        try:
+            assert call(proxy, path='/v1/chat/completions', body=b'{"model":"m","messages":[]}')[0] == 200
+            assert received[0]['path'] == '/v1/chat/completions'
+            assert json.loads(received[0]['body'])['reasoning'] == reasoning
+            assert proxy.applied_settings == {'thinking'}
+        finally:
+            proxy.stop()

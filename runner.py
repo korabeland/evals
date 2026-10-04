@@ -182,7 +182,8 @@ class _MemoryPoller:
             self._peak_bytes = max(self._peak_bytes or 0, size)
 
 
-def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float) -> tuple[str, str]:
+def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
+                 model_failure_exit_codes=()) -> tuple[str, str]:
     """Run the harness subprocess in the workspace. Returns (outcome, detail).
 
     outcome is "ok" (exited on its own — grading decides pass/fail),
@@ -221,7 +222,10 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float) -> tupl
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
             raise
-    return ("crash", f"exit code {proc.returncode}") if proc.returncode else ("ok", "")
+    if not proc.returncode:
+        return "ok", ""
+    detail = f"exit code {proc.returncode}: {stderr_path.read_text(errors='replace')[-250:].strip()}"
+    return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 
 
 def _metric_fields(snap: dict) -> dict:
@@ -310,7 +314,7 @@ def _credential_env(entry):
         return entry.api_key_env
     if entry.backend == "openrouter":
         return "OPENROUTER_API_KEY"
-    if entry.backend != "local" and (entry.host or entry.upstream):
+    if entry.backend != "local" and entry.upstream:
         return "OLLAMA_API_KEY"
     return None
 
@@ -406,12 +410,7 @@ def run(
                     f"unknown model {name!r}; valid models: {', '.join(sorted(registry))}"
                 )
             entry = registry[name]
-            if entry.backend == "metered":
-                raise config.ConfigError(f"model {name!r}: paid metered routes are disabled")
-            if entry.backend != "local" and not entry.free_tier:
-                raise config.ConfigError(f"model {name!r}: cloud runs require free_tier=true; no paid routes enabled")
-            if entry.backend == "openrouter" and not entry.tag.endswith(":free"):
-                raise config.ConfigError(f"model {name!r}: OpenRouter model must end in :free")
+            config.validate_execution(entry)
         for name in harnesses:
             if name not in config.HARNESSES:
                 raise config.ConfigError(
@@ -424,6 +423,10 @@ def run(
             )
         pack_info = packs[pack]
         tasks = _load_pack_tasks(pack_info, task)
+        agent_timeouts = {
+            t.id: min(t.agent_timeout_s, agent_cap_s) if agent_cap_s else t.agent_timeout_s
+            for t in _load_pack_tasks(pack_info, None)
+        }
     except config.ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -478,7 +481,9 @@ def run(
             }
             ws = None
             try:
-                upstream = entry.upstream or entry.host or ("https://openrouter.ai/api" if entry.backend == "openrouter" else PROXY_UPSTREAM)
+                upstream = entry.upstream or ("https://openrouter.ai/api" if entry.backend == "openrouter" else PROXY_UPSTREAM)
+                if upstream != PROXY_UPSTREAM:
+                    row["model_digest"] = _lookup_digest(_digest_map(upstream), entry.tag)
                 # Recreate the proxy between cells, never redirect a live request.
                 proxy.stop()
                 key_env = _credential_env(entry)
@@ -489,11 +494,17 @@ def run(
                 proxy.request_settings = settings
                 proxy.applied_settings = set()
                 proxy.native_settings = entry.backend == "local"
+                proxy.reasoning_provider = entry.backend
+                row["sampling_params"] = json.dumps({
+                    "protocol": 3, "route": upstream, "agent_timeouts": agent_timeouts,
+                    "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
+                    "effective": {**settings, **defaults},
+                }, sort_keys=True)
 
                 adapter = get_adapter(harness_name)
                 row["harness_version"] = adapter.version()
                 condition = getattr(adapter, "condition", None)
-                row["condition"] = condition(entry) if condition else "protocol=2"
+                row["condition"] = condition(entry) if condition else "protocol=3"
                 if setting_notes:
                     row["condition"] += ";" + ";".join(setting_notes)
 
@@ -521,7 +532,9 @@ def run(
                     poller.start()
                 try:
                     started = time.monotonic()
-                    outcome, detail = _run_harness(argv, env, ws, min(task_obj.agent_timeout_s, agent_cap_s) if agent_cap_s else task_obj.agent_timeout_s)
+                    outcome, detail = _run_harness(
+                        argv, env, ws, agent_timeouts[task_obj.id],
+                        getattr(adapter, "model_failure_exit_codes", ()))
                     elapsed = time.monotonic() - started
                 finally:
                     peak_mb = poller.stop() if poller else None
@@ -538,7 +551,7 @@ def run(
                     "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
                     "sent": settings, "applied": sorted(proxy.applied_settings),
                     "engine_defaults": defaults, "condition": row["condition"],
-                    "agent_timeout_s": min(task_obj.agent_timeout_s, agent_cap_s) if agent_cap_s else task_obj.agent_timeout_s,
+                    "agent_timeout_s": agent_timeouts[task_obj.id],
                 }, indent=2))
                 if peak_mb is not None:
                     row["peak_memory_mb"] = peak_mb
@@ -549,7 +562,7 @@ def run(
                     verdict = Verdict("fail", "timeout")
                 elif outcome == "crash":
                     verdict = Verdict("fail", "crash")
-                elif outcome == "oserror":
+                elif outcome in ("oserror", "error"):
                     verdict = Verdict("error", detail)
                 else:
                     verdict = grading.grade(task_obj, ws)

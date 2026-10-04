@@ -116,7 +116,6 @@ def ensure_provider_entry(models_json_path: str | Path, proxy_url: str, model_ta
 
 def condition(entry):
     argv, _ = command("", entry, "")
-    settings = {"flags": argv[5:-2], "context": entry.context_length,
-                "temperature": entry.temperature, "thinking": entry.thinking}
+    settings = {"flags": argv[5:-2]}
     digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:16]
-    return f"pi={version()};settings={digest};protocol=2"
+    return f"pi-settings={digest};protocol=3"

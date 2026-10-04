@@ -21,7 +21,9 @@ just at bench granularity instead of matrix-cell granularity.
 from __future__ import annotations
 
 import urllib.error
+import sys
 
+import config
 import ollamaapi
 import resultslog
 from benches import base_row
@@ -113,6 +115,11 @@ def run(
     every remaining size (bench-level echo of R12's "one bad cell never
     aborts the sweep").
     """
+    try:
+        config.validate_execution(entry)
+    except config.ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
 

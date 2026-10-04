@@ -26,7 +26,6 @@ class ModelEntry:
     name: str
     tag: str
     backend: str
-    host: str | None = None
     context_length: int | None = None
     temperature: float | None = None
     thinking: str | None = None
@@ -106,16 +105,15 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             raise ConfigError(f"{path}: entry {name!r}: temperature must be finite and between 0 and 2")
         if fields.get("thinking") is not None and not isinstance(fields["thinking"], str):
             raise ConfigError(f"{path}: entry {name!r}: thinking must be a string")
-        for field in ("host", "upstream", "api_key_env"):
+        if "host" in fields:
+            raise ConfigError(f"{path}: entry {name!r}: host is unsupported; use upstream")
+        for field in ("upstream", "api_key_env"):
             if fields.get(field) is not None and (not isinstance(fields[field], str) or not fields[field]):
                 raise ConfigError(f"{path}: entry {name!r}: {field} must be a nonempty string")
-        if fields.get("upstream") and fields.get("host") and fields["upstream"] != fields["host"]:
-            raise ConfigError(f"{path}: entry {name!r}: use only one upstream URL")
         models[name] = ModelEntry(
             name=name,
             tag=tag,
             backend=backend,
-            host=fields.get("host"),
             context_length=fields.get("context_length"),
             temperature=fields.get("temperature"),
             thinking=fields.get("thinking"),
@@ -126,6 +124,15 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             output_price_per_mtok=fields.get("output_price_per_mtok"),
         )
     return models
+
+
+def validate_execution(entry: ModelEntry) -> None:
+    if entry.backend == "metered":
+        raise ConfigError(f"model {entry.name!r}: paid metered routes are disabled")
+    if entry.backend != "local" and not entry.free_tier:
+        raise ConfigError(f"model {entry.name!r}: cloud runs require free_tier=true; no paid routes enabled")
+    if entry.backend == "openrouter" and not entry.tag.endswith(":free"):
+        raise ConfigError(f"model {entry.name!r}: OpenRouter model must end in :free")
 
 
 def discover_packs(tasks_dir: str | Path) -> dict[str, PackInfo]:

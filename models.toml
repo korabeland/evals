@@ -7,7 +7,7 @@
 # Fields:
 #   tag             (required) full Ollama tag, incl. quantization if any.
 #   backend         (required) "local" | "ollama-cloud" | "openrouter"
-#   upstream        optional base URL, before /v1 (host is a legacy alias).
+#   upstream        optional base URL, before /v1.
 #                   Ollama Cloud: https://ollama.com
 #                   OpenRouter: https://openrouter.ai/api (default for that backend)
 #   api_key_env     optional environment variable containing the API key.

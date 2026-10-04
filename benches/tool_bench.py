@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import urllib.error
 
+import config
 import ollamaapi
 import resultslog
 from benches import base_row
@@ -285,6 +287,11 @@ def run(entry, results_path, upstream: str = DEFAULT_UPSTREAM) -> int:
     One row per item. A transport exception for one item becomes an error
     row for that item only; the loop still tries every remaining item.
     """
+    try:
+        config.validate_execution(entry)
+    except config.ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
 

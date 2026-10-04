@@ -6,6 +6,7 @@ from harnesses import run_version_command
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = str(ROOT / ".venv-mini" / "bin" / "python")
+model_failure_exit_codes = (2,)
 
 
 def command(prompt_text, model_entry, proxy_url):

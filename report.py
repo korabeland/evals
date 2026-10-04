@@ -66,6 +66,47 @@ def _filter_rows(
     return out
 
 
+def _run_parameters(row):
+    try:
+        parameters = json.loads(row.get("sampling_params") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parameters if isinstance(parameters, dict) else {}
+
+
+def _settings_identity(row):
+    parameters = _run_parameters(row)
+    effective = parameters.get("effective", {}) if row.get("status") == "error" else {}
+    values = []
+    for key in ("temperature", "thinking", "context_length"):
+        value = row.get(key)
+        if value is None:
+            value = effective.get(key)
+        if key == "thinking":
+            value = "on" if value is True else "off" if value is False else value
+        values.append(value)
+    return tuple(values)
+
+
+def _measurement_identity(row):
+    parameters = _run_parameters(row)
+    return tuple(row.get(key) for key in (
+        "model_tag", "harness", "task_pack", "task_pack_version",
+        "backend_name", "model_digest", "harness_version",
+    )) + (tier_for(row), row.get("condition") or "historical",
+          parameters.get("route"), json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
+          _settings_identity(row))
+
+
+def _comparison_identity(row):
+    parameters = _run_parameters(row)
+    return (row.get("task_pack"), row.get("task_pack_version"), tier_for(row),
+            row.get("backend_name"), parameters.get("route"),
+            json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
+            parameters.get("protocol") or row.get("condition") or "historical",
+            _settings_identity(row))
+
+
 def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     """Aggregate one (model_tag, harness) cell's rows into report fields.
 
@@ -104,14 +145,20 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         interval = None
     walls = [r.get("wall_time_s") for r in valid]
     seconds_per_pass = sum(walls)/passes if passes and all(w is not None for w in walls) else None
-    counts = defaultdict(int)
+    counts = {r.get("task"): 0 for r in rows_in_cell}
     for r in valid:
         counts[r.get("task")] += 1
+    parameters = _run_parameters(rows_in_cell[0])
+    measurement = {key: rows_in_cell[0].get(key) for key in (
+        "temperature", "thinking", "context_length", "model_digest", "harness_version")}
+    measurement.update(route=parameters.get("route"), agent_timeouts=parameters.get("agent_timeouts"))
     return {
         "pack": rows_in_cell[0].get("task_pack"),
         "pack_version": rows_in_cell[0].get("task_pack_version"),
         "tier": tier_for(rows_in_cell[0]),
         "condition": rows_in_cell[0].get("condition") or "historical",
+        "comparison_identity": _comparison_identity(rows_in_cell[0]),
+        "measurement": measurement,
         "interval": interval,
         "seconds_per_pass": seconds_per_pass,
         "min_reps": min(counts.values(), default=0),
@@ -207,6 +254,7 @@ def _render_table(cells: list[dict]) -> list[str]:
             f"{_blank(c['last_run_date']):<{w['last_run']}} "
             + (f"{c['interval'][0]:.1%}..{c['interval'][1]:.1%}" if c['interval'] else "")
             + f"  {_blank(c['seconds_per_pass'], '{:.1f}')}  {_blank(c['pack'])}/{_blank(c['pack_version'])} {c['tier']} {c['condition']}"
+            + " " + json.dumps(c["measurement"], sort_keys=True)
         )
     return lines
 
@@ -223,8 +271,7 @@ def _aggregate(rows: list[dict]) -> dict:
     """
     grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for row in rows:
-        grouped[(row.get("model_tag"), row.get("harness"), row.get("task_pack"),
-                 row.get("task_pack_version"), tier_for(row), row.get("condition") or "historical")].append(row)
+        grouped[_measurement_identity(row)].append(row)
 
     all_cells = [_build_cell(key, cell_rows) for key, cell_rows in grouped.items()]
     cells = [c for c in all_cells if c["harness"] != "direct"]
@@ -233,13 +280,13 @@ def _aggregate(rows: list[dict]) -> dict:
     benches.sort(key=_sort_key)
 
     def identity(r):
-        return tuple(r.get(k) for k in ("model_tag", "harness", "task_pack", "task_pack_version", "task", "condition", "repetition_index"))
+        return _measurement_identity(r) + (r.get("task"), r.get("repetition_index"))
     error_rows = [r for r in rows if r.get("status") == "error" and not any(
         identity(later) == identity(r) and later.get("status") in ("pass", "fail")
         and (later.get("timestamp") or "") > (r.get("timestamp") or "") for later in rows)]
     comparable = defaultdict(list)
     for c in cells:
-        comparable[(c['pack'], c['pack_version'], c['tier'], c['condition'])].append(c)
+        comparable[c["comparison_identity"]].append(c)
     notices = [n for group in comparable.values() if (n := _close_call_notice(group))]
     return {
         "cells": cells,
@@ -270,6 +317,7 @@ def _cell_to_json(cell: dict) -> dict:
     return {
         "pack": cell["pack"], "pack_version": cell["pack_version"],
         "tier": cell["tier"], "condition": cell["condition"],
+        "measurement": cell["measurement"],
         "pass_rate_interval_95": cell["interval"], "seconds_per_passing_run": cell["seconds_per_pass"],
         "model_tag": cell["model_tag"],
         "harness": cell["harness"],

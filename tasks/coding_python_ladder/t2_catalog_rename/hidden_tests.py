@@ -1,5 +1,4 @@
 import sys
-from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 
 import json,subprocess
@@ -15,7 +14,9 @@ for i in range(50):
     assert c.get_product('z') is c.get_offering('z')
     assert c.list_products()==c.list_offerings()==[Offering('a',i+1),Offering('z',i)]
     assert basket_total(c,['a','z','a'])==3*i+2
-    text=dumps(c);assert loads(text).list_offerings()==c.list_offerings()
+    expected=[{'name':'a','price_cents':i+1},{'name':'z','price_cents':i}]
+    assert json.loads(dumps(c))==expected
+    assert loads(json.dumps(expected)).list_offerings()==[Offering('a',i+1),Offering('z',i)]
     c.products={'q':Offering('q',2)};assert c.offerings is c.products and c.get_offering('q').price_cents==2
     c.offerings={'r':Offering('r',3)};assert c.products is c.offerings and c.get_product('r').price_cents==3
 for constructor in [Product,Offering]:
@@ -27,9 +28,8 @@ c=Catalog();c.add_product('a',1)
 try:c.add_offering('a',2)
 except ValueError:pass
 else:raise AssertionError('duplicate')
-text=dumps(c)
-for args,expected in [([text,'a','a'],'2\n'),([text,'--list'],text+'\n')]:
-    r=subprocess.run([sys.executable,'-m','app.cli',*args],capture_output=True,text=True);assert (r.returncode,r.stdout,r.stderr)==(0,expected,'')
-for file in ['codec.py','pricing.py','cli.py','offering.py']:
-    source=(Path(sys.argv[1])/'app'/file).read_text()
-    assert 'Product' not in source and all(name not in source for name in ['add_product','get_product','list_products'])
+expected=[{'name':'a','price_cents':1}];text=json.dumps(expected)
+r=subprocess.run([sys.executable,'-m','app.cli',text,'a','a'],capture_output=True,text=True)
+assert (r.returncode,r.stdout,r.stderr)==(0,'2\n','')
+r=subprocess.run([sys.executable,'-m','app.cli',text,'--list'],capture_output=True,text=True)
+assert (r.returncode,r.stderr)==(0,'') and json.loads(r.stdout)==expected

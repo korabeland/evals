@@ -21,7 +21,8 @@ Stdlib only. Runs execute sequentially (an origin decision), so per-run
 attribution is just "reset the accumulator at run start, snapshot at run end".
 """
 
-from request_settings import native_request, openai_response
+from request_settings import (native_request, openai_response, anthropic_request,
+                              anthropic_response, anthropic_events)
 
 import errno
 import http.client
@@ -240,11 +241,20 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     Reaches its LoggingProxy through self.server.proxy (attached in start()).
     """
 
-    def _native_chat(self, body):
+    def _native_chat(self, body, anthropic=False):
         """Translate local OpenAI chat to native Ollama, including streamed tools."""
         proxy = self.server.proxy
-        obj = json.loads(body)
-        native = native_request(obj, proxy.request_settings)
+        try:
+            obj = json.loads(body)
+            native = (anthropic_request if anthropic else native_request)(obj, proxy.request_settings)
+        except (ValueError, KeyError, TypeError) as exc:
+            payload = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": str(exc)}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
         gen = proxy.metrics.current_generation()
         start = time.monotonic()
@@ -260,7 +270,6 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(payload)
                 return
-            proxy.applied_settings.update(k for k, v in proxy.request_settings.items() if v is not None)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream" if native["stream"] else "application/json")
             self.send_header("Transfer-Encoding", "chunked")
@@ -271,11 +280,20 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             first = None
             last = {}
             tool_index = 0
-            if native["stream"]:
+            def items():
+                nonlocal first, last
                 while line := resp.readline():
                     item = json.loads(line)
+                    if item.get("error"):
+                        raise ValueError(item["error"])
                     first = first if first is not None else time.monotonic() - start
                     last = item
+                    yield item
+            if native["stream"] and anthropic:
+                for event in anthropic_events(items(), obj["model"]):
+                    send(b"event: " + event["type"].encode() + b"\ndata: " + json.dumps(event).encode() + b"\n\n")
+            elif native["stream"]:
+                for item in items():
                     translated = openai_response(item, obj["model"])
                     choice = translated["choices"][0]
                     delta = choice.pop("message")
@@ -292,12 +310,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 send(b"data: [DONE]\n\n")
             else:
                 last = json.loads(resp.read())
+                if last.get("error"):
+                    raise ValueError(last["error"])
                 first = time.monotonic() - start
-                send(json.dumps(openai_response(last, obj["model"])).encode())
+                send(json.dumps((anthropic_response if anthropic else openai_response)(last, obj["model"])).encode())
+            proxy.applied_settings.update(k for k, v in proxy.request_settings.items() if v is not None)
             proxy.metrics.add_call(last.get("prompt_eval_count", 0), last.get("eval_count", 0),
                                    time.monotonic() - start, first, generation=gen)
             self.wfile.write(b"0\r\n\r\n")
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
             proxy.metrics.add_error(generation=gen)
             self.close_connection = True
         finally:
@@ -324,6 +345,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 and proxy.request_settings and proxy.native_settings):
             self._native_chat(body)
             return
+        if (self.command == "POST" and self.path.endswith("/messages")
+                and proxy.request_settings and proxy.native_settings):
+            self._native_chat(body, anthropic=True)
+            return
         applied = set()
         if self.command == "POST" and body and proxy.request_settings:
             obj = json.loads(body)
@@ -342,7 +367,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     applied.add("temperature")
                 if proxy.request_settings.get("thinking") is not None:
                     level = proxy.request_settings["thinking"]
-                    obj["reasoning"] = {"enabled": False} if level in ("off", "none", False) else {"effort": level}
+                    obj["reasoning"] = ({"enabled": False} if proxy.reasoning_provider == "openrouter" else {"effort": "none"}) if level in ("off", "none", False) else {"effort": level}
                     applied.add("thinking")
             elif self.path.endswith("/messages"):
                 if proxy.request_settings.get("temperature") is not None:
@@ -565,6 +590,7 @@ class LoggingProxy:
         self.request_settings = {}
         self.applied_settings = set()
         self.native_settings = True
+        self.reasoning_provider = "ollama"
         self.port = port
         self.metrics = RunMetrics()
         self._server = None

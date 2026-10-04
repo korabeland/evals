@@ -381,3 +381,76 @@ def test_replaced_error_no_longer_requests_rerun(tmp_path):
     resultslog.append(log_path, _row(status="pass", timestamp="2026-07-18T00:00:00Z"))
     assert "re-run:" not in _run_report(log_path)
     assert len(resultslog.read(log_path)) == 2
+
+
+def _measured_row(**overrides):
+    row = _row(
+        task_pack_version="2", harness_version="1.0", model_digest="digest-a",
+        condition="protocol=3", temperature=0.2, thinking="off", context_length=4096,
+        sampling_params=json.dumps({
+            "protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 60},
+            "effective": {"temperature": 0.2, "thinking": False, "context_length": 4096},
+        }),
+    )
+    row.update(overrides)
+    return row
+
+
+def test_measurements_separate_settings_versions_digests_routes_and_timeouts(tmp_path):
+    log = tmp_path / "rows.csv"
+    baseline = _measured_row()
+    variants = [
+        {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192},
+        {"harness_version": "2.0"}, {"model_digest": "digest-b"},
+        {"sampling_params": json.dumps({"protocol": 3, "route": "http://other", "agent_timeouts": {"create_file": 60}})},
+        {"sampling_params": json.dumps({"protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 90}})},
+    ]
+    for row in [baseline, *[{**baseline, **variant, "status": "fail"} for variant in variants]]:
+        resultslog.append(log, row)
+    payload = json.loads(_run_report(log, fmt="json"))
+    assert len(payload["cells"]) == 8
+    assert all(cell["valid_runs"] == 1 for cell in payload["cells"])
+    assert payload["cells"][0]["pass_rate"] == 1
+    assert payload["cells"][0]["measurement"]["temperature"] == 0.2
+
+
+def test_error_replacement_requires_same_measurement(tmp_path):
+    log = tmp_path / "rows.csv"
+    failed = _measured_row(status="error", timestamp="2026-10-01T00:00:00Z")
+    resultslog.append(log, failed)
+    for changes in [
+        {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192},
+        {"harness_version": "2.0"}, {"model_digest": "digest-b"},
+        {"sampling_params": json.dumps({"protocol": 3, "route": "http://other", "agent_timeouts": {"create_file": 60}})},
+        {"sampling_params": json.dumps({"protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 90}})},
+    ]:
+        resultslog.append(log, {**failed, **changes, "status": "pass", "timestamp": "2026-10-02T00:00:00Z"})
+    assert json.loads(_run_report(log, fmt="json"))["error_notice"] is not None
+    resultslog.append(log, {**failed, "status": "pass", "timestamp": "2026-10-03T00:00:00Z"})
+    assert json.loads(_run_report(log, fmt="json"))["error_notice"] is None
+
+
+def test_adapter_conditions_do_not_block_comparable_cross_harness_notice(tmp_path):
+    log = tmp_path / "rows.csv"
+    resultslog.append(log, _measured_row(condition="pi-settings=flags;protocol=3"))
+    resultslog.append(log, _measured_row(harness="opencode", harness_version="5.0", condition="protocol=3"))
+    payload = json.loads(_run_report(log, fmt="json"))
+    assert len(payload["cells"]) == 2
+    assert "model-a/pi" in payload["close_call"]
+    assert "model-a/opencode" in payload["close_call"]
+
+
+def test_error_only_task_keeps_five_repetition_advice_unsatisfied(tmp_path):
+    log = tmp_path / "rows.csv"
+    for harness in ["pi", "opencode"]:
+        for task in ["create_file", "edit_code", "implement_function", "multi_step"]:
+            for rep in range(5):
+                resultslog.append(log, _measured_row(harness=harness, task=task, repetition_index=rep))
+        resultslog.append(log, _measured_row(
+            harness=harness, task="write_tests", status="error",
+            temperature=None, thinking=None, context_length=None,
+        ))
+    payload = json.loads(_run_report(log, fmt="json"))
+    assert len(payload["cells"]) == 2
+    assert all(cell["valid_runs"] == 20 and cell["errors"] == 1 for cell in payload["cells"])
+    assert payload["close_call"] is not None

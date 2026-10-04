@@ -19,3 +19,57 @@ def test_correct_solution_and_unchanged_seed(task_dir,tmp_path):
     else:
         for artifact in task.artifacts:(tmp_path/artifact).write_text('')
         assert grade(task,tmp_path)==Verdict('fail','wrong_answer')
+
+
+@pytest.mark.parametrize('operation',['replace','rename','replace_alias','rename_alias'])
+def test_journal_accepts_atomic_replacement_spellings(operation,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_event_journal'
+    shutil.copytree(ROOT/'tests/solutions/t2_event_journal',tmp_path,dirs_exist_ok=True)
+    disk=tmp_path/'app/disk.py';source=disk.read_text()
+    if operation.endswith('_alias'):
+        source=f'from os import {operation.removesuffix("_alias")} as commit\n'+source.replace('os.replace(temp,self.path)','commit(temp,self.path)')
+    else:
+        source=source.replace('os.replace(temp,self.path)',f'os.{operation}(temp,self.path)')
+    disk.write_text(source)
+    assert grade(load_task(task_dir),tmp_path)==Verdict('pass',''),(tmp_path/'hidden_tests.log').read_text()
+
+
+@pytest.mark.parametrize('mutation',['reserve_and_release','release','availability','quantity_as_availability'])
+def test_inventory_grader_rejects_incorrect_cli_success(mutation,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_inventory_reservations'
+    shutil.copytree(ROOT/'tests/solutions/t2_inventory_reservations',tmp_path,dirs_exist_ok=True)
+    cli=tmp_path/'app/cli.py';source=cli.read_text()
+    if mutation=='availability':
+        source=source.replace('print(json.dumps(inv.availability()))','print("[]")')
+    elif mutation=='quantity_as_availability':
+        source=source.replace('print(json.dumps(inv.availability()))','print(json.dumps(inv.list()))')
+    else:
+        commands=('reserve','release') if mutation=='reserve_and_release' else ('release',)
+        source=source.replace("try:getattr(inv,a.command)(a.sku,int(a.count))",
+                              f"try:\n            if not (a.command in {commands!r} and a.sku=='s00' and a.count=='1'):getattr(inv,a.command)(a.sku,int(a.count))")
+    cli.write_text(source)
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+def test_catalog_grader_rejects_coordinated_incompatible_codec(tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_catalog_rename'
+    shutil.copytree(ROOT/'tests/solutions/t2_catalog_rename',tmp_path,dirs_exist_ok=True)
+    (tmp_path/'app/codec.py').write_text('''import json
+from .catalog import Catalog
+def dumps(catalog):
+    return json.dumps({"entries": [{"label": p.name, "cents": p.price_cents} for p in catalog.list_offerings()]})
+def loads(text):
+    result = Catalog()
+    for item in json.loads(text)["entries"]:
+        result.add_offering(item["label"], item["cents"])
+    return result
+''')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+def test_catalog_grader_accepts_legacy_names_in_comments(tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_catalog_rename'
+    shutil.copytree(ROOT/'tests/solutions/t2_catalog_rename',tmp_path,dirs_exist_ok=True)
+    codec=tmp_path/'app/codec.py'
+    codec.write_text(codec.read_text()+'\n# Product add_product get_product list_products\n')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('pass',''),(tmp_path/'hidden_tests.log').read_text()

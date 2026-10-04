@@ -604,7 +604,7 @@ def test_host_override_is_rejected_before_any_row(tmp_path, capsys):
     assert not results_path.exists()  # config typo never reaches the log
     err = capsys.readouterr().err
     assert "'cloudy'" in err  # names the offending model
-    assert "free_tier=true" in err
+    assert "host" in err and "upstream" in err
 
 
 # ---------------------------------------------------------------------------
@@ -708,3 +708,39 @@ def test_mlx_row_records_engine_default_and_unapplied_context(rig, monkeypatch):
     assert row["context_length"] != 8192
     assert "context_override=not-applied:mlx-ignores-num_ctx,default=64000" in row["condition"]
     assert row["temperature"] is None  # no observed settings application in the stub
+
+
+@pytest.mark.parametrize("exit_code", [1, 2])
+def test_unclassified_exit_is_infrastructure_error(rig, exit_code):
+    script = write_script(rig.tmp_path, "outage.py", f'import sys\nprint("upstream connection refused", file=sys.stderr)\nsys.exit({exit_code})\n')
+    rig.adapters["outage"] = fake_adapter(script)
+    assert run_rig(rig, ["outage"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "error"
+    assert f"exit code {exit_code}" in row["failure_reason"]
+    assert "upstream connection refused" in row["failure_reason"]
+    assert (rig.created[0] / "harness_stderr.txt").read_text().strip() == "upstream connection refused"
+
+
+def test_explicit_model_termination_is_scored_failure(rig):
+    script = write_script(rig.tmp_path, "limits.py", 'import sys\nprint("agent terminated: LimitsExceeded",file=sys.stderr)\nsys.exit(2)\n')
+    adapter = fake_adapter(script)
+    adapter.model_failure_exit_codes = (2,)
+    rig.adapters["limited"] = adapter
+    assert run_rig(rig, ["limited"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert (row["status"], row["failure_reason"]) == ("fail", "crash")
+
+
+def test_runner_records_effective_timeout_schedule_and_route(rig):
+    manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
+    manifest.write_text(manifest.read_text() + "agent_timeout_s = 60\n")
+    script = write_script(rig.tmp_path, "ready.py", 'open("output.txt","w").write("READY")\n')
+    rig.adapters["ready"] = fake_adapter(script)
+    assert runner.run(["toy-model"], ["ready"], "toy-pack", models_toml=rig.models_toml,
+                      tasks_dir=rig.tasks_dir, results_path=rig.results_path, agent_cap_s=90) == 0
+    row = resultslog.read(rig.results_path)[0]
+    metadata = json.loads(row["sampling_params"])
+    assert metadata["route"] == "http://127.0.0.1:9"
+    assert metadata["agent_timeouts"] == {"toy": 60}
+    assert metadata["requested"] == {"context_length": 8192, "temperature": 0.2, "thinking": None}

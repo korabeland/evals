@@ -334,3 +334,42 @@ def test_bench_tool_unknown_model_names_valid_choices(tmp_path, monkeypatch, cap
     err = capsys.readouterr().err
     assert "bogus" in err
     assert "local-model" in err
+
+
+@pytest.mark.parametrize("bench_name", ["speed", "tool"])
+@pytest.mark.parametrize("backend,tag,free_tier,reason", [
+    ("ollama-cloud", "gpt-oss:120b-cloud", False, "free_tier=true"),
+    ("metered", "paid-model", True, "paid metered routes are disabled"),
+    ("openrouter", "vendor/paid", True, "must end in :free"),
+])
+@pytest.mark.parametrize("via_cli", [False, True])
+def test_benches_reject_ineligible_cloud_before_execution(
+    tmp_path, monkeypatch, capsys, bench_name, backend, tag, free_tier, reason, via_cli
+):
+    results_path = tmp_path / "results.csv"
+    entry = make_entry(backend=backend, tag=tag, free_tier=free_tier)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("ineligible model reached execution")
+
+    monkeypatch.setattr(ollamaapi, "post_json", unexpected)
+    monkeypatch.setattr(ollamaapi, "fetch_json", unexpected)
+    monkeypatch.setattr(resultslog, "new_run_id", unexpected)
+    monkeypatch.setattr(resultslog, "suite_commit", unexpected)
+    monkeypatch.setattr(resultslog, "append", unexpected)
+    if via_cli:
+        models_toml = tmp_path / "models.toml"
+        models_toml.write_text(
+            f'["toy-model"]\ntag="{tag}"\nbackend="{backend}"\n'
+            f'free_tier={str(free_tier).lower()}\n'
+        )
+        monkeypatch.setattr(cli, "DEFAULT_MODELS_TOML", models_toml)
+        monkeypatch.setattr(resultslog, "DEFAULT_PATH", results_path)
+        rc = cli.main(["bench", bench_name, "--model", "toy-model"])
+    else:
+        bench = speed_bench if bench_name == "speed" else tool_bench
+        rc = bench.run(entry, results_path)
+
+    assert rc == 1
+    assert reason in capsys.readouterr().err
+    assert not results_path.exists()

@@ -19,15 +19,17 @@ Run a short daily-driver screen on the three adapters:
 
     /opt/homebrew/Caskroom/miniforge/base/bin/python3 scripts/smoke_screen.py
 
-The screen checks that the daily driver is already resident. It does not pull or load an absent model. It runs create_file once per harness with a 90-second upper cap. Add --full-t0 --reps 3 for a full smoke tier screen. Measurements go to artifacts/smoke-results.csv, separate from historical results.
+The screen checks that the daily driver is already resident. It does not pull or load an absent model. It runs all five T0 tasks once per harness with a 90-second upper cap. Add --reps 3 for three repetitions. Measurements go to artifacts/smoke-results.csv, separate from historical results.
 
-Pi uses checkout-local configuration, an explicit read/write/edit/bash tool list, medium harness thinking, and disabled context-file, skill, extension, prompt-template and session discovery. Each condition records the actual Pi version and a settings hash. OpenCode uses isolated configuration and JSON output. Mini-swe-agent uses its own text-based bash agent loop and saves its trajectory.
+Pi uses checkout-local configuration, an explicit read/write/edit/bash tool list, medium harness thinking, and disabled context-file, skill, extension, prompt-template and session discovery. Its condition records a hash of pinned flags. Harness versions and applied model settings are recorded separately. OpenCode uses isolated configuration and JSON output. Mini-swe-agent uses its own text-based bash agent loop and saves its trajectory.
 
 Local requests apply temperature and supported thinking values through the native Ollama API. Boolean-only models record on or off. For the current MLX engine, two live probes showed that num_ctx does not limit the prompt: requested 256 processed 612 tokens; requested 4096 processed 5012. The build leaves that override unapplied, records the live engine default, and explains the limitation in condition. No model is unloaded or reloaded to change the setting. Native context overrides remain available for GGUF engines. Unsupported route settings are not recorded as applied.
 
 Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. Remote Ollama uses https://ollama.com, OLLAMA_API_KEY, and explicit free eligibility. No cloud entry is enabled for paid use. Missing keys skip cleanly. T3/T4 tasks are refused on cloud routes.
 
 Reports show pass rate, a 95% Wilson interval, and total seconds per passing run. Failures charge their full time. Zero-pass cells have no finite seconds-per-pass value. Decode speed remains diagnostic. New rows measure the full harness duration; older rows retain their original timing meaning and condition.
+
+Aggregation and error replacement distinguish applied settings, harness version, model digest, route and the effective timeout schedule. Close-call advice compares common settings across harnesses while leaving adapter flags and versions out of comparison identity. Infrastructure exits remain errors with their reason retained. Explicit model termination and agent timeouts are scored failures.
 
 Failed workspaces retain harness stdout/stderr, grader stdout/stderr, mutation or hidden-test logs, and requested/applied settings. Their location is in the row's notes.
 

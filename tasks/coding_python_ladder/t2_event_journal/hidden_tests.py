@@ -43,15 +43,31 @@ with tempfile.TemporaryDirectory() as temp:
         else:raise AssertionError(bad)
         assert p.read_text()==bad
 
-# Failed replacement must preserve the committed journal and remove its temp file.
+import os
+from contextlib import ExitStack
 from unittest.mock import patch
-with tempfile.TemporaryDirectory() as temp:
-    path=Path(temp)/'atomic.json';journal=DiskJournal(path);journal.append({'key':'old','delta':1})
-    before=path.read_bytes()
-    with patch('os.replace',side_effect=OSError('simulated replacement failure')):
-        try:journal.append({'key':'new','delta':2})
-        except OSError:pass
-        else:raise AssertionError('append did not use atomic replacement')
-    assert path.read_bytes()==before
-    assert journal.append({'key':'new','delta':2})==2
-    assert sorted(p.name for p in Path(temp).iterdir())==['atomic.json']
+for method,arg in [('append',{'key':'new','delta':2}),('checkpoint',1)]:
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/'atomic.json';journal=DiskJournal(path)
+        journal.append({'key':'old','delta':1});journal.append({'key':'other','delta':3})
+        before=path.read_bytes();operations=(os.replace,os.rename)
+        aliases=[(module,name) for module_name,module in list(sys.modules.items())
+                 if module_name=='app' or module_name.startswith('app.')
+                 for name,value in list(vars(module).items())
+                 if any(value is operation for operation in operations)]
+        with ExitStack() as patches:
+            for owner,name in [(os,'replace'),(os,'rename'),*aliases]:
+                patches.enter_context(patch.object(owner,name,side_effect=OSError('simulated replacement failure')))
+            try:getattr(journal,method)(arg)
+            except OSError:pass
+            else:raise AssertionError(f'{method} did not use atomic replacement')
+        assert path.read_bytes()==before
+        assert sorted(p.name for p in Path(temp).iterdir())==['atomic.json']
+        if method=='append':
+            assert journal.append(arg)==3;floor=0;ids=[1,2,3]
+        else:
+            journal.checkpoint(arg);assert [e['id'] for e in journal.read()]==[2]
+            assert journal.append({'key':'new','delta':2})==3;floor=1;ids=[2,3]
+        assert [e['id'] for e in DiskJournal(path).read()]==ids
+        data=json.loads(path.read_text());assert (data['floor'],data['next_id'])==(floor,4)
+        assert sorted(p.name for p in Path(temp).iterdir())==['atomic.json']

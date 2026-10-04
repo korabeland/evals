@@ -21,7 +21,7 @@ thinking = "medium"
 ["cloud-model"]
 tag = "gpt-oss:120b"
 backend = "ollama-cloud"
-host = "https://ollama.com"
+upstream = "https://ollama.com"
 """
     )
 
@@ -35,16 +35,24 @@ host = "https://ollama.com"
     assert local.context_length == 32768
     assert local.temperature == 0.7
     assert local.thinking == "medium"
-    assert local.host is None
+    assert local.upstream is None
 
     cloud = models["cloud-model"]
     assert cloud.tag == "gpt-oss:120b"
     assert cloud.backend == "ollama-cloud"
-    assert cloud.host == "https://ollama.com"
+    assert cloud.upstream == "https://ollama.com"
     # unset optional fields stay None, not e.g. 0 or ""
     assert cloud.context_length is None
     assert cloud.temperature is None
     assert cloud.thinking is None
+
+
+def test_load_models_rejects_host_alias(tmp_path):
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text('[cloud]\ntag="m"\nbackend="ollama-cloud"\nhost="https://ollama.com"\n')
+
+    with pytest.raises(ConfigError, match="host is unsupported; use upstream"):
+        load_models(models_toml)
 
 
 def test_load_models_malformed_toml_names_the_path(tmp_path):

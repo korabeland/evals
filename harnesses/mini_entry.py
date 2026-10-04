@@ -24,7 +24,11 @@ def main():
     )
     result = agent.run(prompt)
     print(result)
-    return 0 if result.get("exit_status") == "Submitted" else 1
+    status = result.get("exit_status")
+    if status == "Submitted":
+        return 0
+    print(f"agent terminated: {status}", file=sys.stderr)
+    return 2 if status in {"LimitsExceeded", "TimeExceeded", "RepeatedFormatError"} else 1
 
 
 if __name__ == "__main__":

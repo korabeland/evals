@@ -154,4 +154,3 @@ def test_claude_code_command_scrubs_leaked_api_key(monkeypatch):
 
 def test_claude_code_has_no_ensure_provider_entry():
     assert not hasattr(claude_code, "ensure_provider_entry")
-

@@ -649,21 +649,26 @@ def test_memory_preflight_silent_on_lookup_failure(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize('backend,resident', [('local',True),('local',False),('ollama-cloud',True)])
-def test_memory_uses_selected_model_upstream(rig, monkeypatch, capsys, backend, resident):
+@pytest.mark.parametrize('authenticated',[False,True])
+def test_memory_uses_selected_model_upstream(rig, monkeypatch, capsys, backend, resident, authenticated):
     from proxy import LoggingProxy
     from test_proxy import free_port, stub_upstream
 
-    def responder(size_gb, pinned_gb, include_model):
+    def responder(size_gb, pinned_gb, include_model, key):
         def respond(handler):
+            if authenticated and handler.headers.get('Authorization')!=f'Bearer {key}':
+                handler.send_error(401)
+                return
             if handler.path=='/api/ps':
-                models=([{'name':'toy-model:latest','size_vram':size_gb*1024**3}] if include_model else [])
+                models=([{'name':'toy-model:latest','size_vram':size_gb*1024**3,
+                          'context_length':64000}] if include_model else [])
                 if pinned_gb:
                     models.append({'name':'pinned:latest','size_vram':pinned_gb*1024**3})
                 payload={'models':models}
             elif handler.path=='/api/tags':
                 payload={'models':[{'name':'toy-model:latest','size':size_gb*1024**3,'digest':f'digest-{size_gb}'}]}
             elif handler.path=='/api/show':
-                payload={'details':{'format':'gguf'}}
+                payload={'details':{'format':'safetensors'},'parameters':'num_ctx 32768\n'}
             elif handler.path=='/api/chat':
                 payload={'message':{'role':'assistant','content':'READY'},'done':True,
                          'prompt_eval_count':1,'eval_count':1}
@@ -704,15 +709,18 @@ open('output.txt','w').write('READY')
         return argv,env
     adapter.command=routed_command
     rig.adapters['fake-memory']=adapter
-    with stub_upstream(responder(2,0,True)) as (default_port,default_seen), \
-         stub_upstream(responder(17,30,resident)) as (custom_port,custom_seen):
+    with stub_upstream(responder(2,0,True,'default-key')) as (default_port,default_seen), \
+         stub_upstream(responder(17,30,resident,'custom-key')) as (custom_port,custom_seen):
         monkeypatch.setattr(runner,'PROXY_UPSTREAM',f'http://127.0.0.1:{default_port}')
-        cloud_settings='free_tier=true\napi_key_env="EVAL_MEMORY_KEY"\n' if backend=='ollama-cloud' else ''
-        monkeypatch.setenv('EVAL_MEMORY_KEY','fake-key')
+        cloud_settings='free_tier=true\n' if backend=='ollama-cloud' else ''
+        default_credentials='api_key_env="EVAL_MEMORY_DEFAULT_KEY"\n' if authenticated else ''
+        custom_credentials='api_key_env="EVAL_MEMORY_CUSTOM_KEY"\n' if authenticated or backend=='ollama-cloud' else ''
+        monkeypatch.setenv('EVAL_MEMORY_DEFAULT_KEY','default-key')
+        monkeypatch.setenv('EVAL_MEMORY_CUSTOM_KEY','custom-key')
         rig.models_toml.write_text(
-            '[default]\ntag="toy-model:latest"\nbackend="local"\n'
+            '[default]\ntag="toy-model:latest"\nbackend="local"\n'+default_credentials+
             f'[custom]\ntag="toy-model:latest"\nbackend="{backend}"\n'
-            f'upstream="http://127.0.0.1:{custom_port}"\n'+cloud_settings)
+            f'upstream="http://127.0.0.1:{custom_port}"\n'+cloud_settings+custom_credentials)
         assert runner.run(['default','custom'],['fake-memory'],'toy-pack',
                           models_toml=rig.models_toml,tasks_dir=rig.tasks_dir,
                           results_path=rig.results_path)==0
@@ -721,9 +729,14 @@ open('output.txt','w').write('READY')
         expected_custom=17*1024 if backend=='local' and resident else None
         assert [row['peak_memory_mb'] for row in rows]==[2*1024,expected_custom]
         assert [row['model_digest'] for row in rows]==['digest-2','digest-17']
+        expected_context=(64000 if resident else 32768) if backend=='local' else None
+        assert [row['context_length'] for row in rows]==[64000,expected_context]
         assert sum(request['path']=='/api/chat' for request in default_seen)==1
         assert sum(request['path']=='/api/chat' for request in custom_seen)==1
         assert any(request['path']=='/api/ps' for request in custom_seen)==(backend=='local')
+        if authenticated:
+            assert all(request['headers'].get('Authorization')=='Bearer default-key' for request in default_seen)
+            assert all(request['headers'].get('Authorization')=='Bearer custom-key' for request in custom_seen)
         error=capsys.readouterr().err
         if backend=='local':
             assert 'warning: toy-model:latest (~17.0 GB)' in error

@@ -57,15 +57,16 @@ MIN_DECODE_SPLIT_S = 0.1  # below this, the TTFB split is noise (see _metric_fie
 API_TIMEOUT_S = 3.0  # per-request cap on the tags/ps side-channel calls
 
 
-def _digest_map(upstream: str) -> dict[str, str]:
-    """name -> digest from GET /api/tags, fetched once per invocation.
+def _digest_map(upstream: str, headers: dict | None = None) -> dict[str, str]:
+    """name -> digest from GET /api/tags.
 
     Digests pin exactly which model blob produced a row (a re-pulled tag is
     a different model). An unreachable Ollama just means blank digests — it
     must never fail the sweep, because cloud-only sweeps have no local Ollama.
     """
     try:
-        data = ollamaapi.fetch_json(upstream + "/api/tags", timeout=API_TIMEOUT_S)
+        data = ollamaapi.fetch_json(upstream + "/api/tags", timeout=API_TIMEOUT_S,
+                                   **({"headers": headers} if headers else {}))
         return {
             m["name"]: m.get("digest", "")
             for m in data.get("models", [])
@@ -82,7 +83,7 @@ def _lookup_digest(digests: dict[str, str], tag: str) -> str:
     return digests.get(tag + ":latest", "")
 
 
-def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
+def _memory_preflight(upstream: str, local_tags: list[str], headers: dict | None = None) -> None:
     """Warn when an eval model won't fit alongside already-resident models.
 
     This is a 48 GB unified-memory Mac and other projects keep models pinned
@@ -106,12 +107,14 @@ def _memory_preflight(upstream: str, local_tags: list[str]) -> None:
         resident = {
             m["name"]: int(m.get("size_vram") or 0)
             for m in ollamaapi.fetch_json(
-                upstream + "/api/ps", timeout=API_TIMEOUT_S).get("models", [])
+                upstream + "/api/ps", timeout=API_TIMEOUT_S,
+                **({"headers": headers} if headers else {})).get("models", [])
         }
         sizes = {
             m["name"]: int(m.get("size") or 0)
             for m in ollamaapi.fetch_json(
-                upstream + "/api/tags", timeout=API_TIMEOUT_S).get("models", [])
+                upstream + "/api/tags", timeout=API_TIMEOUT_S,
+                **({"headers": headers} if headers else {})).get("models", [])
         }
         for tag in local_tags:
             need = sizes.get(tag) or sizes.get(tag + ":latest") or 0
@@ -144,8 +147,9 @@ class _MemoryPoller:
     measure.
     """
 
-    def __init__(self, upstream: str, model_tag: str, interval_s: float):
+    def __init__(self, upstream: str, model_tag: str, interval_s: float, headers: dict | None = None):
         self._upstream = upstream
+        self._headers = headers
         self._model_tag = model_tag
         self._interval_s = interval_s
         self._peak_bytes: float | None = None
@@ -173,7 +177,8 @@ class _MemoryPoller:
     def _poll_once(self) -> None:
         try:
             data = ollamaapi.fetch_json(
-                self._upstream + "/api/ps", timeout=API_TIMEOUT_S
+                self._upstream + "/api/ps", timeout=API_TIMEOUT_S,
+                **({"headers": self._headers} if self._headers else {})
             )
         except Exception:
             return  # unreachable is not an error; just no reading this tick
@@ -319,6 +324,11 @@ def _credential_env(entry):
     return None
 
 
+def _request_headers(entry):
+    key_env = _credential_env(entry)
+    return {"Authorization": "Bearer " + os.environ[key_env]} if key_env else None
+
+
 def _runtime_settings(entry, upstream):
     """Resolve requested levels and identify overrides the engine ignores.
 
@@ -340,8 +350,7 @@ def _runtime_settings(entry, upstream):
         if entry.thinking is None:
             return settings, defaults, notes
     try:
-        key_env = _credential_env(entry)
-        headers = {"Authorization": "Bearer " + os.environ[key_env]} if key_env else None
+        headers = _request_headers(entry)
         info = ollamaapi.post_json(upstream + "/api/show", {"model": entry.tag}, API_TIMEOUT_S,
                                   **({"headers": headers} if headers else {}))
     except Exception:
@@ -355,7 +364,8 @@ def _runtime_settings(entry, upstream):
     if entry.backend == "local" and is_mlx:
         effective = None
         try:
-            resident = ollamaapi.fetch_json(upstream + "/api/ps", API_TIMEOUT_S)
+            resident = ollamaapi.fetch_json(upstream + "/api/ps", API_TIMEOUT_S,
+                                           **({"headers": headers} if headers else {}))
             effective = next((m.get("context_length") for m in resident.get("models", [])
                               if ollamaapi.tag_matches(m.get("name", ""), entry.tag, exact=True)), None)
         except Exception:
@@ -457,15 +467,11 @@ def run(
         return 0
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
-    digests = _digest_map(PROXY_UPSTREAM)
     proxy_url = f"http://127.0.0.1:{PROXY_PORT}"
-    local_tags_by_upstream = {}
     for name in models:
         entry = registry[name]
         if entry.backend == "local":
-            local_tags_by_upstream.setdefault(entry.upstream or PROXY_UPSTREAM, []).append(entry.tag)
-    for upstream, local_tags in local_tags_by_upstream.items():
-        _memory_preflight(upstream, local_tags)
+            _memory_preflight(entry.upstream or PROXY_UPSTREAM, [entry.tag], _request_headers(entry))
 
     cells = [
         (m, h, t, r)
@@ -484,7 +490,6 @@ def run(
                 "run_id": run_id,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "model_tag": entry.tag,
-                "model_digest": _lookup_digest(digests, entry.tag),
                 "backend_type": entry.backend_type,
                 "backend_name": entry.backend,
                 "harness": harness_name,
@@ -497,12 +502,10 @@ def run(
             ws = None
             try:
                 upstream = entry.upstream or ("https://openrouter.ai/api" if entry.backend == "openrouter" else PROXY_UPSTREAM)
-                if upstream != PROXY_UPSTREAM:
-                    row["model_digest"] = _lookup_digest(_digest_map(upstream), entry.tag)
+                headers = _request_headers(entry)
+                row["model_digest"] = _lookup_digest(_digest_map(upstream, headers), entry.tag)
                 # Recreate the proxy between cells, never redirect a live request.
                 proxy.stop()
-                key_env = _credential_env(entry)
-                headers = {"Authorization": "Bearer " + os.environ[key_env]} if key_env else None
                 proxy = LoggingProxy(upstream, PROXY_PORT, extra_headers=headers)
                 proxy.start()
                 settings, defaults, setting_notes = _runtime_settings(entry, upstream)
@@ -542,7 +545,7 @@ def run(
                 poller = None
                 if entry.backend == "local":
                     poller = _MemoryPoller(
-                        upstream, entry.tag, MEMORY_POLL_INTERVAL_S
+                        upstream, entry.tag, MEMORY_POLL_INTERVAL_S, headers
                     )
                     poller.start()
                 try:

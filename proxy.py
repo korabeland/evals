@@ -1,8 +1,9 @@
 """Logging proxy in front of Ollama — the harness-neutral metrics tap (unit U4).
 
 Every harness is pointed at this proxy via its base-URL/host config; the proxy
-forwards each HTTP call to the real Ollama (local or cloud) untouched, and on
-the way through records token counts and timing into a run-scoped accumulator.
+routes each HTTP call to the configured upstream and records token counts
+and timing into a run-scoped accumulator. Settings and protocol translation
+are documented in docs/ladder-build.md.
 The harnesses never know it exists, so metric capture can't be broken by a
 harness changing its output format.
 
@@ -12,10 +13,10 @@ DE-CHUNKS the body as we read it. That means the bytes we hold are the decoded
 payload, not what was on the wire — so echoing the upstream's framing headers
 (Transfer-Encoding / Content-Length) over a decoded body would make the
 harness's HTTP client misparse or hang mid-run. The rule throughout this file:
-the BODY passes through byte-identical, but the FRAMING is always re-emitted
-fresh (we declare our own chunked encoding and write the chunk framing
-ourselves). Metrics come from parsing a tee'd copy after the stream ends —
-we never rewrite or even inspect the payload on the hot path.
+pass-through response bodies remain byte-identical, but their FRAMING is
+re-emitted fresh. Native bridges translate the payload into the client's
+protocol and must emit framing for that translated body, not copy the
+upstream framing. Metrics remain independent of harness output parsing.
 
 Stdlib only. Runs execute sequentially (an origin decision), so per-run
 attribution is just "reset the accumulator at run start, snapshot at run end".
@@ -374,24 +375,25 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _forward(self):
         proxy = self.server.proxy
+        path = urllib.parse.urlsplit(self.path).path
 
         # ---- request side -------------------------------------------------
         # Harness clients send bodies with Content-Length (never chunked),
         # so reading exactly that many bytes is the whole story.
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
-        if (self.command == "POST" and self.path.endswith("/chat/completions")
+        if (self.command == "POST" and path.endswith("/chat/completions")
                 and proxy.request_settings and proxy.native_settings):
             self._native_chat(body)
             return
-        if (self.command == "POST" and self.path.endswith("/messages")
+        if (self.command == "POST" and path.endswith("/messages")
                 and proxy.request_settings and proxy.native_settings):
             self._native_chat(body, anthropic=True)
             return
         applied = set()
         if self.command == "POST" and body and proxy.request_settings:
             obj = json.loads(body)
-            if self.path in ("/api/chat", "/api/generate"):
+            if path in ("/api/chat", "/api/generate"):
                 obj.setdefault("options", {})
                 for key, target in (("context_length", "num_ctx"), ("temperature", "temperature")):
                     if proxy.request_settings.get(key) is not None:
@@ -400,7 +402,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 if proxy.request_settings.get("thinking") is not None:
                     obj["think"] = proxy.request_settings["thinking"]
                     applied.add("thinking")
-            elif self.path.endswith("/chat/completions"):
+            elif path.endswith("/chat/completions"):
                 if proxy.request_settings.get("temperature") is not None:
                     obj["temperature"] = proxy.request_settings["temperature"]
                     applied.add("temperature")
@@ -408,7 +410,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     level = proxy.request_settings["thinking"]
                     obj["reasoning"] = ({"enabled": False} if proxy.reasoning_provider == "openrouter" else {"effort": "none"}) if level in ("off", "none", False) else {"effort": "medium" if level is True else level}
                     applied.add("thinking")
-            elif self.path.endswith("/messages"):
+            elif path.endswith("/messages"):
                 if proxy.request_settings.get("temperature") is not None:
                     obj["temperature"] = proxy.request_settings["temperature"]
                     applied.add("temperature")
@@ -423,7 +425,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         obj.setdefault("output_config", {})["effort"] = level
                     applied.add("thinking")
             body = json.dumps(obj).encode()
-        body = _ensure_v1_usage(self.path, self.command, body)
+        body = _ensure_v1_usage(path, self.command, body)
 
         # Rebuild headers for the upstream: end-to-end headers pass through,
         # hop-by-hop are dropped (see _HOP_BY_HOP), then we set our own
@@ -510,8 +512,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         ttfb = None
         upstream_error = None
         response_recorded = False
-        model_request = self.command == "POST" and (self.path in ("/api/chat", "/api/generate")
-                        or self.path.endswith(("/completions", "/messages")))
+        model_request = self.command == "POST" and (path in ("/api/chat", "/api/generate")
+                        or path.endswith(("/completions", "/messages")))
         try:
             self.send_response(resp.status)
             for name, value in resp.getheaders():

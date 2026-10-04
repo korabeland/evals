@@ -1,7 +1,8 @@
 """The report command: answers F2 ("which (model, harness) pair wins?").
 
-Reads the whole results log (resultslog.read), groups rows into
-(model_tag, harness) cells, and prints a plain fixed-width comparison table.
+Reads the whole results log and prints a plain fixed-width comparison table.
+Measurement identity prevents changed execution conditions from being pooled;
+comparison identity permits advice across harnesses with common settings.
 Aggregation is plain dict loops over the in-memory row list (R13: readable
 end-to-end, no pandas) -- at this suite's scale that is plenty fast.
 """
@@ -185,8 +186,8 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
 
 
 def _sort_key(cell: dict) -> tuple:
-    # F2: pass rate desc, mean decode tok/s desc as tiebreak. Cells with no
-    # valid runs at all (pass_fraction is None) sort last.
+    # F2 uses seconds per pass to charge failed attempts as well as successes.
+    # Cells with no valid measurements sort last.
     pass_rank = cell["pass_fraction"] if cell["pass_fraction"] is not None else -1
     speed = cell["seconds_per_pass"] if cell["seconds_per_pass"] is not None else float("inf")
     return (-pass_rank, speed)
@@ -197,10 +198,9 @@ def _close_call_notice(cells: list[dict]) -> str | None:
     are within one task's worth of pass rate (<=20 points) of each other,
     recommend re-running both contenders at N=5 before deciding.
 
-    Trigger is deliberately simple: just the raw percentage-point gap
-    between the top two local cells, regardless of how many repetitions
-    back each fraction -- <=20 points is "one task out of five" whether
-    that five is a single sweep or an aggregate across many.
+    The fixed 20-point threshold retains the smoke pack's one-task rule.
+    Advice clears only after every scheduled task in both contenders has
+    five scored attempts, including tasks absent from the supplied rows.
     """
     local_cells = [c for c in cells if c["is_local"] and c["pass_fraction"] is not None]
     if len(local_cells) < 2:

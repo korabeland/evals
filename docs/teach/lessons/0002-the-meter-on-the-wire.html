@@ -129,16 +129,16 @@
 
   <g font-family="system-ui,sans-serif" fill="currentColor" text-anchor="middle">
     <text x="88" y="80" font-size="15" font-weight="600">The agent</text>
-    <text x="88" y="101" font-size="11.5" opacity=".62">Pi · Qwen-Code</text>
-    <text x="88" y="117" font-size="11.5" opacity=".62">· Goose</text>
+    <text x="88" y="101" font-size="11.5" opacity=".62">selected harness</text>
+    <text x="88" y="117" font-size="11.5" opacity=".62">runs unattended</text>
 
     <text x="330" y="80" font-size="15" font-weight="600">The meter</text>
-    <text x="330" y="101" font-size="11.5" opacity=".62">passes everything through</text>
-    <text x="330" y="117" font-size="11.5" opacity=".62">unchanged — and counts</text>
+    <text x="330" y="101" font-size="11.5" opacity=".62">routes requests</text>
+    <text x="330" y="117" font-size="11.5" opacity=".62">and counts traffic</text>
 
-    <text x="572" y="80" font-size="15" font-weight="600">Ollama</text>
+    <text x="572" y="80" font-size="15" font-weight="600">Model server</text>
     <text x="572" y="101" font-size="11.5" opacity=".62">runs the model</text>
-    <text x="572" y="117" font-size="11.5" opacity=".62">on your GPU</text>
+    <text x="572" y="117" font-size="11.5" opacity=".62">locally or remotely</text>
 
     <text x="202" y="64" font-size="10.5" opacity=".7">asks</text>
     <text x="458" y="64" font-size="10.5" opacity=".7">asks</text>
@@ -154,28 +154,28 @@
 </figure>
 
 <div class="keypoint">
-  <p><strong>This is what "harness-neutral" means in practice.</strong> The measurement is not <em>adjusted</em> to be fair across the three agents. It is taken at a place where being unfair isn't possible — the same instrument, the same clock, the same definition, for all of them. Fairness by construction, not by care.</p>
+  <p><strong>This is what "harness-neutral" means in practice.</strong> Each harness uses the same instrument, clock, and definitions. The measurement does not depend on how a harness prints its own results.</p>
 </div>
 
 <h2>The meter's prime directive</h2>
 
-<p>A meter that changes what flows through it is worse than no meter. So the rule is absolute: <strong>the contents pass through untouched.</strong> Not cleaned up, not reformatted, not "improved". Byte for byte, what Ollama said is what the agent hears.</p>
+<p>For traffic that passes through directly, response contents stay unchanged. Some routes translate between protocols to carry the configured settings. See the <a href="../../ladder-build.md">ladder guide</a> for those routes and their limits.</p>
 
 <p>But there's a wrinkle that eats a surprising amount of the code, and it's worth understanding because it explains a whole class of bugs.</p>
 
 <div class="analogy">
   <p><b>Think of parcels.</b> Ollama doesn't send a reply as one lump — it sends it as a stream of small packages, each labelled <em>"more coming"</em>. To read them, the meter has to open them.</p>
   <p>Now it's holding the contents, but the original outer boxes are gone. It cannot pass on the old shipping labels — they described a packaging arrangement that no longer exists. So it must put the contents into fresh boxes with honest new labels.</p>
-  <p><strong>Same contents. New packaging. Always.</strong> Reusing the old labels is what makes the agent hang forever waiting for a parcel that will never arrive.</p>
+  <p><strong>Honest labels for the contents being sent.</strong> Reusing the old labels is what makes the agent hang waiting for a parcel that will never arrive.</p>
 </div>
 
-<h2>The one thing it is allowed to change</h2>
+<h2>Asking for the receipt</h2>
 
-<p>Exactly one exception, and it exists because of a real problem you hit live.</p>
+<p>The proxy also asks for token counts when a client would otherwise omit that request.</p>
 
-<p>Two of your three agents talk to Ollama in a dialect that, by default, <strong>doesn't include the receipt</strong> — the reply arrives with no note of how many words were involved. Ollama will include it, but only if asked, and these agents never ask.</p>
+<p>Some agents use a dialect that, by default, <strong>doesn't include the receipt</strong>. The reply arrives without token counts unless the client asks for them.</p>
 
-<p>So the meter adds that request on the way past: <em>"and please itemise it."</em> Without this, two of your three agents would log blank token counts forever, and you'd have a comparison with a hole in it.</p>
+<p>So the meter adds that request on the way past: <em>"and please itemise it."</em> Without the receipt, the comparison would have missing token measurements.</p>
 
 <aside class="margin">This is the kind of detail that only surfaces by running the thing for real. It isn't in any design document — it was found, diagnosed, and fixed live. Your suite has several of these scars, and they are the most valuable code in it.</aside>
 
@@ -247,7 +247,7 @@ const QUESTIONS = [
     q: "A cell is killed for running too long, but one of its requests is still trickling back. Why doesn't it corrupt the next cell?",
     opts: [
       "Each request carries a round number; late ones are dropped",
-      "The meter is shut down and restarted between every cell",
+      "Every response finishes before a cell can be killed",
       "Killed cells are left out of the results file altogether",
       "The next cell waits until all traffic has drained away"
     ],

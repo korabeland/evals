@@ -7,7 +7,7 @@
 # Fields:
 #   tag             (required) full Ollama tag, incl. quantization if any.
 #   backend         (required) "local" | "ollama-cloud" | "openrouter"
-#   upstream        optional base URL, before /v1.
+#   upstream        optional base URL, before /v1; replaces unsupported host.
 #                   Ollama Cloud: https://ollama.com
 #                   OpenRouter: https://openrouter.ai/api (default for that backend)
 #   api_key_env     optional environment variable containing the API key.
@@ -20,10 +20,11 @@
 #   context_length  optional native num_ctx override. The current MLX engine
 #                   ignores it; results record the verified engine default
 #                   and condition says context_override=not-applied.
-#   temperature     optional sampling temperature, sent on every model call.
+#   temperature     optional sampling temperature (0 to 2), sent on task calls.
 #   thinking        optional requested level, resolved using /api/show for
 #                   local models. Boolean-only models log on/off, not a
 #                   fabricated medium level. Unsupported overrides stay blank.
+#                   For route limits and application records, see docs/ladder-build.md.
 #
 # Copy-paste template for a new entry (quote the key if it contains dots,
 # otherwise TOML reads the dots as nested tables):

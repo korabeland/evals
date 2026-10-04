@@ -5,9 +5,8 @@ mutation/edit API, only `append` and `read`. Hand-fixing a demonstrably-wrong
 row is still possible (open the file in an editor), but nothing in this
 module offers to do it for you.
 
-Column order and grouping mirror the origin doc's "Results log format" table
-exactly: identity/dimensions, run parameters, outcome, performance/cost,
-benchmark/ops.
+This module owns column order and typed reads. The requirements document
+owns storage policy; docs/ladder-build.md owns coding-run parameter semantics.
 """
 
 from __future__ import annotations

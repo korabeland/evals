@@ -7,6 +7,55 @@ from request_settings import native_request
 from test_proxy import stub_upstream,call,free_port
 
 
+@pytest.mark.parametrize('path', ['/v1/messages?beta=true', '/v1/chat/completions?trace=1'])
+def test_query_parameters_do_not_bypass_native_settings(path):
+    from test_proxy import content_length_responder
+    answer = {'message': {'content': 'done'}, 'done': True,
+              'prompt_eval_count': 3, 'eval_count': 2}
+    with stub_upstream(content_length_responder(json.dumps(answer).encode())) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.request_settings = {'context_length': 4096, 'temperature': 0.2, 'thinking': False}
+        proxy.start()
+        try:
+            request = {'model': 'm', 'max_tokens': 100, 'stream': False,
+                       'messages': [{'role': 'user', 'content': 'work'}]}
+            status, body = call(proxy, path=path, body=json.dumps(request).encode())
+            assert status == 200
+            assert received[0]['path'] == '/api/chat'
+            native = json.loads(received[0]['body'])
+            assert native['think'] is False
+            assert native['options'] == {'num_ctx': 4096, 'temperature': 0.2, 'num_predict': 100}
+            assert proxy.applied_settings == {'context_length', 'temperature', 'thinking'}
+        finally:
+            proxy.stop()
+
+
+@pytest.mark.parametrize('provider, path, field, value', [
+    ('ollama-cloud', '/v1/messages?beta=true', 'thinking', {'type': 'disabled'}),
+    ('ollama-cloud', '/v1/chat/completions?trace=1', 'reasoning', {'effort': 'none'}),
+    ('ollama-cloud', '/api/chat?trace=1', 'think', False),
+    ('openrouter', '/v1/chat/completions?trace=1', 'reasoning', {'enabled': False}),
+])
+def test_query_parameters_preserve_cloud_settings(provider, path, field, value):
+    from test_proxy import content_length_responder
+    with stub_upstream(content_length_responder(b'{"usage":{"input_tokens":3,"output_tokens":2}}')) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.native_settings = False
+        proxy.reasoning_provider = provider
+        proxy.request_settings = {'temperature': 0.2, 'thinking': False}
+        proxy.start()
+        try:
+            request = {'model': 'm', 'stream': False, 'messages': [{'role': 'user', 'content': 'work'}]}
+            status, body = call(proxy, path=path, body=json.dumps(request).encode())
+            assert status == 200
+            assert received[0]['path'] == path
+            forwarded = json.loads(received[0]['body'])
+            assert forwarded[field] == value
+            assert proxy.applied_settings == {'temperature', 'thinking'}
+        finally:
+            proxy.stop()
+
+
 def test_native_bridge_applies_settings_and_translates_tools():
     def responder(handler):
         body=(json.dumps({'message':{'content':'','thinking':'check','tool_calls':[{'function':{'name':'write','arguments':{'path':'out','content':'ok'}}}]},'done':False})+'\n'+json.dumps({'message':{'content':''},'done':True,'prompt_eval_count':12,'eval_count':7})+'\n').encode()

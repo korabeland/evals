@@ -8,7 +8,7 @@ Run tests from the repository root:
 
     /opt/homebrew/Caskroom/miniforge/base/bin/python3 -m pytest tests/
 
-The password grader verifies a pytest-equipped interpreter before running. It prefers miniforge and falls back to the suite interpreter. The harness receives that interpreter's directory on PATH for the password task.
+Password-task grading verifies a pytest-equipped interpreter before running. It prefers miniforge and falls back to the suite interpreter. The harness receives that interpreter's directory on PATH for the password task. The [password grader](../tasks/coding_python/write_tests/grade.py) owns the mutation contract.
 
 Install mini-swe-agent locally, after checking for existing copies:
 
@@ -23,13 +23,13 @@ The screen checks that the daily driver is already resident. It does not pull or
 
 Pi uses checkout-local configuration, an explicit read/write/edit/bash tool list, medium harness thinking, and disabled context-file, skill, extension, prompt-template and session discovery. Its condition records a hash of pinned flags. Harness versions and applied model settings are recorded separately. OpenCode uses isolated configuration and JSON output. Mini-swe-agent uses its own text-based bash agent loop and saves its trajectory.
 
-Local requests apply temperature and supported thinking values through the native Ollama API. Boolean-only models record on or off. For the current MLX engine, two live probes showed that num_ctx does not limit the prompt: requested 256 processed 612 tokens; requested 4096 processed 5012. The build leaves that override unapplied, records the live engine default, and explains the limitation in condition. No model is unloaded or reloaded to change the setting. Native context overrides remain available for GGUF engines. Unsupported route settings are not recorded as applied.
+Local OpenAI and Anthropic task requests use a native Ollama bridge to apply temperature and supported thinking values. The bridge supports text and tool exchanges; unsupported content and nonautomatic Anthropic tool choice are rejected. Boolean-only models record on or off. For the current MLX engine, two live probes showed that num_ctx does not limit the prompt: requested 256 processed 612 tokens; requested 4096 processed 5012. The build leaves that override unapplied, records the live engine default when available, and explains the limitation in condition. No model is unloaded or reloaded to change the setting. Native context overrides remain available for GGUF engines. Unsupported route settings are not recorded as applied.
 
-Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. Remote Ollama uses https://ollama.com, OLLAMA_API_KEY, and explicit free eligibility. No cloud entry is enabled for paid use. Missing keys skip cleanly. T3/T4 tasks are refused on cloud routes.
+Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. Ollama Cloud can use a configured remote upstream, such as https://ollama.com, with OLLAMA_API_KEY by default. Without upstream, Ollama Cloud uses the signed-in local daemon. Both Ollama Cloud routes require explicit free eligibility. No cloud entry is enabled for paid use. Missing required keys skip cleanly. T3/T4 tasks are refused on cloud routes. The registry fields and examples live in models.toml.
 
 Direct speed and tool benches use the configured Ollama route and credentials. They reject providers that do not support the native Ollama API.
 
-Reports show pass rate, a 95% Wilson interval, and total seconds per passing run. Failures charge their full time. Zero-pass cells have no finite seconds-per-pass value. Decode speed remains diagnostic. New rows measure the full harness duration; older rows retain their original timing meaning and condition.
+For report scoring, see the [daily-driver decision rule](brainstorms/2026-07-16-local-model-eval-suite-requirements.md#key-flows). New coding rows measure the full harness duration; older rows retain their original timing meaning and condition.
 
 Aggregation and error replacement distinguish resolved execution settings, harness version, model digest, route and the effective timeout schedule. Applied settings remain separate records, so timeouts share a cell with successful attempts under the same resolved settings. OpenCode's condition records its configured context and output limits. Close-call advice compares common settings across harnesses while leaving adapter flags and versions out of comparison identity. Every scheduled task in the tier needs five scored attempts before the advice clears. Coding-python versions 1 and 2 use the known five-task pack when rows lack schedule metadata. Other packs require a recorded schedule. Infrastructure exits remain errors with their reason retained. Proven upstream outages before any accepted model response remain errors, including at the agent cap. Other explicit model termination and agent timeouts are scored failures.
 

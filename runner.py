@@ -13,12 +13,10 @@ memory measure contention instead of the model, and sequential execution is
 what makes proxy attribution trivial (every call in the window belongs to the
 current run — no request tagging).
 
-Outcome taxonomy note (binding review fix): a harness exceeding its wall-clock
-cap is a MODEL failure (status=fail, failure_reason=timeout) counted against
-pass rate — a hang is "the model didn't deliver", and classifying it as error
-would exclude it from denominators and inflate a hang-prone model's ranking.
-status=error stays reserved for genuine infra failures: binary missing,
-adapter bug, grader crash.
+Outcome taxonomy note: model-caused timeouts count against pass rate;
+excluding them would inflate a hang-prone model's ranking. A proven upstream
+outage before any accepted model response is an infrastructure error even
+at the agent cap. See docs/ladder-build.md for the reporting boundary.
 """
 
 from __future__ import annotations
@@ -47,8 +45,8 @@ MODELS_TOML = REPO_ROOT / "models.toml"
 TASKS_DIR = REPO_ROOT / "tasks"
 RESULTS_PATH = resultslog.DEFAULT_PATH
 
-# One proxy for the whole invocation: harnesses talk to 127.0.0.1:PROXY_PORT,
-# the proxy forwards to PROXY_UPSTREAM (local Ollama by default).
+# Harnesses use one localhost address; the proxy is recreated per cell so
+# the selected upstream and credentials cannot redirect an active request.
 PROXY_UPSTREAM = "http://127.0.0.1:11434"
 PROXY_PORT = 11435
 
@@ -191,9 +189,10 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
                  model_failure_exit_codes=()) -> tuple[str, str]:
     """Run the harness subprocess in the workspace. Returns (outcome, detail).
 
-    outcome is "ok" (exited on its own — grading decides pass/fail),
-    "timeout" (killed at the cap), or "oserror" (couldn't launch at all;
-    detail names the binary path). stdout/stderr are captured to files IN
+    Explicit adapter model-failure exit codes are scored failures; other
+    nonzero exits retain their infrastructure reason. The caller resolves
+    upstream outages separately before scoring a timeout.
+    stdout/stderr are captured to files IN
     the workspace so a failing run's post-mortem has the transcript next to
     the half-written artifacts.
     """

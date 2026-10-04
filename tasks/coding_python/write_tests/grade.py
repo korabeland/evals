@@ -71,7 +71,7 @@ def main() -> None:
         print(json.dumps(_verdict("fail", "wrong_answer")))
         return
 
-    # Rounds 2-4: each mutant must be killed (pytest must fail).
+    # Only pytest's test-failure exit kills a mutant; collection errors do not prove coverage.
     for mutant in MUTANTS:
         mutant_exit = _run_pytest(test_file, mutant)
         if mutant_exit != 1:

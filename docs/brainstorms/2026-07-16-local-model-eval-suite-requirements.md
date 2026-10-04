@@ -7,7 +7,7 @@ topic: local-model-eval-suite
 
 ## Summary
 
-A personal CLI eval suite for benchmarking models — local (Ollama) and cloud APIs — on coding-agent tasks, run headless through three deliberately different harnesses: Pi (minimal-overhead), Qwen-Code (vendor-native), and Goose (small-model-accommodating). Model, harness, and task-pack are independent dimensions; every run appends to a persistent log, and a built-in report command compares models, harnesses, and runs over time.
+A personal CLI eval suite for benchmarking local and cloud models on coding-agent tasks through multiple headless harnesses. See the [ladder guide](../ladder-build.md) for the current adapters and task packs. Model, harness, and task-pack are independent dimensions; every run appends to a persistent log, and a built-in report command compares models, harnesses, and runs over time.
 
 ---
 
@@ -31,12 +31,12 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 - F2. Decide between models
   - **Trigger:** Wanting to pick a daily-driver model or check whether a new release displaces the incumbent.
-  - **Steps:** Run the report command → read the comparison table (pass rates, tok/s, memory, cost, last-run date per model/harness) → optionally filter to specific packs or date ranges → apply the daily-driver decision rule (below) → for close calls, re-run the contenders with repetitions (R14) before deciding.
+  - **Steps:** Run the report command, compare pass rates and seconds per passing run, then apply the daily-driver decision rule below. Filter by pack or date as needed. Use repetitions (R14) for close calls.
   - **Outcome:** A defensible, numbers-backed choice of a (model, harness) pair.
   - **Covered by:** R10, R11, R14
-  - **Daily-driver decision rule** (resolved 2026-07-17): The choice is a **(model, harness) pair**, not a model in the abstract — no incumbent daily harness exists, so the suite informs the harness adoption too, and cross-harness disagreement is information about pairs rather than a conflict needing a governing harness. **Best cell wins**: rank individual (model, harness) cells; never average a model across harnesses (averaging buries the pairing effects the harness dimension exists to reveal). A model's spread across harnesses stays visible as a secondary robustness signal. **Report cells separately by pack, pack version, tier and condition. Pass rate has a 95% Wilson interval. Seconds per passing run equals total time of scored attempts divided by passes and is the second axis; decode tok/s is diagnostic. Never pool coding-python v1 with v2.** The pick is **local-first**: only local cells compete for the daily-driver slot; cloud cells are ranked in the same view as the reference bar and as standing options if that stance changes. **Close-call trigger:** when the top local cells are within one task (≤20 points) of each other on a single run, re-run the contenders at N=5 (R14) before deciding.
+  - **Daily-driver decision rule:** The choice is a **(model, harness) pair**. Rank individual cells; never average a model across harnesses. A model's spread across harnesses remains a secondary robustness signal. **Pass rate has a 95% Wilson interval. Seconds per passing run equals total time of scored attempts divided by passes. Failures charge their full time; zero-pass cells have no finite value.** Sort by pass rate, then lower seconds per passing run. Show both axes separately; decode tok/s is diagnostic. Never pool coding-python v1 with v2. The [ladder guide](../ladder-build.md) defines measurement identity and timing compatibility. The pick is **local-first**: only local cells compete for the daily-driver slot; cloud cells remain reference options. **Close-call trigger:** when the top comparable local cells are within 20 percentage points, re-run the contenders at N=5 (R14) before deciding.
 
-**Advisories corrected in the ladder build.** The close-call notice is suppressed after every task in both cells has at least five scored attempts. Error rows remain in history but stop requesting a rerun once a later scored row replaces the same task, repetition, pack version and condition.
+For repetition coverage and error replacement, see the [ladder guide](../ladder-build.md).
 
 ---
 
@@ -59,10 +59,10 @@ A secondary motivation is learning: building the suite is itself how Korab wants
 
 **Results and reporting**
 
-- R9. Every run appends a record to a persistent, append-only results log capturing at minimum: timestamp, model (full tag/quantization identifier), backend, harness and harness version, task-pack and task-pack version, task, repetition index, pass/fail, tokens used, and wall time. Cloud runs additionally record dollar cost; local runs additionally record tokens/sec and memory. Version fields exist because harness updates and task edits shift pass rates independently of models — without them, a March-vs-June comparison is permanently ambiguous.
-- R10. A report command reads the log and prints a comparison table — per model/harness: pass rate, tokens/sec, cost, and last-run date — without any hand-querying. The report supports optional filtering by task-pack and date range.
-- R11. The report presents shared columns (pass rate, tokens/sec) for all models, plus backend-specific columns — dollar cost for cloud runs, memory for local runs — so "is the local model good enough?" is answerable on the shared axes with the backend-specific costs visible alongside.
-- R12. When a task fails or a harness errors mid-run, the run is recorded as a failure with a reason and the sweep continues; one bad combination never aborts the rest of the matrix.
+- R9. Every run appends a persistent record with execution identity, outcome, tokens used, and timing. See "Results log format" for the schema owner and compatibility rules. Version fields matter because harness updates and task edits shift pass rates independently of models.
+- R10. A report command reads the log and applies F2's comparison rule without hand-querying. The report supports optional filtering by task-pack and date range.
+- R11. Local and cloud comparisons use F2's shared axes, with available memory and historical cost measurements alongside. See "Cloud backends & cost" for cost interpretation.
+- R12. A task failure or infrastructure error records its distinct status and reason, and the sweep continues. See "Outcome taxonomy" below. One bad combination never aborts the rest of the matrix.
 
 **Learning and tinkerability**
 
@@ -81,15 +81,9 @@ Resolved 2026-07-17 (grilling session). Settles the R9 storage-format question.
 - **Append-only, with one carve-out.** Never edit a row to change a *legitimate outcome* — that's the integrity rule the append-only design exists for. Hand-fixing a *demonstrably wrong* row (one a config bug or misconfiguration wrote) is allowed and expected; leaving known-bad rows in place would poison the raw view that CSV was chosen to preserve.
 - **Fixed wide schema, blank cells for N/A** — not a long/tidy `(run, metric, value)` layout, not per-row schema versioning. Keeps one run = one readable line. Backend-specific columns (cloud `cost_usd`; local `*_tokens_per_sec`, `peak_memory_mb`) exist from day one and are simply blank on the inapplicable side (matches AE2). New metrics later = add a column; old rows read as blank for it — a cost paid maybe twice a year, deliberately preferred over extensibility machinery the suite doesn't need (R13).
 
-**Columns** (front-loaded to minimize future schema churn; completeness concentrated on values that cannot be reconstructed after the fact):
+**Schema owner:** [resultslog.py](../../resultslog.py) defines column order and typed reads. Keep schema-backed names and types there rather than maintaining a prose copy.
 
-| Group | Columns |
-|---|---|
-| Identity / dimensions | `run_id`, `timestamp` (ISO 8601), `model_tag` (full tag incl. quantization), `model_digest` (Ollama content hash — the only thing proving two dated runs used the same weights when a `:latest` tag has moved), `backend_type` (`local`\|`cloud`), `backend_name`, `harness` (`pi`\|`qwen-code`\|`goose`\|`direct`), `harness_version`, `task_pack`, `task_pack_version`, `task`, `repetition_index` |
-| Run parameters | `context_length`, `temperature`, `thinking` (reasoning level/budget — for these reasoning models it moves results more than temperature does), `seed` (fixed → reproducible repetitions; blank → independent samples), `suite_commit` (git SHA of the eval suite that produced the row — the R9 version field that ties every result to the exact grader/adapter code), `sampling_params` (compact `k=v;k=v` blob for the long tail — top_p, top_k, repeat_penalty, num_predict, etc.; blank/default when untouched — the permanent escape valve so a new sampling knob never forces a schema change) |
-| Outcome | `status` (`pass`\|`fail`\|`error` — harness errors kept distinct from task failures per R12), `failure_reason` (blank on pass) |
-| Performance / cost | `prompt_tokens`, `completion_tokens`, `total_tokens` (split so the speed bench's prefill-vs-decode fits without new columns), `wall_time_s`, `prefill_tokens_per_sec`, `decode_tokens_per_sec` (local + Ollama Cloud, network-inclusive), `peak_memory_mb` (local only — blank for remote/cloud backends), `cost_usd` (metered runs only — blank for subscription-flat backends; see "Cloud backends & cost") |
-| Benchmark / ops | `condition` (generic slot for the speed bench's prompt-size sweep, e.g. `prompt_size=512`; blank for coding tasks), `notes` (free text; also where a hand-correction is annotated) |
+Execution identity must preserve facts that cannot be reconstructed later: the model's content digest when a tag moves, harness and pack versions, and the suite commit that produced the result. A fixed seed supports reproducibility; a blank seed requests independent samples. Split input/output token counts support prefill and decode diagnostics. Outcome meanings are defined below. For coding-run settings, condition metadata, and timing compatibility, see the [ladder guide](../ladder-build.md).
 
 Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by.
 
@@ -140,7 +134,7 @@ Resolved 2026-07-17 (grilling session). Settles the R3 sandboxing + metric-extra
 - All harnesses are pointed at a **thin logging proxy in front of Ollama** via their existing base-URL/host config (adapter glue: Pi provider `baseUrl`, Qwen-Code `OPENAI_BASE_URL`, Goose `OLLAMA_HOST`, Claude Code `ANTHROPIC_BASE_URL`). The proxy forwards each call and records token counts and timing. This is **harness-neutral by construction** — the harnesses don't know it exists, zero metric logic lives in the adapters, and a harness changing its stdout format cannot break metric capture. One small proxy is plainer *and* more robust than three independently-rotting output parsers (R13).
 - **Per-run metrics = summed across the many agentic calls** in that run (a task is a multi-step loop, not one call).
 - **Verified field availability (2026-07-17):** token counts are uniform on both Ollama endpoints — native `/api/chat` returns `prompt_eval_count`/`eval_count`; the OpenAI-compat `/v1` path returns `usage.{prompt,completion}_tokens`. Memory comes from `/api/ps` (`size_vram`). **Timing is *not* uniform:** the native path returns nanosecond `*_duration` fields, the `/v1` path returns none — so Ollama's intrinsic decode speed is unavailable for `/v1`-routed harnesses.
-- **Cloud models bypass the proxy/Ollama** — token counts come from the API response `usage`. Cost computation source (provider API vs token × price table) stays a separate open item (R11).
+- **Cloud task traffic uses the same proxy.** Route selection and credentials are defined in the [ladder guide](../ladder-build.md). Direct-call benches use their selected server without a harness or logging proxy.
 
 **Sequential execution (coupled decision):**
 
@@ -154,7 +148,7 @@ Resolved 2026-07-17 (grilling session). Settles the R3 sandboxing + metric-extra
 
 ## Coding task-pack (`coding-python`, v1)
 
-Resolved 2026-07-17 (grilling session). Specifies the concrete five tasks R6 calls for. All are Python stdlib-only; graded behaviorally per the "Grading mechanism" section; run in a fresh temp dir per the "Isolation & metrics" section.
+The original five tasks remain the smoke pack. For current versions and grader changes, see the [ladder guide](../ladder-build.md). All are Python stdlib-only; graded behaviorally per the "Grading mechanism" section; run in a fresh temp dir per the "Isolation & metrics" section.
 
 **Design of the set:**
 
@@ -168,10 +162,10 @@ Resolved 2026-07-17 (grilling session). Specifies the concrete five tasks R6 cal
 | 1 | `create_file` | Tool-use floor | Floor | write `output.txt` (workspace root) | exists at path AND content == `READY`; missing/misplaced → `fail`/`no_artifact` |
 | 2 | `implement_function` | Implement from spec | Easy–med | `wordcount.py` exposing `top_words(text, n)` | assert cases incl. a **tie-break** (ties → alphabetical) and **n > distinct** (spec-adherence probes) |
 | 3 | `edit_code` | Surgical edit | Med | seed `calc.py` (add/sub/mul) → add `divide` | `divide` works + raises `ValueError` on `/0` **AND existing ops still pass** (regression check = the real probe) |
-| 4 | `write_tests` | Comprehension + verification | Med–hard | seed `is_valid.py` (correct `is_valid_password`) → write `test_is_valid.py` | **mutation-graded in version 2:** model tests pass on the ASCII-digit seed and fail on six mutants (missing length/digit/letter, both length boundaries, and non-ASCII letters). Kills `assert True`. |
-| 5 | `multi_step` | Directed orchestration / stamina | Ceiling | seed `sales.csv` → write `stats.py` (`total`, `top_product`) + `report.txt` | `stats.py` imports & both functions correct **AND** `report.txt` has the correct computed figures (two files + data read + cross-file dependency) |
+| 4 | `write_tests` | Comprehension + verification | Med–hard | seed `is_valid.py` (correct `is_valid_password`) → write `test_is_valid.py` | Mutation grading; see the [current grader](../../tasks/coding_python/write_tests/grade.py) for the seed and mutant set. Kills `assert True`. |
+| 5 | `multi_step` | Directed orchestration / stamina | Ceiling | Seeded CSV, Python module, and report; interfaces are owned by the [task prompt](../../tasks/coding_python/multi_step/prompt.md) | See the [current grader](../../tasks/coding_python/multi_step/grade.py) for independent input checks and report validation. |
 
-The five skills are genuinely distinct — **create / write / edit / verify / orchestrate** — so two combos are unlikely to tie across all five. Slots 3 and 4 both touch seeded code but probe different things (directed edit vs. inferring intended behavior). Calibration values (3 mutants in #4; two-file scope in #5) are chosen to be strict enough to discriminate yet plain enough to grade (R13). **Difficulty levels are a v1 guess — expect to re-tune after the first real sweep** shows where combos actually cluster.
+The five skills are distinct: **create / write / edit / verify / orchestrate**. Slots 3 and 4 both touch seeded code but probe different things: directed editing versus inferring intended behavior. Sweeps found the original pack too easy to separate strong contenders. For the staged difficulty ladder, see the [ladder guide](../ladder-build.md).
 
 ### Usage model — why prompts are written director-style (load-bearing)
 
@@ -189,26 +183,26 @@ The daily-driver combo will **not** be prompted by a human in practice. A fronti
 
 ## Cloud backends & cost
 
-Resolved 2026-07-17 (verified against live pricing/docs). Settles the R11 cloud-cost question and refines R5's backend model. Preference: **subscription-flat backends over per-token metered APIs.**
+Ollama Cloud use is credit-metered, so a blank cost must not be interpreted as free access. For permitted routes, free eligibility, and credentials, see the [ladder guide](../ladder-build.md).
 
 **Backend taxonomy** (all selected per-model via config, per R5 — not a global mode):
 
 - **Local Ollama** — models served on the Mac. Full metrics: tok/s + `peak_memory_mb`. No cost.
-- **Ollama Cloud** — high-parameter open models (`:cloud` suffix, e.g. `deepseek-v3.1:671b`, `qwen3-vl:235b`, `gpt-oss:120b`) served by Ollama's hosted service. **Same API surface as local Ollama** (native `/api` + OpenAI-compat `/v1`, at `ollama.com`), so the logging proxy and metric extraction extend to it with *zero new mechanism* — same token fields, just forwarded to the remote host. Differences: no local VRAM to measure (`peak_memory_mb` blank), and tok/s is network-inclusive (consistent with the end-to-end wall-clock definition — it's what you'd feel). Cloud usage is credit-metered. The current build permits only explicitly declared free-tier models, with OpenRouter tags additionally ending in :free. Missing environment credentials skip the model. No credit purchase or account setup is performed; cost_usd remains blank without a verified price table.
-- **Metered API (non-default)** — a genuinely per-token provider path remains possible; only these runs populate `cost_usd` (token counts × price table).
+- **Cloud backends** host models remotely, so local VRAM is not measured and speed includes network time. See the ladder guide for provider-specific execution behavior.
+- **Historical metered rows** may contain dollar costs derived from token counts and a price table. The current execution policy is defined in the ladder guide.
 
-**Reference bar.** R11's "how close is my local pick to a frontier model?" is answered in v1 by an **Ollama Cloud large open model** as the reference target — subscription-flat, reached through the same clean pipe, no metered-cost or auth friction.
+**Reference bar.** Large open models provide a comparison target for the local pick. Historical Ollama Cloud measurements remain in the log; their existence does not authorize another cloud run.
 
 **Proprietary frontier via subscription-headless — deferred, with a known blocker.** Running Claude/GPT headless on a *subscription* works in that vendor's own client, but the three eval harnesses (Pi, Qwen-Code, Goose) expect **API keys**, not subscription **OAuth** — subscription auth is generally tied to the vendor's own tool. So "frontier on my subscription *inside a harness*" is not assumed to work in v1 (unverified per-harness; do not bank on it). If a harness turns out to support it, it's an additive backend later — the reference bar does not depend on it.
 
-**Cost representation decision (a).** Because preferred backends are subscription-flat, there is **no clean per-run dollar cost**; per-run dollars are tracked only on the non-default metered path. The daily-driver comparison rests on **pass-rate + tok/s** (already collected); cost collapses to coarse context (`backend_type` + which subscription tier / does it fit quota) — which is genuinely all a flat-subscription world offers. A *notional* token × price figure was rejected: baking a partly-fictional dollar number into an append-only log invites future misreading.
+**Cost representation.** A blank dollar cost means no verified per-run price was recorded. Do not invent a token-price estimate in the append-only log. F2 owns the scoring rule; cost remains separate context.
 
 ---
 
 ## Acceptance Examples
 
 - AE1. **Covers R2, R12.** Given a sweep of 2 models × 3 harnesses, when Goose errors on one task with model A, the remaining combinations still run and the log shows the Goose/model-A failure with its reason.
-- AE2. **Covers R5, R11.** Given one local model (Ollama) and one cloud model configured, when both run the coding pack, the report shows tok/s and memory for the local model and dollar cost for the cloud model in the same table.
+- AE2. **Covers R5, R11.** Given eligible local and cloud runs, the report compares them under F2 and leaves unavailable memory or cost measurements blank.
 - AE3. **Covers R9, R10.** Given eval runs from three different weeks, when the report command runs, results from all three weeks are comparable in one view — no per-run files to diff by hand.
 - AE4. **Covers R4, R8.** Given a new harness worth testing appears, when it's added, the work is confined to new harness-specific configuration/glue — task definitions and grading logic stay unchanged (the new adapter may transform prompts for its harness's constraints).
 
@@ -250,10 +244,10 @@ Resolved 2026-07-17 (verified against live pricing/docs). Settles the R11 cloud-
 ## Dependencies / Assumptions
 
 - Ollama installed and serving models locally on the Mac (confirmed current setup).
-- Pi, Qwen-Code, and Goose are installable and runnable headless on macOS/Apple Silicon — **smoke-tested against Ollama (qwen3.6-35b-a3b) on 2026-07-17; all three passed** an agentic file-write task. Adapter-relevant config discovered: Pi needs a `~/.pi/agent/models.json` provider entry (`--provider ollama --model <tag> -p`); Qwen-Code uses `OPENAI_BASE_URL`/`OPENAI_API_KEY`/`OPENAI_MODEL` env vars and needs `--yolo` for headless tool execution; Goose uses `GOOSE_PROVIDER=ollama GOOSE_MODEL=<tag>` env vars with `goose run -t`. Caveat from the Pi run: the agent wrote its file to a self-invented sibling directory rather than the cwd — graders must assert against the workspace filesystem, never the transcript, and R3's isolation is load-bearing.
+- Original harness smoke results were recorded on 2026-07-17. Current adapter configuration and screening instructions live in the [ladder guide](../ladder-build.md). Graders must assert against the workspace filesystem, never the transcript; R3's isolation remains load-bearing.
 - Goose's headless mode is non-interactive (a single initial prompt, no follow-up user messages) but still agentic — the model executes multi-step tool calls until done. Confirm this at the harness smoke-test: if Goose truly allowed only one model turn, the coding pack would be infeasible on it.
 - The reference repo has **no license** (verified 2026-07-17: no LICENSE file, no README statement — default copyright applies). Task content and grading scripts must NOT be copied verbatim. Working decision: write original tasks and graders inspired by the repo's *structure* (5 small agent tasks, deterministic grading, speed/memory bench, tool-reasoning bench) — the ideas aren't copyrightable, the expression is, and authoring graders is part of the learning goal anyway.
-- Cloud-model evaluation uses subscription-flat backends by preference (Ollama Cloud verified 2026-07-17; subscription-headless frontier where a harness supports it — uncertain, see "Cloud backends & cost"), so per-run dollar cost is generally not tracked. A genuinely-metered API key path remains possible but is not the default.
+- Cloud-model eligibility and cost interpretation are owned by "Cloud backends & cost" and the linked execution guide.
 
 ---
 
@@ -265,7 +259,7 @@ Resolved 2026-07-17 (verified against live pricing/docs). Settles the R11 cloud-
 - ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17: fresh system-temp dir per run (keep-on-fail); metrics via a logging proxy in front of Ollama, sequential runs. Full detail in the new "Isolation & metrics" section below.
 - ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.
-- ~~[Affects R11][Technical] Cost computation source for cloud models~~ — RESOLVED 2026-07-17: preferred cloud backends are subscription-flat (Ollama Cloud; subscription-headless frontier where feasible), so there is no clean per-run dollar cost — `cost_usd` is populated only on genuinely-metered runs; comparison rests on pass-rate + tok/s. Full detail in the new "Cloud backends & cost" section.
+- ~~[Affects R11][Technical] Cost computation source for cloud models~~: see "Cloud backends & cost" for the current decision.
 
 ## Deferred / Open Questions
 
@@ -274,4 +268,3 @@ Resolved 2026-07-17 (verified against live pricing/docs). Settles the R11 cloud-
 - **~~Daily-driver decision undefined when harness rankings disagree~~** — RESOLVED 2026-07-17: the question dissolved once it was established that no incumbent daily harness exists — the choice is a (model, harness) *pair*, so no harness's numbers need to govern. Full decision rule now lives in Key Flows / F2. (Original issue: with three deliberately different harnesses, Model A can win in Goose while Model B wins in Pi, and F2 gave no rule for which harness's numbers govern the choice.)
 
   <!-- dedup-key: section="key flows f2 success criteria" title="dailydriver decision undefined when harness rankings disagree" evidence="Outcome: A defensible, numbers-backed model choice." -->
-

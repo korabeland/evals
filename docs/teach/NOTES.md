@@ -50,6 +50,6 @@ skill needed is *specification and review*, not authorship. See
 ## Grilling questions for later
 
 - Can he defend *why* runs are sequential, unprompted?
-- Does he notice that "wall time" excludes the agent's own thinking?
+- Can he distinguish current and historical timing using `docs/ladder-build.md`?
 - Given a results row with a blank prefill speed, does he catch that the decode
   figure is blended and not comparable?

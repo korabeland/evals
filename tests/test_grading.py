@@ -226,3 +226,12 @@ def _process_gone(pid, timeout_s):
             return True
         time.sleep(0.2)
     return False
+
+
+def test_pytest_interpreter_ignores_removed_environment_override(tmp_path, monkeypatch):
+    import grading
+    monkeypatch.setenv('EVAL_PYTEST_PYTHON', str(tmp_path / 'absent-python'))
+    interpreter = grading.pytest_interpreter()
+    assert interpreter is not None
+    result = subprocess.run([interpreter, '-c', 'import pytest'], capture_output=True, timeout=10)
+    assert result.returncode == 0

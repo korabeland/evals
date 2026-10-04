@@ -9,6 +9,9 @@ artifacts = ['totals.py']
 if any(not (ws / name).is_file() for name in artifacts):
     print(json.dumps({"status": "fail", "failure_reason": "no_artifact"}))
 else:
-    result = subprocess.run([sys.executable, str(Path(__file__).parent / "hidden_tests.py"), str(ws)], cwd=ws, capture_output=True, text=True)
+    completion = "__eval_hidden_checks_completed__"
+    bootstrap = f"import runpy,sys; sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__'); print({completion!r})"
+    result = subprocess.run([sys.executable, "-c", bootstrap, str(Path(__file__).parent / "hidden_tests.py"), str(ws)], cwd=ws, capture_output=True, text=True)
+    completed = result.returncode == 0 and result.stdout.splitlines()[-1:] == [completion]
     (ws / "hidden_tests.log").write_text(result.stdout + result.stderr)
-    print(json.dumps({"status": "pass" if result.returncode == 0 else "fail", "failure_reason": "" if result.returncode == 0 else "wrong_answer"}))
+    print(json.dumps({"status": "pass" if completed else "fail", "failure_reason": "" if completed else "wrong_answer"}))

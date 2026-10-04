@@ -332,18 +332,27 @@ def _runtime_settings(entry, upstream):
     if entry.backend != "local":
         if entry.context_length is not None:
             notes.append("context_override=not-applied:cloud-managed")
-        return settings, defaults, notes
+        if entry.backend != "ollama-cloud":
+            return settings, defaults, notes
+        if entry.thinking in ("off", "none"):
+            settings["thinking"] = False
+            return settings, defaults, notes
+        if entry.thinking is None:
+            return settings, defaults, notes
     try:
-        info = ollamaapi.post_json(upstream + "/api/show", {"model": entry.tag}, API_TIMEOUT_S)
+        key_env = _credential_env(entry)
+        headers = {"Authorization": "Bearer " + os.environ[key_env]} if key_env else None
+        info = ollamaapi.post_json(upstream + "/api/show", {"model": entry.tag}, API_TIMEOUT_S,
+                                  **({"headers": headers} if headers else {}))
     except Exception:
         # Unknown capabilities must not turn a label into a claimed setting.
         settings["thinking"] = None
         notes.append("model-capabilities=unavailable")
-        if entry.context_length is not None:
+        if entry.context_length is not None and entry.backend == "local":
             notes.append("context_override=not-applied:capabilities-unavailable")
         return settings, defaults, notes
     is_mlx = info.get("details", {}).get("format") == "safetensors"
-    if is_mlx:
+    if entry.backend == "local" and is_mlx:
         effective = None
         try:
             resident = ollamaapi.fetch_json(upstream + "/api/ps", API_TIMEOUT_S)
@@ -358,18 +367,19 @@ def _runtime_settings(entry, upstream):
             defaults["context_length"] = effective
         if entry.context_length is not None:
             notes.append(f"context_override=not-applied:mlx-ignores-num_ctx,default={effective or 'unknown'}")
-    elif info.get("details", {}).get("format") == "gguf":
+    elif entry.backend == "local" and info.get("details", {}).get("format") == "gguf":
         settings["context_length"] = entry.context_length
-    elif entry.context_length is not None:
+    elif entry.backend == "local" and entry.context_length is not None:
         notes.append("context_override=not-applied:unknown-engine")
     values = info.get("thinking", {}).get("values", [])
     if entry.thinking is not None:
-        if entry.thinking in ("off", "none") and False in values:
-            settings["thinking"] = False
+        if entry.thinking in ("off", "none"):
+            settings["thinking"] = False if False in values else None
         elif True in values and all(type(v) is bool for v in values):
             settings["thinking"] = True
         elif entry.thinking not in values:
             settings["thinking"] = None
+        if settings["thinking"] is None:
             notes.append("thinking_override=not-applied:unsupported-level")
     return settings, defaults, notes
 

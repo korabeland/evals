@@ -8,7 +8,7 @@ Run tests from the repository root:
 
     /opt/homebrew/Caskroom/miniforge/base/bin/python3 -m pytest tests/
 
-The password grader verifies a pytest-equipped interpreter before running. It prefers miniforge and falls back to the suite interpreter. Set EVAL_PYTEST_PYTHON to select a different verified interpreter. The harness receives that interpreter's directory on PATH for the password task.
+The password grader verifies a pytest-equipped interpreter before running. It prefers miniforge and falls back to the suite interpreter. The harness receives that interpreter's directory on PATH for the password task.
 
 Install mini-swe-agent locally, after checking for existing copies:
 
@@ -27,9 +27,11 @@ Local requests apply temperature and supported thinking values through the nativ
 
 Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. Remote Ollama uses https://ollama.com, OLLAMA_API_KEY, and explicit free eligibility. No cloud entry is enabled for paid use. Missing keys skip cleanly. T3/T4 tasks are refused on cloud routes.
 
+Direct speed and tool benches use the configured Ollama route and credentials. They reject providers that do not support the native Ollama API.
+
 Reports show pass rate, a 95% Wilson interval, and total seconds per passing run. Failures charge their full time. Zero-pass cells have no finite seconds-per-pass value. Decode speed remains diagnostic. New rows measure the full harness duration; older rows retain their original timing meaning and condition.
 
-Aggregation and error replacement distinguish applied settings, harness version, model digest, route and the effective timeout schedule. Close-call advice compares common settings across harnesses while leaving adapter flags and versions out of comparison identity. Infrastructure exits remain errors with their reason retained. Explicit model termination and agent timeouts are scored failures.
+Aggregation and error replacement distinguish resolved execution settings, harness version, model digest, route and the effective timeout schedule. Applied settings remain separate records, so timeouts share a cell with successful attempts under the same resolved settings. Close-call advice compares common settings across harnesses while leaving adapter flags and versions out of comparison identity. Every scheduled task in the tier needs five scored attempts before the advice clears. Rows without a recorded schedule cannot establish that requirement. Infrastructure exits remain errors with their reason retained. Explicit model termination and agent timeouts are scored failures.
 
 Failed workspaces retain harness stdout/stderr, grader stdout/stderr, mutation or hidden-test logs, and requested/applied settings. Their location is in the row's notes.
 

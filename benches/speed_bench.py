@@ -26,9 +26,8 @@ import sys
 import config
 import ollamaapi
 import resultslog
-from benches import base_row
+from benches import base_row, execution_route
 
-DEFAULT_UPSTREAM = "http://127.0.0.1:11434"
 DEFAULT_PROMPT_SIZES = (128, 512, 2048)
 
 # Fixed decode length so sizes differ only in prefill cost, not in how much
@@ -57,11 +56,12 @@ def _synthetic_prompt(n_tokens: int) -> str:
     return " ".join(words)
 
 
-def _peak_memory_mb(upstream: str, tag: str) -> int | None:
+def _peak_memory_mb(upstream: str, tag: str, headers: dict) -> int | None:
     """Best-effort GET /api/ps right after the call. Never raises — a memory
     reading that can't be taken doesn't invalidate a completed measurement."""
     try:
-        data = ollamaapi.fetch_json(upstream + "/api/ps", timeout=GET_TIMEOUT_S)
+        kwargs = {"headers": headers} if headers else {}
+        data = ollamaapi.fetch_json(upstream + "/api/ps", timeout=GET_TIMEOUT_S, **kwargs)
     except Exception:
         return None
     size = ollamaapi.size_vram_for_tag(data, tag)
@@ -105,7 +105,6 @@ def _speed_fields(resp: dict) -> dict:
 def run(
     entry,
     results_path,
-    upstream: str = DEFAULT_UPSTREAM,
     prompt_sizes: tuple[int, ...] = DEFAULT_PROMPT_SIZES,
 ) -> int:
     """Run the speed/memory bench for one model across `prompt_sizes`.
@@ -116,16 +115,20 @@ def run(
     aborts the sweep").
     """
     try:
-        config.validate_execution(entry)
+        route = execution_route(entry)
     except config.ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if route is None:
+        return 0
+    upstream, headers = route
+    request_kwargs = {"headers": headers} if headers else {}
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
 
     for n in prompt_sizes:
         row = base_row(entry, run_id, commit, task="speed",
-                       condition=f"prompt_size={n}")
+                       condition=f"prompt_size={n}", route=upstream)
         try:
             payload = {
                 "model": entry.tag,
@@ -134,10 +137,11 @@ def run(
                 "options": {"num_predict": NUM_PREDICT},
             }
             resp = ollamaapi.post_json(
-                upstream + "/api/generate", payload, timeout=POST_TIMEOUT_S
+                upstream + "/api/generate", payload, timeout=POST_TIMEOUT_S, **request_kwargs
             )
             row.update(_speed_fields(resp))
-            row["peak_memory_mb"] = _peak_memory_mb(upstream, entry.tag)
+            if entry.backend == "local":
+                row["peak_memory_mb"] = _peak_memory_mb(upstream, entry.tag, headers)
             row["status"] = "pass"
             row["failure_reason"] = ""
         except (urllib.error.URLError, OSError, ValueError) as exc:

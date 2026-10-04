@@ -76,12 +76,10 @@ def _run_parameters(row):
 
 def _settings_identity(row):
     parameters = _run_parameters(row)
-    effective = parameters.get("effective", {}) if row.get("status") == "error" else {}
+    effective = parameters.get("effective", row)
     values = []
     for key in ("temperature", "thinking", "context_length"):
-        value = row.get(key)
-        if value is None:
-            value = effective.get(key)
+        value = effective.get(key)
         if key == "thinking":
             value = "on" if value is True else "off" if value is False else value
         values.append(value)
@@ -145,12 +143,15 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         interval = None
     walls = [r.get("wall_time_s") for r in valid]
     seconds_per_pass = sum(walls)/passes if passes and all(w is not None for w in walls) else None
-    counts = {r.get("task"): 0 for r in rows_in_cell}
+    parameters = _run_parameters(rows_in_cell[0])
+    schedule = parameters.get("agent_timeouts") or {}
+    counts = {task: 0 for task in schedule
+              if tier_for({**rows_in_cell[0], "task": task}) == tier_for(rows_in_cell[0])}
+    counts.update({r.get("task"): 0 for r in rows_in_cell})
     for r in valid:
         counts[r.get("task")] += 1
-    parameters = _run_parameters(rows_in_cell[0])
-    measurement = {key: rows_in_cell[0].get(key) for key in (
-        "temperature", "thinking", "context_length", "model_digest", "harness_version")}
+    measurement = {key: rows_in_cell[0].get(key) for key in ("model_digest", "harness_version")}
+    measurement.update(zip(("temperature", "thinking", "context_length"), _settings_identity(rows_in_cell[0])))
     measurement.update(route=parameters.get("route"), agent_timeouts=parameters.get("agent_timeouts"))
     return {
         "pack": rows_in_cell[0].get("task_pack"),
@@ -161,7 +162,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "measurement": measurement,
         "interval": interval,
         "seconds_per_pass": seconds_per_pass,
-        "min_reps": min(counts.values(), default=0),
+        "min_reps": min(counts.values(), default=0) if schedule else 0,
         "model_tag": model_tag,
         "harness": harness,
         "is_local": is_local,

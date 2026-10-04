@@ -367,7 +367,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     applied.add("temperature")
                 if proxy.request_settings.get("thinking") is not None:
                     level = proxy.request_settings["thinking"]
-                    obj["reasoning"] = ({"enabled": False} if proxy.reasoning_provider == "openrouter" else {"effort": "none"}) if level in ("off", "none", False) else {"effort": level}
+                    obj["reasoning"] = ({"enabled": False} if proxy.reasoning_provider == "openrouter" else {"effort": "none"}) if level in ("off", "none", False) else {"effort": "medium" if level is True else level}
                     applied.add("thinking")
             elif self.path.endswith("/messages"):
                 if proxy.request_settings.get("temperature") is not None:

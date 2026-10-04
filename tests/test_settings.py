@@ -228,3 +228,100 @@ def test_cloud_reasoning_uses_provider_contract(provider, level, reasoning):
             assert proxy.applied_settings == {'thinking'}
         finally:
             proxy.stop()
+
+
+@pytest.mark.parametrize('path', ['/api/chat', '/api/generate', '/v1/chat/completions'])
+@pytest.mark.parametrize('requested,values,expected', [
+    ('off', [False, True], False), ('none', [False, True], False),
+    ('medium', [False, True], True), ('high', ['low', 'medium', 'high'], 'high'),
+    ('unknown', ['low', 'medium', 'high'], None),
+])
+def test_cloud_settings_resolve_before_either_ollama_transport(monkeypatch, path, requested, values, expected):
+    import runner
+    from config import ModelEntry
+    key = 'EVAL_SETTINGS_TEST_KEY'
+    monkeypatch.setenv(key, 'test-secret')
+
+    def responder(handler):
+        if handler.path == '/api/show':
+            payload = json.dumps({'thinking': {'values': values}}).encode()
+            status = 200
+        else:
+            obj = json.loads(received[-1]['body'])
+            if path.startswith('/api/'):
+                valid = ('think' not in obj if expected is None else
+                         obj.get('think') == expected and type(obj.get('think')) is type(expected))
+            else:
+                valid = ('reasoning' not in obj if expected is None else
+                         obj.get('reasoning') == {'effort': 'none' if expected is False else 'medium' if expected is True else expected})
+            payload = json.dumps({'message': {'content': 'done'}, 'done': True,
+                                  'prompt_eval_count': 2, 'eval_count': 1,
+                                  'usage': {'prompt_tokens': 2, 'completion_tokens': 1}}).encode()
+            status = 200 if valid else 400
+        handler.send_response(status)
+        handler.send_header('Content-Length', str(len(payload)))
+        handler.end_headers()
+        handler.wfile.write(payload)
+
+    with stub_upstream(responder) as (port, received):
+        upstream = f'http://127.0.0.1:{port}'
+        entry = ModelEntry('cloud', 'm', 'ollama-cloud', thinking=requested,
+                           temperature=0.2, upstream=upstream, api_key_env=key, free_tier=True)
+        settings, defaults, notes = runner._runtime_settings(entry, upstream)
+        assert settings['thinking'] == expected
+        assert defaults == {}
+        if expected is None:
+            assert notes == ['thinking_override=not-applied:unsupported-level']
+        else:
+            assert notes == []
+        proxy = LoggingProxy(upstream, free_port(), extra_headers={'Authorization': 'Bearer test-secret'})
+        proxy.native_settings = False
+        proxy.reasoning_provider = 'ollama-cloud'
+        proxy.request_settings = settings
+        proxy.start()
+        try:
+            status, _ = call(proxy, path=path, body=b'{"model":"m","messages":[],"prompt":"hello"}')
+            assert status == 200
+            sent = json.loads(received[-1]['body'])
+            assert received[-1]['headers']['Authorization'] == 'Bearer test-secret'
+            assert all(request['headers']['Authorization'] == 'Bearer test-secret' for request in received)
+            if path.startswith('/api/'):
+                if expected is None:
+                    assert 'think' not in sent
+                else:
+                    assert sent['think'] == expected
+                    assert type(sent['think']) is type(expected)
+            elif expected is None:
+                assert 'reasoning' not in sent
+            else:
+                assert sent['reasoning'] == {'effort': 'none' if expected is False else 'medium' if expected is True else expected}
+            assert proxy.applied_settings == {'temperature', *({'thinking'} if expected is not None else set())}
+        finally:
+            proxy.stop()
+
+
+def test_cloud_unavailable_capabilities_do_not_claim_thinking(monkeypatch):
+    import runner
+    from config import ModelEntry
+    def unavailable(*args, **kwargs):
+        raise OSError('metadata unavailable')
+    monkeypatch.setattr(runner.ollamaapi, 'post_json', unavailable)
+    settings, defaults, notes = runner._runtime_settings(
+        ModelEntry('cloud', 'm', 'ollama-cloud', thinking='high', context_length=4096), 'http://unused')
+    assert settings == {'context_length': None, 'temperature': None, 'thinking': None}
+    assert defaults == {}
+    assert notes == ['context_override=not-applied:cloud-managed', 'model-capabilities=unavailable']
+
+
+@pytest.mark.parametrize('requested', ['off', 'none'])
+@pytest.mark.parametrize('values', [[True], ['low', 'medium', 'high']])
+def test_local_unsupported_disabling_does_not_enable_thinking(monkeypatch, requested, values):
+    import runner
+    from config import ModelEntry
+    monkeypatch.setattr(runner.ollamaapi, 'post_json', lambda *args, **kwargs: {'thinking': {'values': values}})
+    settings, defaults, notes = runner._runtime_settings(
+        ModelEntry('local', 'm', 'local', thinking=requested), 'http://unused')
+    assert settings['thinking'] is None
+    assert defaults == {}
+    assert notes == ['thinking_override=not-applied:unsupported-level']
+    assert 'think' not in native_request({'model': 'm', 'messages': []}, settings)

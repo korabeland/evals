@@ -73,3 +73,31 @@ def test_catalog_grader_accepts_legacy_names_in_comments(tmp_path):
     codec=tmp_path/'app/codec.py'
     codec.write_text(codec.read_text()+'\n# Product add_product get_product list_products\n')
     assert grade(load_task(task_dir),tmp_path)==Verdict('pass',''),(tmp_path/'hidden_tests.log').read_text()
+
+
+@pytest.mark.parametrize('task_dir',TASKS,ids=lambda p:p.name)
+@pytest.mark.parametrize('exit_call',['sys.exit(0)','os._exit(0)'])
+def test_ladder_graders_reject_import_time_successful_exit(task_dir,exit_call,tmp_path):
+    shutil.copytree(ROOT/'tests/solutions'/task_dir.name,tmp_path,dirs_exist_ok=True)
+    module={'t1_config_parser':'settings.py','t1_room_schedule':'schedule.py',
+            't1_totals_cli':'totals.py'}.get(task_dir.name,'app/__init__.py')
+    path=tmp_path/module
+    path.write_text(f'import os,sys\n{exit_call}\n'+path.read_text())
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+@pytest.mark.parametrize('task_name,module,override',[
+    ('t1_config_parser','settings.py','parse_settings'),
+    ('t1_room_schedule','schedule.py','assign_rooms'),
+    ('t2_catalog_rename','app/__init__.py','Catalog.add_offering'),
+    ('t2_inventory_reservations','app/__init__.py','Inventory.list'),
+    ('t2_event_journal','app/__init__.py','DiskJournal.read'),
+    ('t2_event_journal','app/__init__.py','MemoryJournal.append'),
+])
+@pytest.mark.parametrize('exit_call',['sys.exit(0)','os._exit(0)'])
+def test_ladder_graders_reject_function_time_successful_exit(task_name,module,override,exit_call,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder'/task_name
+    shutil.copytree(ROOT/'tests/solutions'/task_name,tmp_path,dirs_exist_ok=True)
+    path=tmp_path/module
+    path.write_text(path.read_text()+f'\nimport os,sys\n{override} = lambda *args, **kwargs: {exit_call}\n')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')

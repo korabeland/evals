@@ -23,8 +23,7 @@ from config import ConfigError
 
 def pytest_interpreter():
     """Select and verify an interpreter once; never trust PATH's python3."""
-    candidates = [os.environ["EVAL_PYTEST_PYTHON"]] if os.environ.get("EVAL_PYTEST_PYTHON") else [
-        "/opt/homebrew/Caskroom/miniforge/base/bin/python3", sys.executable]
+    candidates = ["/opt/homebrew/Caskroom/miniforge/base/bin/python3", sys.executable]
     for candidate in candidates:
         try:
             check = subprocess.run([candidate, "-c", "import pytest"], capture_output=True, timeout=10)

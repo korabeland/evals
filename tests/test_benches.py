@@ -11,6 +11,7 @@ import json
 import pytest
 
 import cli
+import benches
 import config
 import ollamaapi
 import resultslog
@@ -127,7 +128,7 @@ def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
     results_path = tmp_path / "results.csv"
 
     def fake_post(url, payload, timeout=None):
-        assert url == speed_bench.DEFAULT_UPSTREAM + "/api/generate"
+        assert url == benches.DEFAULT_UPSTREAM + "/api/generate"
         assert payload["model"] == "toy-model:latest"
         assert payload["stream"] is False
         assert payload["options"]["num_predict"] == speed_bench.NUM_PREDICT
@@ -143,7 +144,7 @@ def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
         }
 
     def fake_fetch(url, timeout=None):
-        assert url == speed_bench.DEFAULT_UPSTREAM + "/api/ps"
+        assert url == benches.DEFAULT_UPSTREAM + "/api/ps"
         return {
             "models": [{"name": "toy-model:latest", "size_vram": 4 * 1024 * 1024 * 1024}]
         }
@@ -237,7 +238,7 @@ def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
         responses[item["id"]] = json.dumps(item["expected"])  # keep the run clean
 
     def fake_post(url, payload, timeout=None):
-        assert url == tool_bench.DEFAULT_UPSTREAM + "/api/chat"
+        assert url == benches.DEFAULT_UPSTREAM + "/api/chat"
         assert payload["model"] == "toy-model:latest"
         assert payload["stream"] is False
         assert payload["options"]["temperature"] == 0
@@ -341,6 +342,7 @@ def test_bench_tool_unknown_model_names_valid_choices(tmp_path, monkeypatch, cap
     ("ollama-cloud", "gpt-oss:120b-cloud", False, "free_tier=true"),
     ("metered", "paid-model", True, "paid metered routes are disabled"),
     ("openrouter", "vendor/paid", True, "must end in :free"),
+    ("openrouter", "vendor/model:free", True, "require a native Ollama backend"),
 ])
 @pytest.mark.parametrize("via_cli", [False, True])
 def test_benches_reject_ineligible_cloud_before_execution(
@@ -372,4 +374,110 @@ def test_benches_reject_ineligible_cloud_before_execution(
 
     assert rc == 1
     assert reason in capsys.readouterr().err
+    assert not results_path.exists()
+
+
+@pytest.mark.parametrize("bench_name", ["speed", "tool"])
+@pytest.mark.parametrize("via_cli", [False, True])
+@pytest.mark.parametrize("api_key_env", [None, "EVAL_BENCH_KEY"])
+def test_benches_use_configured_native_route_and_credentials(
+    tmp_path, monkeypatch, bench_name, via_cli, api_key_env
+):
+    from test_proxy import stub_upstream
+
+    def remote_responder(handler):
+        if bench_name == "tool":
+            received_body = json.loads(remote_seen[-1]["body"])
+            prompt = received_body["messages"][0]["content"]
+            item = next(item for item in tool_bench.TOOL_ITEMS if item["user_request"] in prompt)
+            response = {"message": {"content": json.dumps(item["expected"])}}
+        else:
+            response = {"eval_count": 1, "eval_duration": 1000}
+        data = json.dumps(response).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    def native_responder(handler):
+        response = {"message": {"content": "{}"}, "eval_count": 1, "eval_duration": 1000}
+        data = json.dumps(response).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    with stub_upstream(native_responder) as (local_port, local_seen), stub_upstream(remote_responder) as (remote_port, remote_seen):
+        upstream = f"http://127.0.0.1:{remote_port}/native/"
+        monkeypatch.setattr(benches, "DEFAULT_UPSTREAM", f"http://127.0.0.1:{local_port}")
+        monkeypatch.setenv(api_key_env or "OLLAMA_API_KEY", "native-bench-token")
+        monkeypatch.setattr(resultslog, "suite_commit", lambda: "test-commit")
+        results_path = tmp_path / "results.csv"
+        entry = make_entry(backend="ollama-cloud", free_tier=True, upstream=upstream, api_key_env=api_key_env)
+        if via_cli:
+            models_toml = tmp_path / "models.toml"
+            text = f'["toy-model"]\ntag="{entry.tag}"\nbackend="ollama-cloud"\nfree_tier=true\nupstream="{upstream}"\n'
+            if api_key_env:
+                text += f'api_key_env="{api_key_env}"\n'
+            models_toml.write_text(text)
+            monkeypatch.setattr(cli, "DEFAULT_MODELS_TOML", models_toml)
+            monkeypatch.setattr(resultslog, "DEFAULT_PATH", results_path)
+            args = ["bench", bench_name, "--model", entry.name]
+            if bench_name == "speed":
+                args += ["--sizes", "128"]
+            rc = cli.main(args)
+        else:
+            if bench_name == "speed":
+                rc = speed_bench.run(entry, results_path, prompt_sizes=(128,))
+            else:
+                rc = tool_bench.run(entry, results_path)
+        assert rc == 0
+        assert not local_seen
+        assert len(remote_seen) == (1 if bench_name == "speed" else len(tool_bench.TOOL_ITEMS))
+        for request in remote_seen:
+            assert request["method"] == "POST"
+            assert request["path"] == "/native/api/" + ("generate" if bench_name == "speed" else "chat")
+            assert request["headers"]["Authorization"] == "Bearer native-bench-token"
+            assert json.loads(request["body"])["model"] == "toy-model:latest"
+        rows = resultslog.read(results_path)
+        assert len(rows) == len(remote_seen)
+        assert all(row["status"] == "pass" for row in rows)
+        assert all(json.loads(row["sampling_params"])["route"] == upstream.rstrip("/") for row in rows)
+        assert all(row["peak_memory_mb"] is None for row in rows)
+        assert "native-bench-token" not in results_path.read_text()
+
+
+@pytest.mark.parametrize("bench_name", ["speed", "tool"])
+@pytest.mark.parametrize("via_cli", [False, True])
+@pytest.mark.parametrize("api_key_env", [None, "EVAL_BENCH_KEY"])
+def test_benches_skip_remote_native_route_with_missing_key(
+    tmp_path, monkeypatch, capsys, bench_name, via_cli, api_key_env
+):
+    key_env = api_key_env or "OLLAMA_API_KEY"
+    monkeypatch.delenv(key_env, raising=False)
+    entry = make_entry(backend="ollama-cloud", free_tier=True, upstream="https://example.invalid", api_key_env=api_key_env)
+    results_path = tmp_path / "results.csv"
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("missing key reached execution")
+
+    monkeypatch.setattr(ollamaapi, "post_json", unexpected)
+    monkeypatch.setattr(ollamaapi, "fetch_json", unexpected)
+    monkeypatch.setattr(resultslog, "new_run_id", unexpected)
+    monkeypatch.setattr(resultslog, "suite_commit", unexpected)
+    monkeypatch.setattr(resultslog, "append", unexpected)
+    if via_cli:
+        models_toml = tmp_path / "models.toml"
+        text = f'["toy-model"]\ntag="{entry.tag}"\nbackend="ollama-cloud"\nfree_tier=true\nupstream="{entry.upstream}"\n'
+        if api_key_env:
+            text += f'api_key_env="{api_key_env}"\n'
+        models_toml.write_text(text)
+        monkeypatch.setattr(cli, "DEFAULT_MODELS_TOML", models_toml)
+        monkeypatch.setattr(resultslog, "DEFAULT_PATH", results_path)
+        rc = cli.main(["bench", bench_name, "--model", entry.name])
+    else:
+        bench = speed_bench if bench_name == "speed" else tool_bench
+        rc = bench.run(entry, results_path)
+    assert rc == 0
+    assert f"skip toy-model: missing {key_env}" in capsys.readouterr().out
     assert not results_path.exists()

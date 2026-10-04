@@ -648,6 +648,90 @@ def test_memory_preflight_silent_on_lookup_failure(monkeypatch, capsys):
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize('backend,resident', [('local',True),('local',False),('ollama-cloud',True)])
+def test_memory_uses_selected_model_upstream(rig, monkeypatch, capsys, backend, resident):
+    from proxy import LoggingProxy
+    from test_proxy import free_port, stub_upstream
+
+    def responder(size_gb, pinned_gb, include_model):
+        def respond(handler):
+            if handler.path=='/api/ps':
+                models=([{'name':'toy-model:latest','size_vram':size_gb*1024**3}] if include_model else [])
+                if pinned_gb:
+                    models.append({'name':'pinned:latest','size_vram':pinned_gb*1024**3})
+                payload={'models':models}
+            elif handler.path=='/api/tags':
+                payload={'models':[{'name':'toy-model:latest','size':size_gb*1024**3,'digest':f'digest-{size_gb}'}]}
+            elif handler.path=='/api/show':
+                payload={'details':{'format':'gguf'}}
+            elif handler.path=='/api/chat':
+                payload={'message':{'role':'assistant','content':'READY'},'done':True,
+                         'prompt_eval_count':1,'eval_count':1}
+            else:
+                handler.send_error(404)
+                return
+            body=json.dumps(payload).encode()
+            handler.send_response(200)
+            handler.send_header('Content-Type','application/json')
+            handler.send_header('Content-Length',str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+        return respond
+
+    real_run=runner.subprocess.run
+    def run_process(argv, **kwargs):
+        if argv==['sysctl','-n','hw.memsize']:
+            return types.SimpleNamespace(stdout=str(48*1024**3))
+        return real_run(argv, **kwargs)
+    monkeypatch.setattr(runner.subprocess,'run',run_process)
+    monkeypatch.setattr(runner,'LoggingProxy',LoggingProxy)
+    monkeypatch.setattr(runner,'PROXY_PORT',free_port())
+    monkeypatch.setattr(runner,'MEMORY_POLL_INTERVAL_S',0.01)
+    script=write_script(rig.tmp_path,'memory_route.py','''
+import json,os,urllib.request
+request=urllib.request.Request(os.environ['EVAL_TEST_URL']+'/api/chat',
+    json.dumps({'model':'toy-model:latest','messages':[],'stream':False}).encode(),
+    {'Content-Type':'application/json'})
+with urllib.request.urlopen(request,timeout=5) as response:
+    assert json.load(response)['message']['content']=='READY'
+open('output.txt','w').write('READY')
+''')
+    adapter=fake_adapter(script)
+    command=adapter.command
+    def routed_command(prompt, entry, url):
+        argv,env=command(prompt,entry,url)
+        env['EVAL_TEST_URL']=url
+        return argv,env
+    adapter.command=routed_command
+    rig.adapters['fake-memory']=adapter
+    with stub_upstream(responder(2,0,True)) as (default_port,default_seen), \
+         stub_upstream(responder(17,30,resident)) as (custom_port,custom_seen):
+        monkeypatch.setattr(runner,'PROXY_UPSTREAM',f'http://127.0.0.1:{default_port}')
+        cloud_settings='free_tier=true\napi_key_env="EVAL_MEMORY_KEY"\n' if backend=='ollama-cloud' else ''
+        monkeypatch.setenv('EVAL_MEMORY_KEY','fake-key')
+        rig.models_toml.write_text(
+            '[default]\ntag="toy-model:latest"\nbackend="local"\n'
+            f'[custom]\ntag="toy-model:latest"\nbackend="{backend}"\n'
+            f'upstream="http://127.0.0.1:{custom_port}"\n'+cloud_settings)
+        assert runner.run(['default','custom'],['fake-memory'],'toy-pack',
+                          models_toml=rig.models_toml,tasks_dir=rig.tasks_dir,
+                          results_path=rig.results_path)==0
+        rows=resultslog.read(rig.results_path)
+        assert [row['status'] for row in rows]==['pass','pass']
+        expected_custom=17*1024 if backend=='local' and resident else None
+        assert [row['peak_memory_mb'] for row in rows]==[2*1024,expected_custom]
+        assert [row['model_digest'] for row in rows]==['digest-2','digest-17']
+        assert sum(request['path']=='/api/chat' for request in default_seen)==1
+        assert sum(request['path']=='/api/chat' for request in custom_seen)==1
+        assert any(request['path']=='/api/ps' for request in custom_seen)==(backend=='local')
+        error=capsys.readouterr().err
+        if backend=='local':
+            assert 'warning: toy-model:latest (~17.0 GB)' in error
+            assert 'pinned:latest' in error
+        else:
+            assert error==''
+
+
 # ---------------------------------------------------------------------------
 # Metered cost computation (U10) — the escape hatch, unit-tested only
 # ---------------------------------------------------------------------------

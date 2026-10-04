@@ -459,8 +459,13 @@ def run(
     commit = resultslog.suite_commit()
     digests = _digest_map(PROXY_UPSTREAM)
     proxy_url = f"http://127.0.0.1:{PROXY_PORT}"
-    _memory_preflight(PROXY_UPSTREAM, [
-        registry[m].tag for m in models if registry[m].backend == "local"])
+    local_tags_by_upstream = {}
+    for name in models:
+        entry = registry[name]
+        if entry.backend == "local":
+            local_tags_by_upstream.setdefault(entry.upstream or PROXY_UPSTREAM, []).append(entry.tag)
+    for upstream, local_tags in local_tags_by_upstream.items():
+        _memory_preflight(upstream, local_tags)
 
     cells = [
         (m, h, t, r)
@@ -537,7 +542,7 @@ def run(
                 poller = None
                 if entry.backend == "local":
                     poller = _MemoryPoller(
-                        PROXY_UPSTREAM, entry.tag, MEMORY_POLL_INTERVAL_S
+                        upstream, entry.tag, MEMORY_POLL_INTERVAL_S
                     )
                     poller.start()
                 try:

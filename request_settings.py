@@ -4,6 +4,7 @@ import json
 
 def native_request(obj, settings):
     messages = []
+    tool_names = {}
     for original in obj.get("messages", []):
         message = dict(original)
         if "reasoning_content" in message:
@@ -22,8 +23,16 @@ def native_request(obj, settings):
                 function = dict(call["function"])
                 if isinstance(function.get("arguments"), str):
                     function["arguments"] = json.loads(function["arguments"])
+                if message.get("role") == "assistant" and call.get("id"):
+                    tool_names[call["id"]] = function["name"]
                 calls.append({"function": function, **({"id": call["id"]} if "id" in call else {})})
             message["tool_calls"] = calls
+        if message.get("role") == "tool":
+            name = message.pop("name", None)
+            name = message.get("tool_name") or name or tool_names.get(message.get("tool_call_id"))
+            if not name:
+                raise ValueError("tool result has no name or preceding tool call")
+            message["tool_name"] = name
         messages.append(message)
     result = {"model": obj["model"], "messages": messages, "stream": obj.get("stream", False)}
     for key in ("tools", "format", "keep_alive"):

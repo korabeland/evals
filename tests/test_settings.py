@@ -33,6 +33,68 @@ def test_tool_arguments_are_objects_on_native_replay():
     assert translated['messages'][0]['tool_calls'][0]['function']['arguments']=={'command':'ls'}
     assert translated['messages'][0]['content']==''
     assert translated['messages'][1]['tool_call_id']=='call_0'
+    assert translated['messages'][1]['tool_name']=='bash'
+
+
+@pytest.mark.parametrize('name_fields',[{}, {'name':'explicit'}, {'tool_name':'native'}])
+def test_tool_replay_names_follow_preceding_invocations(name_fields):
+    messages=[
+        {'role':'assistant','content':None,'tool_calls':[
+            {'id':'call_0','function':{'name':'bash','arguments':'{}'}},
+            {'id':'call_1','function':{'name':'read','arguments':'{}'}}]},
+        {'role':'tool','tool_call_id':'call_1','content':[{'type':'text','text':'file contents'}]},
+        {'role':'tool','tool_call_id':'call_0','content':''},
+        {'role':'assistant','content':None,'tool_calls':[
+            {'id':'call_0','function':{'name':'write','arguments':'{}'}}]},
+        {'role':'tool','tool_call_id':'call_0','content':'written',**name_fields},
+    ]
+    obj={'model':'m','messages':messages}
+    before=json.loads(json.dumps(obj))
+    translated=native_request(obj,{})['messages']
+    assert [message['tool_name'] for message in translated if message['role']=='tool']==[
+        'read','bash',name_fields.get('tool_name') or name_fields.get('name') or 'write']
+    assert translated[1]['content']=='file contents'
+    assert all('name' not in message for message in translated if message['role']=='tool')
+    assert obj==before
+
+
+@pytest.mark.parametrize('name_fields',[
+    {'name':'bash'}, {'tool_name':'bash'}, {'tool_name':'bash','name':'other'},
+])
+def test_tool_replay_accepts_explicit_names_without_invocations(name_fields):
+    translated=native_request({'model':'m','messages':[
+        {'role':'tool','content':'out',**name_fields}]},{})
+    assert translated['messages']==[{'role':'tool','tool_name':'bash','content':'out'}]
+
+
+@pytest.mark.parametrize('history',[
+    [],
+    [{'role':'assistant','content':'','tool_calls':[
+        {'id':'other','function':{'name':'bash','arguments':'{}'}}]}],
+])
+def test_tool_replay_rejects_missing_or_future_invocations(history):
+    obj={'model':'m','messages':[*history,
+        {'role':'tool','tool_call_id':'call_0','content':'out'},
+        {'role':'assistant','content':'','tool_calls':[
+            {'id':'call_0','function':{'name':'bash','arguments':'{}'}}]}]}
+    with pytest.raises(ValueError,match='tool result has no name or preceding tool call'):
+        native_request(obj,{})
+
+
+def test_tool_replay_rejects_unresolved_names_before_upstream():
+    from test_proxy import content_length_responder
+    with stub_upstream(content_length_responder(b'{}')) as (port,received):
+        proxy=LoggingProxy(f'http://127.0.0.1:{port}',free_port())
+        proxy.request_settings={'temperature':0.2}
+        proxy.start()
+        try:
+            obj={'model':'m','messages':[{'role':'tool','tool_call_id':'unknown','content':'out'}]}
+            status,body=call(proxy,path='/v1/chat/completions',body=json.dumps(obj).encode())
+            assert status==400
+            assert json.loads(body)['error']['message']=='tool result has no name or preceding tool call'
+            assert received==[] and proxy.applied_settings==set()
+        finally:
+            proxy.stop()
 
 
 @pytest.mark.parametrize('stream', [False, True])
@@ -70,7 +132,7 @@ def test_openai_thinking_survives_tool_response_replay(stream):
             assert replay[-2]['thinking'] == 'plan'
             assert 'reasoning_content' not in replay[-2]
             assert replay[-2]['tool_calls'][0]['function']['arguments'] == {'command': 'pwd'}
-            assert replay[-1] == {'role': 'tool', 'tool_call_id': tool_id, 'content': '/workspace'}
+            assert replay[-1] == {'role': 'tool', 'tool_call_id': tool_id, 'tool_name': 'bash', 'content': '/workspace'}
         finally:
             proxy.stop()
 

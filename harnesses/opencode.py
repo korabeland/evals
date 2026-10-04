@@ -1,5 +1,6 @@
 """OpenCode's noninteractive JSON adapter, isolated from personal configuration."""
 import functools
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,16 @@ from harnesses import run_version_command
 
 BINARY = "/opt/homebrew/bin/opencode"
 RUNTIME = Path(__file__).resolve().parent.parent / ".runtime" / "opencode"
+
+
+def _model_config(entry):
+    return {"name": entry.tag,
+            "limit": {"context": entry.context_length or 32768, "output": 8192}}
+
+
+def condition(entry):
+    digest = hashlib.sha256(json.dumps(_model_config(entry), sort_keys=True).encode()).hexdigest()[:16]
+    return f"opencode-settings={digest};protocol=3"
 
 
 def command(prompt_text, model_entry, proxy_url):
@@ -20,8 +31,7 @@ def command(prompt_text, model_entry, proxy_url):
         "provider": {"eval-proxy": {
             "npm": "@ai-sdk/openai-compatible", "name": "Eval proxy",
             "options": {"baseURL": proxy_url.rstrip("/") + "/v1", "apiKey": "ollama"},
-            "models": {model_entry.tag: {"name": model_entry.tag,
-                       "limit": {"context": model_entry.context_length or 32768, "output": 8192}}}
+            "models": {model_entry.tag: _model_config(model_entry)}
         }}
     })
     env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"

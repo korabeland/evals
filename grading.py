@@ -44,8 +44,8 @@ class Task:
     artifacts: list[str]
     timeout_s: int
     seed_paths: list[Path]
+    path: Path
     agent_timeout_s: int = 600
-    path: Path = Path(".")  # the task directory - where grade.py and task.toml live
 
 
 @dataclass

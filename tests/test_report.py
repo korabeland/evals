@@ -526,9 +526,26 @@ def test_every_scheduled_task_in_tier_requires_five_scored_attempts(tmp_path, ti
     assert json.loads(_run_report(log, fmt='json'))['close_call'] is None
 
 
-def test_historical_rows_without_schedule_do_not_prove_complete_repetitions(tmp_path):
+@pytest.mark.parametrize("version", ["1", "2"])
+def test_historical_incomplete_sweep_still_requires_repetitions(tmp_path, version):
     log = tmp_path / 'rows.csv'
     for harness in ['pi', 'opencode']:
         for rep in range(5):
-            resultslog.append(log, _row(harness=harness, repetition_index=rep))
+            resultslog.append(log, _row(harness=harness, task_pack_version=version, repetition_index=rep))
     assert json.loads(_run_report(log, fmt='json'))['close_call'] is not None
+
+
+@pytest.mark.parametrize("version", ["1", "2", "unknown"])
+@pytest.mark.parametrize("missing", [None, "absent", "error-only"])
+def test_known_smoke_versions_count_complete_historical_repetitions(tmp_path, version, missing):
+    log = tmp_path / "rows.csv"
+    for harness in ["pi", "opencode"]:
+        for task in T0_SCHEDULE:
+            if task == "write_tests" and missing == "absent":
+                continue
+            for rep in range(5):
+                status = "error" if task == "write_tests" and missing == "error-only" else "pass"
+                resultslog.append(log, _row(harness=harness, task_pack_version=version,
+                                            task=task, repetition_index=rep, status=status))
+    notice = json.loads(_run_report(log, fmt="json"))["close_call"]
+    assert (notice is None) == (version != "unknown" and missing is None)

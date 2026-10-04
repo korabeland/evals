@@ -568,7 +568,10 @@ def run(
                 row["cost_usd"] = _compute_cost(
                     entry, row.get("prompt_tokens"), row.get("completion_tokens"))
 
-                if outcome == "timeout":
+                if (snap.get("upstream_error") and not snap.get("calls")
+                        and not snap.get("model_responses")):
+                    verdict = Verdict("error", snap["upstream_error"])
+                elif outcome == "timeout":
                     verdict = Verdict("fail", "timeout")
                 elif outcome == "crash":
                     verdict = Verdict("fail", "crash")
@@ -584,9 +587,6 @@ def run(
                 if kept is not None:
                     notes_parts.append(str(kept))
                 if snap.get("errored_calls"):
-                    # Upstream errors the proxy saw don't fail a row on their
-                    # own (the grade already decided that), but they belong in
-                    # the post-mortem trail.
                     notes_parts.append(
                         f"proxy: {snap['errored_calls']} call(s) errored"
                     )

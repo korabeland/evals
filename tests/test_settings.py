@@ -230,7 +230,7 @@ def test_cloud_reasoning_uses_provider_contract(provider, level, reasoning):
             proxy.stop()
 
 
-@pytest.mark.parametrize('path', ['/api/chat', '/api/generate', '/v1/chat/completions'])
+@pytest.mark.parametrize('path', ['/api/chat', '/api/generate', '/v1/chat/completions', '/v1/messages'])
 @pytest.mark.parametrize('requested,values,expected', [
     ('off', [False, True], False), ('none', [False, True], False),
     ('medium', [False, True], True), ('high', ['low', 'medium', 'high'], 'high'),
@@ -251,6 +251,13 @@ def test_cloud_settings_resolve_before_either_ollama_transport(monkeypatch, path
             if path.startswith('/api/'):
                 valid = ('think' not in obj if expected is None else
                          obj.get('think') == expected and type(obj.get('think')) is type(expected))
+            elif path.endswith('/messages'):
+                if expected is None:
+                    valid = 'thinking' not in obj and 'output_config' not in obj
+                elif isinstance(expected, bool):
+                    valid = obj.get('thinking') == {'type': 'enabled' if expected else 'disabled'}
+                else:
+                    valid = 'thinking' not in obj and obj.get('output_config') == {'effort': expected}
             else:
                 valid = ('reasoning' not in obj if expected is None else
                          obj.get('reasoning') == {'effort': 'none' if expected is False else 'medium' if expected is True else expected})
@@ -280,7 +287,11 @@ def test_cloud_settings_resolve_before_either_ollama_transport(monkeypatch, path
         proxy.request_settings = settings
         proxy.start()
         try:
-            status, _ = call(proxy, path=path, body=b'{"model":"m","messages":[],"prompt":"hello"}')
+            request = {'model': 'm', 'messages': [], 'prompt': 'hello'}
+            if path.endswith('/messages') and expected is not None:
+                request['thinking'] = {'type': 'disabled' if expected is True else 'enabled'}
+                request['output_config'] = {'effort': 'low'}
+            status, _ = call(proxy, path=path, body=json.dumps(request).encode())
             assert status == 200
             sent = json.loads(received[-1]['body'])
             assert received[-1]['headers']['Authorization'] == 'Bearer test-secret'
@@ -291,11 +302,39 @@ def test_cloud_settings_resolve_before_either_ollama_transport(monkeypatch, path
                 else:
                     assert sent['think'] == expected
                     assert type(sent['think']) is type(expected)
+            elif path.endswith('/messages'):
+                if expected is None:
+                    assert 'thinking' not in sent and 'output_config' not in sent
+                elif isinstance(expected, bool):
+                    assert sent['thinking'] == {'type': 'enabled' if expected else 'disabled'}
+                else:
+                    assert 'thinking' not in sent
+                    assert sent['output_config'] == {'effort': expected}
             elif expected is None:
                 assert 'reasoning' not in sent
             else:
                 assert sent['reasoning'] == {'effort': 'none' if expected is False else 'medium' if expected is True else expected}
             assert proxy.applied_settings == {'temperature', *({'thinking'} if expected is not None else set())}
+        finally:
+            proxy.stop()
+
+
+def test_cloud_anthropic_rejected_settings_remain_unapplied():
+    def rejected(handler):
+        handler.send_response(400)
+        handler.send_header('Content-Length', '0')
+        handler.end_headers()
+    with stub_upstream(rejected) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.native_settings = False
+        proxy.reasoning_provider = 'ollama-cloud'
+        proxy.request_settings = {'temperature': 0.2, 'thinking': False}
+        proxy.start()
+        try:
+            assert call(proxy, path='/v1/messages', body=b'{"model":"m","messages":[]}')[0] == 400
+            assert received[0]['path'] == '/v1/messages'
+            assert json.loads(received[0]['body'])['thinking'] == {'type': 'disabled'}
+            assert proxy.applied_settings == set()
         finally:
             proxy.stop()
 

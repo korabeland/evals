@@ -12,6 +12,7 @@ import math
 import re
 import json
 import sys
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 from typing import IO
@@ -145,7 +146,12 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     seconds_per_pass = sum(walls)/passes if passes and all(w is not None for w in walls) else None
     parameters = _run_parameters(rows_in_cell[0])
     schedule = parameters.get("agent_timeouts") or {}
-    counts = {task: 0 for task in schedule
+    expected_tasks = schedule
+    if (not schedule and rows_in_cell[0].get("task_pack") == "coding-python"
+            and rows_in_cell[0].get("task_pack_version") in ("1", "2")):
+        expected_tasks = [tomllib.loads(manifest.read_text())["id"] for manifest in
+                          (Path(__file__).parent / "tasks" / "coding_python").glob("*/task.toml")]
+    counts = {task: 0 for task in expected_tasks
               if tier_for({**rows_in_cell[0], "task": task}) == tier_for(rows_in_cell[0])}
     counts.update({r.get("task"): 0 for r in rows_in_cell})
     for r in valid:
@@ -162,7 +168,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "measurement": measurement,
         "interval": interval,
         "seconds_per_pass": seconds_per_pass,
-        "min_reps": min(counts.values(), default=0) if schedule else 0,
+        "min_reps": min(counts.values(), default=0) if expected_tasks else 0,
         "model_tag": model_tag,
         "harness": harness,
         "is_local": is_local,

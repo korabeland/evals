@@ -13,7 +13,7 @@ import time
 import pytest
 
 from config import ConfigError
-from grading import Verdict, grade, load_task
+from grading import Task, Verdict, grade, load_task
 
 
 def _write_toy_task(tmp_path, name, grade_py_body, timeout_s=5):
@@ -48,6 +48,12 @@ def test_load_task_parses_manifest(tmp_path):
     assert task.artifacts == ["dummy.txt"]
     assert task.timeout_s == 5
     assert task.seed_paths == []
+    assert task.path == task_dir
+
+
+def test_task_requires_an_explicit_grader_directory():
+    with pytest.raises(TypeError, match="path"):
+        Task(id="toy", prompt_text="", artifacts=[], timeout_s=5, seed_paths=[])
 
 
 def test_load_task_malformed_toml_names_the_path(tmp_path):

@@ -94,9 +94,9 @@ def main() -> None:
         # A second CSV at an unrelated path defeats constants and ignored arguments.
         with tempfile.TemporaryDirectory(prefix="hidden-sales-") as hidden:
             second = Path(hidden) / "different.csv"
-            second.write_text("product,quantity,unit_price\nbolt,3,2.50\nnut,7,1.00\nbolt,2,4.00\n")
+            second.write_text("product,quantity,unit_price\nbolt,3,2.50\nnut,9,1.00\nbolt,2,4.00\n")
             with contextlib.redirect_stdout(sys.stderr):
-                assert abs(module.total_revenue(str(second)) - 22.5) < 0.0001
+                assert abs(module.total_revenue(str(second)) - 24.5) < 0.0001
                 assert module.top_product(str(second)) == "bolt"
         assert top == EXPECTED_TOP_PRODUCT, (
             f"top_product = {top!r}, expected {EXPECTED_TOP_PRODUCT!r}"

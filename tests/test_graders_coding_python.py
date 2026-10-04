@@ -429,6 +429,18 @@ def test_multi_step_correct_solution_passes(tmp_path, multi_step_task):
     assert verdict == Verdict("pass", "")
 
 
+def test_multi_step_largest_sale_is_not_the_aggregate_winner(tmp_path, multi_step_task):
+    (tmp_path / "sales.csv").write_text(_SEED_SALES_CSV)
+    (tmp_path / "report.txt").write_text(_REPORT_CORRECT)
+    (tmp_path / "stats.py").write_text(_STATS_CORRECT + '''
+def top_product(csv_path):
+    with open(csv_path, newline="") as stream:
+        return max(csv.DictReader(stream),
+                   key=lambda row: int(row["quantity"]) * float(row["unit_price"]))["product"]
+''')
+    assert grade(multi_step_task, tmp_path) == Verdict("fail", "wrong_answer")
+
+
 def test_multi_step_stale_report_fails(tmp_path, multi_step_task):
     # stats.py is correct, but report.txt was never regenerated from it -
     # the cross-file dependency probe.

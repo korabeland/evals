@@ -285,6 +285,80 @@ def test_post_body_and_host_forwarded_upstream():
     assert req["headers"]["Authorization"] == "Bearer t0k"
 
 
+@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions", "/v1/messages"])
+@pytest.mark.parametrize("client_name,override_name", [("authorization", "AUTHORIZATION"),
+                                                       ("AUTHORIZATION", "authorization")])
+def test_credential_override_is_case_insensitive(path, client_name, override_name):
+    response = json.dumps({"message": {"content": "ok"}, "done": True,
+                           "prompt_eval_count": 1, "eval_count": 1}).encode()
+    with stub_upstream(content_length_responder(response)) as (port, received):
+        with proxy_for(port, extra_headers={override_name: "Bearer real", "content-type": "application/json"}) as proxy:
+            proxy.request_settings = {"temperature": 0.2}
+            assert call(proxy, path=path, headers={client_name: "Bearer dummy",
+                        "aUtHoRiZaTiOn": "Bearer another-dummy", "Content-Type": "application/json"})[0] == 200
+    headers = received[0]["headers"]
+    assert [value for name, value in headers.items() if name.lower() == "authorization"] == ["Bearer real"]
+    assert [value for name, value in headers.items() if name.lower() == "content-type"] == ["application/json"]
+
+
+def test_reset_discards_outage_and_model_response_evidence():
+    from proxy import RunMetrics
+    metrics = RunMetrics()
+    generation = metrics.current_generation()
+    metrics.add_error(generation=generation, reason="upstream connection refused")
+    metrics.add_model_response(generation=generation)
+    assert metrics.snapshot()["upstream_error"] == "upstream connection refused"
+    assert metrics.snapshot()["model_responses"] == 1
+    metrics.reset()
+    metrics.add_error(generation=generation, reason="late upstream error")
+    metrics.add_model_response(generation=generation)
+    snapshot = metrics.snapshot()
+    assert snapshot["upstream_error"] is None
+    assert snapshot["model_responses"] == snapshot["errored_calls"] == 0
+
+
+@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions", "/v1/messages"])
+def test_model_response_evidence_precedes_completion(path):
+    release = threading.Event()
+    started = threading.Event()
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/x-ndjson")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        assert release.wait(timeout=10)
+        body = b'{"message":{"content":"ok"},"done":true,"prompt_eval_count":1,"eval_count":1}\n'
+        handler.wfile.write(b"%X\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
+        handler.wfile.flush()
+
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            proxy.request_settings = {"temperature": 0.2}
+            result = {}
+            def client():
+                conn = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=10)
+                try:
+                    conn.request("POST", path, body=b'{"model":"m","messages":[],"stream":true}')
+                    response = conn.getresponse()
+                    started.set()
+                    result["body"] = response.read()
+                finally:
+                    conn.close()
+            thread = threading.Thread(target=client, daemon=True)
+            thread.start()
+            try:
+                assert started.wait(timeout=5)
+                snapshot = proxy.metrics.snapshot()
+                assert snapshot["model_responses"] == 1
+                assert snapshot["calls"] == 0
+            finally:
+                release.set()
+                thread.join(timeout=10)
+            assert not thread.is_alive()
+            assert result["body"]
+            assert proxy.metrics.snapshot()["calls"] == 1
+
+
 # ---------------------------------------------------------------------------
 # 7. TTFB recorded: upstream stalls 150ms before the first body byte
 # ---------------------------------------------------------------------------

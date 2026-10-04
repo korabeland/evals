@@ -81,6 +81,8 @@ class RunMetrics:
         self.wall_time_s = 0.0  # sum of per-call durations
         self.first_token_latencies = []  # per-call TTFB, seconds
         self.errored_calls = 0
+        self.model_responses = 0
+        self.upstream_error = None
 
     def reset(self):
         with self._lock:
@@ -103,11 +105,19 @@ class RunMetrics:
             if ttfb_s is not None:  # None only if the body was empty
                 self.first_token_latencies.append(ttfb_s)
 
-    def add_error(self, generation=None):
+    def add_model_response(self, generation=None):
+        with self._lock:
+            if generation is not None and generation != self.generation:
+                return
+            self.model_responses += 1
+
+    def add_error(self, generation=None, reason=None):
         with self._lock:
             if generation is not None and generation != self.generation:
                 return  # stale error from before a reset() — not this run's
             self.errored_calls += 1
+            if reason:
+                self.upstream_error = reason
 
     def snapshot(self):
         """Plain-dict copy of the current sums (list copied, not aliased)."""
@@ -119,6 +129,8 @@ class RunMetrics:
                 "wall_time_s": self.wall_time_s,
                 "first_token_latencies": list(self.first_token_latencies),
                 "errored_calls": self.errored_calls,
+                "model_responses": self.model_responses,
+                "upstream_error": self.upstream_error,
             }
 
 
@@ -259,17 +271,23 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         gen = proxy.metrics.current_generation()
         start = time.monotonic()
         try:
-            conn.request("POST", proxy.path_prefix + "/api/chat", json.dumps(native),
-                         {"Content-Type": "application/json", **proxy.extra_headers})
-            resp = conn.getresponse()
+            try:
+                conn.request("POST", proxy.path_prefix + "/api/chat", json.dumps(native),
+                             {"Content-Type": "application/json", **proxy.extra_headers})
+                resp = conn.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
+                self._send_502()
+                return
             if resp.status != 200:
+                proxy.metrics.add_error(generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}")
                 payload = resp.read()
-                proxy.metrics.add_error(generation=gen)
                 self.send_response(resp.status)
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
                 return
+            proxy.metrics.add_model_response(generation=gen)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream" if native["stream"] else "application/json")
             self.send_header("Transfer-Encoding", "chunked")
@@ -373,6 +391,14 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 if proxy.request_settings.get("temperature") is not None:
                     obj["temperature"] = proxy.request_settings["temperature"]
                     applied.add("temperature")
+                level = proxy.request_settings.get("thinking")
+                if level is not None and proxy.reasoning_provider in ("ollama", "ollama-cloud"):
+                    if isinstance(level, bool):
+                        obj["thinking"] = {"type": "enabled" if level else "disabled"}
+                    else:
+                        obj.pop("thinking", None)
+                        obj.setdefault("output_config", {})["effort"] = level
+                    applied.add("thinking")
             body = json.dumps(obj).encode()
         body = _ensure_v1_usage(self.path, self.command, body)
 
@@ -384,7 +410,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         up_headers = {}
         for name, value in self.headers.items():
             if name.lower() not in _HOP_BY_HOP:
-                up_headers[name] = value
+                up_headers[name.title()] = value
         up_headers["Host"] = proxy.host_header
         up_headers["Content-Length"] = str(len(body))
         up_headers.update(proxy.extra_headers)
@@ -416,19 +442,24 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                              body=body or None, headers=up_headers)
                 resp = conn.getresponse()
                 break
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as exc:
                 conn.close()
                 self._upstream_conn = None
                 if attempt == 2:
                     # Upstream genuinely unreachable (refused, DNS, reset
                     # before headers). Tell the harness plainly; the handler
                     # thread survives and the next request starts fresh.
-                    proxy.metrics.add_error(generation=gen)
+                    proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
                     self._send_502()
                     return
 
         if resp.status == 200:
             proxy.applied_settings.update(applied)
+            if self.command == "POST" and (self.path in ("/api/chat", "/api/generate")
+                    or self.path.endswith(("/completions", "/messages"))):
+                proxy.metrics.add_model_response(generation=gen)
+        elif resp.status >= 400:
+            proxy.metrics.add_error(generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}")
 
         # ---- response side (the load-bearing part) ------------------------
         # Bodiless responses first: HEAD replies and 204/304/1xx statuses
@@ -509,7 +540,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # or /v1/models probe is not a model call and must not dilute the
         # calls/wall-time sums ("record nothing").
         usage = _extract_usage(tee)  # bytearray decodes directly; no copy
-        if usage is not None:
+        if usage is not None and resp.status == 200:
             proxy.metrics.add_call(usage[0], usage[1], wall, ttfb,
                                    generation=gen)
 
@@ -586,7 +617,7 @@ class LoggingProxy:
         self._connection_class = (http.client.HTTPSConnection
                                   if parts.scheme == "https"
                                   else http.client.HTTPConnection)
-        self.extra_headers = dict(extra_headers or {})
+        self.extra_headers = {name.title(): value for name, value in (extra_headers or {}).items()}
         self.request_settings = {}
         self.applied_settings = set()
         self.native_settings = True

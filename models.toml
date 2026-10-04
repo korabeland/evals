@@ -61,6 +61,26 @@ context_length = 32768
 temperature = 0.7
 thinking = "medium"
 
+["ornith-1.5-9b"]        # GGUF Q4_K_M, 9.0B — boolean thinking
+tag = "ornith-1.5:9b"
+backend = "local"
+context_length = 32768
+temperature = 0.7
+thinking = "medium"
+
+["qwen3.5-9b-mtp"]       # MLX safetensors nvfp4, 9.7B — boolean thinking
+tag = "qwen3.5:9b-mtp-nvfp4"
+backend = "local"
+temperature = 0.7
+thinking = "medium"
+
+["lfm2.5-8b"]            # GGUF Q4_K_M, 8.5B — boolean thinking
+tag = "lfm2.5:8b"
+backend = "local"
+context_length = 32768
+temperature = 0.7
+thinking = "medium"
+
 # Historical reference model. Cloud usage is credit-metered; this entry is
 # not authorized for new runs until free eligibility is declared explicitly. The signed-in local daemon proxies :cloud tags to
 # ollama.com itself — same localhost pipe, same proxy, same metrics; only

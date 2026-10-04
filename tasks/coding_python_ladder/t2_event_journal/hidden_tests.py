@@ -36,6 +36,27 @@ with tempfile.TemporaryDirectory() as temp:
     r=subprocess.run([sys.executable,'-m','app.cli',str(p)],capture_output=True,text=True)
     assert r.returncode==0 and json.loads(r.stdout)=={'n':2,'a':1,'b':2}
     valid=p.read_bytes();DiskJournal(p).read();assert p.read_bytes()==valid
+    rows=[{'id':52,'event':{'key':'n','delta':2}},
+          {'id':53,'event':{'key':'a','delta':1}},
+          {'id':54,'event':{'key':'b','delta':2}}]
+    assert a.read()==b.read()==rows
+    assert a.read(52)==b.read(52)==rows[1:]
+    assert p.read_bytes()==valid
+    a.checkpoint(53);assert b.read()==rows[2:]
+    data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(53,55,rows[2:])
+    assert b.append({'key':'c','delta':3})==55
+    rows=rows[2:]+[{'id':55,'event':{'key':'c','delta':3}}]
+    b.checkpoint(52);assert a.read()==rows
+    data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(53,56,rows)
+    a.checkpoint(54);assert b.read()==rows[1:]
+    data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(54,56,rows[1:])
+    b.checkpoint(55);assert a.read()==[]
+    assert a.append({'key':'d','delta':4})==56
+    rows=[{'id':56,'event':{'key':'d','delta':4}}]
+    assert a.read()==b.read()==DiskJournal(p).read()==rows
+    data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(55,57,rows)
+    r=subprocess.run([sys.executable,'-m','app.cli',str(p)],capture_output=True,text=True)
+    assert r.returncode==0 and json.loads(r.stdout)=={'d':4}
     bad_states=[]
     for next_id in [True,0,-1,1.5,'3',None]:
         bad_states.append({'next_id':next_id,'floor':0,'events':[]})

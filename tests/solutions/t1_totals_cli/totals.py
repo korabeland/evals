@@ -18,12 +18,17 @@ def main():
     try:
         rows=list(csv.reader(io.StringIO(source),strict=True))
         if not rows or rows[0]!=['account','amount']:raise ValueError('header')
+        records=[]
+        for row in rows[1:]:
+            if len(row)!=2 or not row[0]:raise ValueError('row')
+            records.append((row[0],number(row[1])))
+        lowest=min([-2]+[value.as_tuple().exponent for _,value in records if value])
+        highest=max([0]+[value.adjusted() for _,value in records if value])
         totals={}
         with localcontext() as ctx:
-            ctx.prec=max(50,len(source)*2)
-            for row in rows[1:]:
-                if len(row)!=2 or not row[0]:raise ValueError('row')
-                totals[row[0]]=totals.get(row[0],Decimal(0))+number(row[1])
+            ctx.prec=highest-lowest+len(str(len(records)))+2
+            for account,value in records:
+                totals[account]=totals.get(account,Decimal(0))+value
             output=io.StringIO();writer=csv.writer(output,lineterminator='\n');writer.writerow(['account','total'])
             for key,value in sorted(totals.items()):
                 if minimum is None or value>=minimum:writer.writerow([key,format(value.quantize(Decimal('.01')),'f')])

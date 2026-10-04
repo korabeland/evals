@@ -76,6 +76,55 @@ def test_journal_grader_rejects_unvalidated_persisted_events(tmp_path):
     assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
 
 
+@pytest.mark.parametrize('method',['read','checkpoint'])
+def test_journal_grader_rejects_stale_instance_operations(method,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_event_journal'
+    shutil.copytree(ROOT/'tests/solutions/t2_event_journal',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/'app/disk.py'
+    path.write_text(path.read_text()+f'''
+import copy
+_save=DiskJournal._save
+_operation=DiskJournal.{method}
+def save(self,state):
+    _save(self,state)
+    self._cached_state=copy.deepcopy(state)
+def operation(self,*args,**kwargs):
+    if not hasattr(self,'_cached_state'):return _operation(self,*args,**kwargs)
+    load=self._load
+    self._load=lambda:copy.deepcopy(self._cached_state)
+    try:return _operation(self,*args,**kwargs)
+    finally:self._load=load
+DiskJournal._save=save
+DiskJournal.{method}=operation
+''')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+@pytest.mark.parametrize('minimum',[None,'0.5'])
+@pytest.mark.parametrize('amounts',[
+    ('1e200','1','-1e200'), ('-1e200','1','1e200'),
+    ('1','1e200','-1e200'), ('1','-1e200','1e200'),
+    ('1e200','-1e200','1'), ('-1e200','1e200','1'),
+])
+def test_totals_cli_keeps_small_remainders(amounts,minimum,tmp_path):
+    import subprocess,sys
+    cli=ROOT/'tests/solutions/t1_totals_cli/totals.py'
+    source=tmp_path/'input.csv'
+    source.write_text('account,amount\n'+''.join(f'cancel,{amount}\n' for amount in amounts))
+    args=['--min-total',minimum] if minimum is not None else []
+    result=subprocess.run([sys.executable,str(cli),str(source),*args],capture_output=True,text=True)
+    assert (result.returncode,result.stdout,result.stderr)==(0,'account,total\ncancel,1.00\n','')
+
+
+def test_totals_grader_rejects_precision_based_on_file_length(tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t1_totals_cli'
+    shutil.copytree(ROOT/'tests/solutions/t1_totals_cli',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/'totals.py'
+    path.write_text(path.read_text().replace('ctx.prec=highest-lowest+len(str(len(records)))+2',
+                                            'ctx.prec=max(50,len(source)*2)'))
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
 @pytest.mark.parametrize('mutation',['reserve_and_release','release','availability','quantity_as_availability'])
 def test_inventory_grader_rejects_incorrect_cli_success(mutation,tmp_path):
     task_dir=ROOT/'tasks/coding_python_ladder/t2_inventory_reservations'

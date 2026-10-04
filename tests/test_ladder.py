@@ -75,6 +75,46 @@ def test_catalog_grader_accepts_legacy_names_in_comments(tmp_path):
     assert grade(load_task(task_dir),tmp_path)==Verdict('pass',''),(tmp_path/'hidden_tests.log').read_text()
 
 
+@pytest.mark.parametrize('consumer', ['codec_dumps', 'codec_loads', 'pricing', 'cli_total', 'cli_list', 'mutable_offering'])
+def test_catalog_grader_requires_canonical_consumers_and_immutable_fields(tmp_path, consumer):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_catalog_rename'
+    shutil.copytree(ROOT/'tests/solutions/t2_catalog_rename',tmp_path,dirs_exist_ok=True)
+    if consumer == 'mutable_offering':
+        path=tmp_path/'app/offering.py'
+        path.write_text(path.read_text().replace('@dataclass(frozen=True)', '@dataclass'))
+    elif consumer == 'pricing':
+        shutil.copyfile(task_dir/'seed/app/pricing.py', tmp_path/'app/pricing.py')
+    elif consumer.startswith('codec_'):
+        path=tmp_path/'app/codec.py'
+        old,new=('list_offerings()', 'list_products()') if consumer == 'codec_dumps' else ('add_offering(', 'add_product(')
+        path.write_text(path.read_text().replace(old,new))
+    else:
+        path=tmp_path/'app/cli.py'
+        old='dumps(loads(a.catalog))' if consumer == 'cli_list' else 'basket_total(loads(a.catalog),a.names)'
+        new=('json.dumps([{\"name\":o.name,\"price_cents\":o.price_cents} for o in loads(a.catalog).list_products()])'
+             if consumer == 'cli_list' else 'sum(loads(a.catalog).get_product(name).price_cents for name in a.names)')
+        path.write_text('import json\n'+path.read_text().replace(old,new))
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+@pytest.mark.parametrize('command', ['add', 'list', 'remove'])
+def test_inventory_grader_requires_legacy_cli_commands(tmp_path, command):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_inventory_reservations'
+    shutil.copytree(ROOT/'tests/solutions/t2_inventory_reservations',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/'app/cli.py'
+    path.write_text(path.read_text().replace(f'sub.add_parser("{command}")', 'argparse.ArgumentParser()'))
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+def test_inventory_grader_requires_legacy_error_behavior(tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_inventory_reservations'
+    shutil.copytree(ROOT/'tests/solutions/t2_inventory_reservations',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/'app/cli.py'
+    path.write_text(path.read_text().replace('if a.command=="add":inv.add(a.sku,a.quantity)',
+        'if a.command=="add":\n        try:inv.add(a.sku,a.quantity)\n        except ValueError:sys.exit(4)'))
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
 @pytest.mark.parametrize('task_dir',TASKS,ids=lambda p:p.name)
 @pytest.mark.parametrize('exit_call',['sys.exit(0)','os._exit(0)'])
 def test_ladder_graders_reject_import_time_successful_exit(task_dir,exit_call,tmp_path):

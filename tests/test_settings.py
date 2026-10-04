@@ -35,6 +35,46 @@ def test_tool_arguments_are_objects_on_native_replay():
     assert translated['messages'][1]['tool_call_id']=='call_0'
 
 
+@pytest.mark.parametrize('stream', [False, True])
+def test_openai_thinking_survives_tool_response_replay(stream):
+    from test_proxy import chunked_responder, content_length_responder
+    answer = {'message': {'thinking': 'plan', 'content': '', 'tool_calls': [
+        {'function': {'name': 'bash', 'arguments': {'command': 'pwd'}}}]},
+        'done': True, 'prompt_eval_count': 3, 'eval_count': 2}
+    pieces = [{'message': {'thinking': 'pl'}, 'done': False},
+              {'message': {'thinking': 'an', 'tool_calls': answer['message']['tool_calls']}, 'done': False},
+              dict(answer, message={})]
+    responder = (chunked_responder([(json.dumps(item)+'\n').encode() for item in pieces]) if stream
+                 else content_length_responder(json.dumps(answer).encode()))
+    with stub_upstream(responder) as (port, received):
+        proxy = LoggingProxy(f'http://127.0.0.1:{port}', free_port())
+        proxy.request_settings = {'temperature': 0.2, 'thinking': True}
+        proxy.start()
+        try:
+            request = {'model': 'm', 'stream': stream, 'messages': [{'role': 'user', 'content': 'work'}]}
+            status, body = call(proxy, path='/v1/chat/completions', body=json.dumps(request).encode())
+            assert status == 200
+            if stream:
+                deltas = [json.loads(line[6:])['choices'][0]['delta'] for line in body.decode().splitlines()
+                          if line.startswith('data: {')]
+                message = {'role': 'assistant', 'content': '',
+                           'reasoning_content': ''.join(delta.get('reasoning_content', '') for delta in deltas),
+                           'tool_calls': [call for delta in deltas for call in delta.get('tool_calls', [])]}
+            else:
+                message = json.loads(body)['choices'][0]['message']
+            assert message['reasoning_content'] == 'plan'
+            tool_id = message['tool_calls'][0]['id']
+            request['messages'] += [message, {'role': 'tool', 'tool_call_id': tool_id, 'content': '/workspace'}]
+            assert call(proxy, path='/v1/chat/completions', body=json.dumps(request).encode())[0] == 200
+            replay = json.loads(received[-1]['body'])['messages']
+            assert replay[-2]['thinking'] == 'plan'
+            assert 'reasoning_content' not in replay[-2]
+            assert replay[-2]['tool_calls'][0]['function']['arguments'] == {'command': 'pwd'}
+            assert replay[-1] == {'role': 'tool', 'tool_call_id': tool_id, 'content': '/workspace'}
+        finally:
+            proxy.stop()
+
+
 def test_untouched_history_versions_and_tiers_never_pool():
     import report
     rows=[{'model_tag':'m','harness':'pi','task_pack':'coding-python','task_pack_version':str(v),'task':'create_file','status':status,'wall_time_s':10} for v,status in [(1,'pass'),(2,'fail')]]
@@ -255,7 +295,8 @@ def test_cloud_settings_resolve_before_either_ollama_transport(monkeypatch, path
                 if expected is None:
                     valid = 'thinking' not in obj and 'output_config' not in obj
                 elif isinstance(expected, bool):
-                    valid = obj.get('thinking') == {'type': 'enabled' if expected else 'disabled'}
+                    valid = obj.get('thinking') == ({'type': 'enabled', 'budget_tokens': 1024}
+                                                   if expected else {'type': 'disabled'})
                 else:
                     valid = 'thinking' not in obj and obj.get('output_config') == {'effort': expected}
             else:
@@ -306,7 +347,8 @@ def test_cloud_settings_resolve_before_either_ollama_transport(monkeypatch, path
                 if expected is None:
                     assert 'thinking' not in sent and 'output_config' not in sent
                 elif isinstance(expected, bool):
-                    assert sent['thinking'] == {'type': 'enabled' if expected else 'disabled'}
+                    assert sent['thinking'] == ({'type': 'enabled', 'budget_tokens': 1024}
+                                                if expected else {'type': 'disabled'})
                 else:
                     assert 'thinking' not in sent
                     assert sent['output_config'] == {'effort': expected}

@@ -779,18 +779,21 @@ def test_accepted_model_response_preserves_scored_outcome(rig, monkeypatch, outc
 
 
 @pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions", "/v1/messages"])
-@pytest.mark.parametrize("failure", ["refused", "503"])
-def test_retrying_upstream_outage_at_agent_cap_is_not_scored(rig, monkeypatch, path, failure):
+@pytest.mark.parametrize("failure,stream", [("refused", False), ("503", False),
+                                           ("header-disconnect", False), ("header-disconnect", True)])
+def test_retrying_upstream_outage_at_agent_cap_is_not_scored(rig, monkeypatch, path, failure, stream):
     import contextlib
     from proxy import LoggingProxy
     from test_proxy import free_port, stub_upstream
 
     def unavailable(handler):
-        handler.send_response(503)
-        handler.send_header("Content-Length", "0")
+        handler.send_response(200 if failure == "header-disconnect" else 503)
+        handler.send_header("Content-Length", "100" if failure == "header-disconnect" else "0")
         handler.end_headers()
+        if failure == "header-disconnect":
+            handler.close_connection = True
 
-    upstream = stub_upstream(unavailable) if failure == "503" else contextlib.nullcontext((free_port(), []))
+    upstream = contextlib.nullcontext((free_port(), [])) if failure == "refused" else stub_upstream(unavailable)
     with upstream as (port, received):
         monkeypatch.setattr(runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{port}")
         monkeypatch.setattr(runner, "PROXY_PORT", free_port())
@@ -803,7 +806,7 @@ import json, os, time, urllib.request
 while True:
     try:
         request = urllib.request.Request(os.environ["EVAL_TEST_URL"],
-                    json.dumps({"model": "m", "messages": []}).encode(),
+                    json.dumps({"model": "m", "messages": [], "stream": os.environ["EVAL_TEST_STREAM"] == "true"}).encode(),
                     {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=0.2) as response:
             response.read()
@@ -815,6 +818,7 @@ while True:
         def command(prompt, entry, url):
             argv, env = original(prompt, entry, url)
             env["EVAL_TEST_URL"] = url + path
+            env["EVAL_TEST_STREAM"] = str(stream).lower()
             return argv, env
         adapter.command = command
         rig.adapters["retrying"] = adapter
@@ -822,7 +826,9 @@ while True:
                           tasks_dir=rig.tasks_dir, results_path=rig.results_path, agent_cap_s=1) == 0
     row = resultslog.read(rig.results_path)[0]
     assert row["status"] == "error"
-    assert ("upstream HTTP 503" if failure == "503" else "upstream connection failed") in row["failure_reason"]
+    reason = {"503": "upstream HTTP 503", "refused": "upstream connection failed",
+              "header-disconnect": "upstream response failed"}[failure]
+    assert reason in row["failure_reason"]
     assert row["completion_tokens"] is None
     if failure == "503":
         assert len([request for request in received if request["method"] == "POST"]) > 1

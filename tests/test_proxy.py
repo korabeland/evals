@@ -317,17 +317,23 @@ def test_reset_discards_outage_and_model_response_evidence():
     assert snapshot["model_responses"] == snapshot["errored_calls"] == 0
 
 
-@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions", "/v1/messages"])
+@pytest.mark.parametrize("path", ["/api/chat", "/api/generate", "/v1/chat/completions", "/v1/messages"])
 def test_model_response_evidence_precedes_completion(path):
     release = threading.Event()
+    release_output = threading.Event()
     started = threading.Event()
     def responder(handler):
         handler.send_response(200)
         handler.send_header("Content-Type", "application/x-ndjson")
         handler.send_header("Transfer-Encoding", "chunked")
         handler.end_headers()
+        assert release_output.wait(timeout=10)
+        first = (b'{"response":"ok","done":false}\n' if path == '/api/generate' else
+                 b'{"message":{"content":"ok"},"done":false}\n')
+        handler.wfile.write(b"%X\r\n" % len(first) + first + b"\r\n")
+        handler.wfile.flush()
         assert release.wait(timeout=10)
-        body = b'{"message":{"content":"ok"},"done":true,"prompt_eval_count":1,"eval_count":1}\n'
+        body = b'{"done":true,"prompt_eval_count":1,"eval_count":1}\n'
         handler.wfile.write(b"%X\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
         handler.wfile.flush()
 
@@ -348,15 +354,71 @@ def test_model_response_evidence_precedes_completion(path):
             thread.start()
             try:
                 assert started.wait(timeout=5)
+                assert proxy.metrics.snapshot()["model_responses"] == 0
+                release_output.set()
+                deadline = time.monotonic() + 5
+                while proxy.metrics.snapshot()["model_responses"] == 0 and time.monotonic() < deadline:
+                    time.sleep(0.01)
                 snapshot = proxy.metrics.snapshot()
                 assert snapshot["model_responses"] == 1
                 assert snapshot["calls"] == 0
             finally:
+                release_output.set()
                 release.set()
                 thread.join(timeout=10)
             assert not thread.is_alive()
             assert result["body"]
             assert proxy.metrics.snapshot()["calls"] == 1
+
+
+@pytest.mark.parametrize('path,control,output', [
+    ('/api/chat', b'{"message":{"role":"assistant","content":""},"done":false}\n',
+     b'{"message":{"thinking":"plan"},"done":false}\n'),
+    ('/v1/chat/completions', b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n',
+     b'data: {"choices":[{"delta":{"reasoning_content":"plan"}}]}\n\n'),
+    ('/v1/messages', b'event: message_start\ndata: {"type":"message_start","message":{"content":[]}}\n\n',
+     b'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"plan"}}\n\n'),
+])
+def test_forwarded_response_evidence_requires_model_output(path, control, output):
+    release = threading.Event()
+    control_received = threading.Event()
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header('Transfer-Encoding', 'chunked')
+        handler.end_headers()
+        handler.wfile.write(b'%X\r\n' % len(control) + control + b'\r\n')
+        handler.wfile.flush()
+        assert release.wait(timeout=10)
+        for piece in [output[:10], output[10:]]:
+            handler.wfile.write(b'%X\r\n' % len(piece) + piece + b'\r\n')
+            handler.wfile.flush()
+        handler.wfile.write(b'0\r\n\r\n')
+        handler.wfile.flush()
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            proxy.native_settings = False
+            result = {}
+            def client():
+                conn = http.client.HTTPConnection('127.0.0.1', proxy.port, timeout=10)
+                try:
+                    conn.request('POST', path, body=b'{"model":"m","messages":[]}')
+                    response = conn.getresponse()
+                    result['control'] = response.read1(len(control))
+                    control_received.set()
+                    result['output'] = response.read()
+                finally:
+                    conn.close()
+            thread = threading.Thread(target=client, daemon=True)
+            thread.start()
+            try:
+                assert control_received.wait(timeout=5)
+                assert proxy.metrics.snapshot()['model_responses'] == 0
+            finally:
+                release.set()
+                thread.join(timeout=10)
+            assert not thread.is_alive()
+            assert result['control'] + result['output'] == control + output
+            assert proxy.metrics.snapshot()['model_responses'] == 1
 
 
 # ---------------------------------------------------------------------------

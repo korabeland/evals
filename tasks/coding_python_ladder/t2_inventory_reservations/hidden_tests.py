@@ -31,6 +31,36 @@ with tempfile.TemporaryDirectory() as temp:
     data=json.loads(p.read_text());assert all(set(v)=={'quantity','reserved'} for v in data.values())
     expected={f's{i:02}':{'quantity':i+2,'reserved':0} for i in range(40)}
     assert json.loads(p.read_text())==expected
+    r=subprocess.run([sys.executable,'-m','app.cli',str(p),'add','cli','42'],capture_output=True,text=True)
+    assert (r.returncode,r.stdout,r.stderr)==(0,'','')
+    expected['cli']={'quantity':42,'reserved':0}
+    assert json.loads(p.read_text())==expected
+    r=subprocess.run([sys.executable,'-m','app.cli',str(p),'list'],capture_output=True,text=True)
+    assert (r.returncode,r.stderr)==(0,'')
+    assert json.loads(r.stdout)==[[sku,item['quantity']] for sku,item in sorted(expected.items())]
+    for args,code,message in [(('add','cli','1'),1,'ValueError: duplicate sku'),
+                              (('add','bad','-1'),1,'ValueError: invalid item'),
+                              (('remove','missing'),1,"KeyError: 'missing'"),
+                              (('add','bad','abc'),2,'invalid int value')]:
+        before=p.read_bytes()
+        r=subprocess.run([sys.executable,'-m','app.cli',str(p),*args],capture_output=True,text=True)
+        assert (r.returncode,r.stdout)==(code,'')
+        assert message in r.stderr
+        assert p.read_bytes()==before
+    r=subprocess.run([sys.executable,'-m','app.cli',str(p),'remove','cli'],capture_output=True,text=True)
+    assert (r.returncode,r.stdout,r.stderr)==(0,'','')
+    del expected['cli']
+    assert json.loads(p.read_text())==expected
+    legacy=Path(temp)/'legacy-cli.json';legacy.write_text('{"legacy":12}')
+    r=subprocess.run([sys.executable,'-m','app.cli',str(legacy),'list'],capture_output=True,text=True)
+    assert (r.returncode,r.stderr)==(0,'') and json.loads(r.stdout)==[['legacy',12]]
+    assert legacy.read_text()=='{"legacy":12}'
+    r=subprocess.run([sys.executable,'-m','app.cli',str(legacy),'add','new','0'],capture_output=True,text=True)
+    assert (r.returncode,r.stdout,r.stderr)==(0,'','')
+    assert json.loads(legacy.read_text())=={'legacy':{'quantity':12,'reserved':0},'new':{'quantity':0,'reserved':0}}
+    r=subprocess.run([sys.executable,'-m','app.cli',str(legacy),'remove','legacy'],capture_output=True,text=True)
+    assert (r.returncode,r.stdout,r.stderr)==(0,'','')
+    assert json.loads(legacy.read_text())=={'new':{'quantity':0,'reserved':0}}
     for command,reserved in [(('reserve','s00','1'),1),(('release','s00','1'),0)]:
         r=subprocess.run([sys.executable,'-m','app.cli',str(p),*command],capture_output=True,text=True)
         assert (r.returncode,r.stdout,r.stderr)==(0,'','')

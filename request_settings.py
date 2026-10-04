@@ -6,6 +6,8 @@ def native_request(obj, settings):
     messages = []
     for original in obj.get("messages", []):
         message = dict(original)
+        if "reasoning_content" in message:
+            message["thinking"] = message.pop("reasoning_content")
         content = message.get("content")
         if isinstance(content, list):
             if any(not isinstance(part, dict) or part.get("type") != "text" for part in content):
@@ -182,8 +184,6 @@ def anthropic_events(items, model):
             yield {"type": "content_block_stop", "index": index}
             index += 1
             tool_count += 1
-    if not last.get("done"):
-        raise ValueError("native response ended before completion")
     if active is not None:
         yield from stop_block()
     yield {"type": "message_delta", "delta": {

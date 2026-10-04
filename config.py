@@ -7,6 +7,7 @@ in harnesses/.
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,13 +26,15 @@ class ModelEntry:
     name: str
     tag: str
     backend: str
-    host: str | None = None
     context_length: int | None = None
     temperature: float | None = None
     thinking: str | None = None
+    upstream: str | None = None
+    api_key_env: str | None = None
+    free_tier: bool = False
     # Metered-backend price table (USD per million tokens). Only meaningful
     # when backend == "metered"; cost_usd stays blank without both prices.
-    # Subscription-flat backends (local, ollama-cloud) never set these.
+    # Local/free runs do not use a price table; paid routes are disabled.
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
 
@@ -53,6 +56,8 @@ class PackInfo:
 # adapter module in harnesses/ (see harnesses/__init__.py for the contract).
 HARNESSES: dict[str, str] = {
     "pi": "harnesses.pi",
+    "opencode": "harnesses.opencode",
+    "mini-swe-agent": "harnesses.mini_swe_agent",
     "qwen-code": "harnesses.qwen_code",
     "goose": "harnesses.goose",
     "claude-code": "harnesses.claude_code",
@@ -88,18 +93,46 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             raise ConfigError(
                 f"{path}: entry {name!r} is missing required field {e.args[0]!r}"
             ) from e
+        if not isinstance(tag, str) or not tag or backend not in {"local", "ollama-cloud", "openrouter", "metered"}:
+            raise ConfigError(f"{path}: entry {name!r} has invalid tag or backend")
+        if type(fields.get("free_tier", False)) is not bool:
+            raise ConfigError(f"{path}: entry {name!r}: free_tier must be a boolean")
+        context = fields.get("context_length")
+        if context is not None and (type(context) is not int or context <= 0):
+            raise ConfigError(f"{path}: entry {name!r}: context_length must be a positive integer")
+        temperature = fields.get("temperature")
+        if temperature is not None and (type(temperature) not in (int, float) or not math.isfinite(temperature) or not 0 <= temperature <= 2):
+            raise ConfigError(f"{path}: entry {name!r}: temperature must be finite and between 0 and 2")
+        if fields.get("thinking") is not None and not isinstance(fields["thinking"], str):
+            raise ConfigError(f"{path}: entry {name!r}: thinking must be a string")
+        if "host" in fields:
+            raise ConfigError(f"{path}: entry {name!r}: host is unsupported; use upstream")
+        for field in ("upstream", "api_key_env"):
+            if fields.get(field) is not None and (not isinstance(fields[field], str) or not fields[field]):
+                raise ConfigError(f"{path}: entry {name!r}: {field} must be a nonempty string")
         models[name] = ModelEntry(
             name=name,
             tag=tag,
             backend=backend,
-            host=fields.get("host"),
             context_length=fields.get("context_length"),
             temperature=fields.get("temperature"),
             thinking=fields.get("thinking"),
+            upstream=fields.get("upstream"),
+            api_key_env=fields.get("api_key_env"),
+            free_tier=fields.get("free_tier", False),
             input_price_per_mtok=fields.get("input_price_per_mtok"),
             output_price_per_mtok=fields.get("output_price_per_mtok"),
         )
     return models
+
+
+def validate_execution(entry: ModelEntry) -> None:
+    if entry.backend == "metered":
+        raise ConfigError(f"model {entry.name!r}: paid metered routes are disabled")
+    if entry.backend != "local" and not entry.free_tier:
+        raise ConfigError(f"model {entry.name!r}: cloud runs require free_tier=true; no paid routes enabled")
+    if entry.backend == "openrouter" and not entry.tag.endswith(":free"):
+        raise ConfigError(f"model {entry.name!r}: OpenRouter model must end in :free")
 
 
 def discover_packs(tasks_dir: str | Path) -> dict[str, PackInfo]:

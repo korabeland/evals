@@ -8,6 +8,8 @@ origin: docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md
 
 # feat: Local Model Eval Suite v1
 
+This completed plan records the original v1 build. For current execution behavior, see the [ladder guide](../ladder-build.md). Current product rules live in the [requirements document](../brainstorms/2026-07-16-local-model-eval-suite-requirements.md).
+
 ## Summary
 
 Build the eval suite as a small set of flat, plain-Python modules: a runner CLI that expands a (model × harness × task) matrix and executes runs sequentially in fresh temp-dir workspaces, a thin logging proxy in front of Ollama for harness-neutral metrics, self-contained task-packs with behavioral graders, an append-only CSV log, and an in-code report command. Delivery is a walking skeleton first — one model × Pi × the floor task, end-to-end through proxy → grader → CSV → report — then fan-out to the other harnesses, the remaining four tasks, the two direct-call benchmarks, and the Ollama Cloud backend.

@@ -10,10 +10,34 @@ through runner.run's matrix loop.
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import datetime, timezone
 
+import config
 
-def base_row(entry, run_id: str, commit: str, task: str, condition: str) -> dict:
+DEFAULT_UPSTREAM = "http://127.0.0.1:11434"
+
+
+def execution_route(entry):
+    config.validate_execution(entry)
+    if entry.backend not in {"local", "ollama-cloud"}:
+        raise config.ConfigError(f"model {entry.name!r}: direct benches require a native Ollama backend")
+    upstream = (entry.upstream or DEFAULT_UPSTREAM).rstrip("/")
+    credential_env = entry.api_key_env or (
+        "OLLAMA_API_KEY" if entry.backend == "ollama-cloud" and entry.upstream else None
+    )
+    headers = {}
+    if credential_env:
+        key = os.environ.get(credential_env)
+        if not key:
+            print(f"skip {entry.name}: missing {credential_env}")
+            return None
+        headers["Authorization"] = f"Bearer {key}"
+    return upstream, headers
+
+
+def base_row(entry, run_id: str, commit: str, task: str, condition: str, route: str) -> dict:
     """The identity/dimension columns every bench row shares.
 
     Both benches write the same base row apart from the task value, so the
@@ -36,4 +60,5 @@ def base_row(entry, run_id: str, commit: str, task: str, condition: str) -> dict
         "thinking": entry.thinking,
         "suite_commit": commit,
         "condition": condition,
+        "sampling_params": json.dumps({"route": route}, sort_keys=True),
     }

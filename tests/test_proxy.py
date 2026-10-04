@@ -285,6 +285,142 @@ def test_post_body_and_host_forwarded_upstream():
     assert req["headers"]["Authorization"] == "Bearer t0k"
 
 
+@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions", "/v1/messages"])
+@pytest.mark.parametrize("client_name,override_name", [("authorization", "AUTHORIZATION"),
+                                                       ("AUTHORIZATION", "authorization")])
+def test_credential_override_is_case_insensitive(path, client_name, override_name):
+    response = json.dumps({"message": {"content": "ok"}, "done": True,
+                           "prompt_eval_count": 1, "eval_count": 1}).encode()
+    with stub_upstream(content_length_responder(response)) as (port, received):
+        with proxy_for(port, extra_headers={override_name: "Bearer real", "content-type": "application/json"}) as proxy:
+            proxy.request_settings = {"temperature": 0.2}
+            assert call(proxy, path=path, headers={client_name: "Bearer dummy",
+                        "aUtHoRiZaTiOn": "Bearer another-dummy", "Content-Type": "application/json"})[0] == 200
+    headers = received[0]["headers"]
+    assert [value for name, value in headers.items() if name.lower() == "authorization"] == ["Bearer real"]
+    assert [value for name, value in headers.items() if name.lower() == "content-type"] == ["application/json"]
+
+
+def test_reset_discards_outage_and_model_response_evidence():
+    from proxy import RunMetrics
+    metrics = RunMetrics()
+    generation = metrics.current_generation()
+    metrics.add_error(generation=generation, reason="upstream connection refused")
+    metrics.add_model_response(generation=generation)
+    assert metrics.snapshot()["upstream_error"] == "upstream connection refused"
+    assert metrics.snapshot()["model_responses"] == 1
+    metrics.reset()
+    metrics.add_error(generation=generation, reason="late upstream error")
+    metrics.add_model_response(generation=generation)
+    snapshot = metrics.snapshot()
+    assert snapshot["upstream_error"] is None
+    assert snapshot["model_responses"] == snapshot["errored_calls"] == 0
+
+
+@pytest.mark.parametrize("path", ["/api/chat", "/api/generate", "/v1/chat/completions", "/v1/messages"])
+def test_model_response_evidence_precedes_completion(path):
+    release = threading.Event()
+    release_output = threading.Event()
+    started = threading.Event()
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/x-ndjson")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        assert release_output.wait(timeout=10)
+        first = (b'{"response":"ok","done":false}\n' if path == '/api/generate' else
+                 b'{"message":{"content":"ok"},"done":false}\n')
+        handler.wfile.write(b"%X\r\n" % len(first) + first + b"\r\n")
+        handler.wfile.flush()
+        assert release.wait(timeout=10)
+        body = b'{"done":true,"prompt_eval_count":1,"eval_count":1}\n'
+        handler.wfile.write(b"%X\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
+        handler.wfile.flush()
+
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            proxy.request_settings = {"temperature": 0.2}
+            result = {}
+            def client():
+                conn = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=10)
+                try:
+                    conn.request("POST", path, body=b'{"model":"m","messages":[],"stream":true}')
+                    response = conn.getresponse()
+                    started.set()
+                    result["body"] = response.read()
+                finally:
+                    conn.close()
+            thread = threading.Thread(target=client, daemon=True)
+            thread.start()
+            try:
+                assert started.wait(timeout=5)
+                assert proxy.metrics.snapshot()["model_responses"] == 0
+                release_output.set()
+                deadline = time.monotonic() + 5
+                while proxy.metrics.snapshot()["model_responses"] == 0 and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                snapshot = proxy.metrics.snapshot()
+                assert snapshot["model_responses"] == 1
+                assert snapshot["calls"] == 0
+            finally:
+                release_output.set()
+                release.set()
+                thread.join(timeout=10)
+            assert not thread.is_alive()
+            assert result["body"]
+            assert proxy.metrics.snapshot()["calls"] == 1
+
+
+@pytest.mark.parametrize('path,control,output', [
+    ('/api/chat', b'{"message":{"role":"assistant","content":""},"done":false}\n',
+     b'{"message":{"thinking":"plan"},"done":false}\n'),
+    ('/v1/chat/completions', b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n',
+     b'data: {"choices":[{"delta":{"reasoning_content":"plan"}}]}\n\n'),
+    ('/v1/messages', b'event: message_start\ndata: {"type":"message_start","message":{"content":[]}}\n\n',
+     b'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"plan"}}\n\n'),
+])
+def test_forwarded_response_evidence_requires_model_output(path, control, output):
+    release = threading.Event()
+    control_received = threading.Event()
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header('Transfer-Encoding', 'chunked')
+        handler.end_headers()
+        handler.wfile.write(b'%X\r\n' % len(control) + control + b'\r\n')
+        handler.wfile.flush()
+        assert release.wait(timeout=10)
+        for piece in [output[:10], output[10:]]:
+            handler.wfile.write(b'%X\r\n' % len(piece) + piece + b'\r\n')
+            handler.wfile.flush()
+        handler.wfile.write(b'0\r\n\r\n')
+        handler.wfile.flush()
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            proxy.native_settings = False
+            result = {}
+            def client():
+                conn = http.client.HTTPConnection('127.0.0.1', proxy.port, timeout=10)
+                try:
+                    conn.request('POST', path, body=b'{"model":"m","messages":[]}')
+                    response = conn.getresponse()
+                    result['control'] = response.read1(len(control))
+                    control_received.set()
+                    result['output'] = response.read()
+                finally:
+                    conn.close()
+            thread = threading.Thread(target=client, daemon=True)
+            thread.start()
+            try:
+                assert control_received.wait(timeout=5)
+                assert proxy.metrics.snapshot()['model_responses'] == 0
+            finally:
+                release.set()
+                thread.join(timeout=10)
+            assert not thread.is_alive()
+            assert result['control'] + result['output'] == control + output
+            assert proxy.metrics.snapshot()['model_responses'] == 1
+
+
 # ---------------------------------------------------------------------------
 # 7. TTFB recorded: upstream stalls 150ms before the first body byte
 # ---------------------------------------------------------------------------

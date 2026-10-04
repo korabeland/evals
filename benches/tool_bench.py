@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import urllib.error
 
+import config
 import ollamaapi
 import resultslog
-from benches import base_row
+from benches import base_row, execution_route
 
-DEFAULT_UPSTREAM = "http://127.0.0.1:11434"
 POST_TIMEOUT_S = 120.0
 
 # Five original items (not ported from the reference repo — see project
@@ -279,18 +280,27 @@ def _token_fields(resp: dict) -> dict:
     return fields
 
 
-def run(entry, results_path, upstream: str = DEFAULT_UPSTREAM) -> int:
+def run(entry, results_path) -> int:
     """Run the tool-reasoning bench for one model across TOOL_ITEMS.
 
     One row per item. A transport exception for one item becomes an error
     row for that item only; the loop still tries every remaining item.
     """
+    try:
+        route = execution_route(entry)
+    except config.ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if route is None:
+        return 0
+    upstream, headers = route
+    request_kwargs = {"headers": headers} if headers else {}
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
 
     for item in TOOL_ITEMS:
         row = base_row(entry, run_id, commit, task="tool",
-                       condition=f"item={item['id']}")
+                       condition=f"item={item['id']}", route=upstream)
         try:
             payload = {
                 "model": entry.tag,
@@ -299,7 +309,7 @@ def run(entry, results_path, upstream: str = DEFAULT_UPSTREAM) -> int:
                 "options": {"temperature": 0},
             }
             resp = ollamaapi.post_json(
-                upstream + "/api/chat", payload, timeout=POST_TIMEOUT_S
+                upstream + "/api/chat", payload, timeout=POST_TIMEOUT_S, **request_kwargs
             )
             text = resp.get("message", {}).get("content", "")
             row.update(_token_fields(resp))

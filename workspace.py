@@ -31,7 +31,10 @@ def create(task: grading.Task) -> Path:
     try:
         for seed in task.seed_paths:
             seed = Path(seed)
-            shutil.copy(seed, ws / seed.name)
+            if seed.is_dir():
+                shutil.copytree(seed, ws / seed.name)
+            else:
+                shutil.copy(seed, ws / seed.name)
     except Exception:
         # A half-seeded workspace is useless and untracked — don't leak it.
         shutil.rmtree(ws, ignore_errors=True)

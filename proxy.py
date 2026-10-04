@@ -1,8 +1,9 @@
 """Logging proxy in front of Ollama — the harness-neutral metrics tap (unit U4).
 
 Every harness is pointed at this proxy via its base-URL/host config; the proxy
-forwards each HTTP call to the real Ollama (local or cloud) untouched, and on
-the way through records token counts and timing into a run-scoped accumulator.
+routes each HTTP call to the configured upstream and records token counts
+and timing into a run-scoped accumulator. Settings and protocol translation
+are documented in docs/ladder-build.md.
 The harnesses never know it exists, so metric capture can't be broken by a
 harness changing its output format.
 
@@ -12,14 +13,17 @@ DE-CHUNKS the body as we read it. That means the bytes we hold are the decoded
 payload, not what was on the wire — so echoing the upstream's framing headers
 (Transfer-Encoding / Content-Length) over a decoded body would make the
 harness's HTTP client misparse or hang mid-run. The rule throughout this file:
-the BODY passes through byte-identical, but the FRAMING is always re-emitted
-fresh (we declare our own chunked encoding and write the chunk framing
-ourselves). Metrics come from parsing a tee'd copy after the stream ends —
-we never rewrite or even inspect the payload on the hot path.
+pass-through response bodies remain byte-identical, but their FRAMING is
+re-emitted fresh. Native bridges translate the payload into the client's
+protocol and must emit framing for that translated body, not copy the
+upstream framing. Metrics remain independent of harness output parsing.
 
 Stdlib only. Runs execute sequentially (an origin decision), so per-run
 attribution is just "reset the accumulator at run start, snapshot at run end".
 """
+
+from request_settings import (native_request, openai_response, anthropic_request,
+                              anthropic_response, anthropic_events)
 
 import errno
 import http.client
@@ -78,6 +82,8 @@ class RunMetrics:
         self.wall_time_s = 0.0  # sum of per-call durations
         self.first_token_latencies = []  # per-call TTFB, seconds
         self.errored_calls = 0
+        self.model_responses = 0
+        self.upstream_error = None
 
     def reset(self):
         with self._lock:
@@ -100,11 +106,19 @@ class RunMetrics:
             if ttfb_s is not None:  # None only if the body was empty
                 self.first_token_latencies.append(ttfb_s)
 
-    def add_error(self, generation=None):
+    def add_model_response(self, generation=None):
+        with self._lock:
+            if generation is not None and generation != self.generation:
+                return
+            self.model_responses += 1
+
+    def add_error(self, generation=None, reason=None):
         with self._lock:
             if generation is not None and generation != self.generation:
                 return  # stale error from before a reset() — not this run's
             self.errored_calls += 1
+            if reason:
+                self.upstream_error = reason
 
     def snapshot(self):
         """Plain-dict copy of the current sums (list copied, not aliased)."""
@@ -116,6 +130,8 @@ class RunMetrics:
                 "wall_time_s": self.wall_time_s,
                 "first_token_latencies": list(self.first_token_latencies),
                 "errored_calls": self.errored_calls,
+                "model_responses": self.model_responses,
+                "upstream_error": self.upstream_error,
             }
 
 
@@ -153,37 +169,18 @@ def _usage_from_obj(obj):
     return None
 
 
-def _extract_usage(body):
-    """Find token counts in a complete (tee'd) response body, or None.
-
-    Three shapes to cover:
-      (a) native NDJSON stream — one JSON object per line, the final
-          done=true line carries the counts. Last matching line wins.
-      (b) /v1 SSE stream — "data: {...}" lines, one chunk carries "usage".
-      (c) non-streaming single JSON body, either field style.
-
-    Responses with no usage anywhere (e.g. /api/tags) return None and are
-    simply not recorded. Parsing is best-effort by design: a parse miss must
-    never break the forwarding path.
-    """
+def _response_objects(body):
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError:
-        return None
+        return
 
-    # Shape (c): the whole body is one JSON document.
     try:
-        found = _usage_from_obj(json.loads(text))
-        if found is not None:
-            return found
+        yield json.loads(text)
+        return
     except json.JSONDecodeError:
         pass
 
-    # Shapes (a) and (b): scan line by line. SSE lines lose their "data:"
-    # prefix and the "[DONE]" sentinel is skipped; everything else is tried
-    # as JSON. The LAST line with counts wins (native streams repeat nothing,
-    # but "last" is the shape the final done=true summary line takes).
-    found = None
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("data:"):
@@ -191,13 +188,34 @@ def _extract_usage(body):
         if not line or line == "[DONE]":
             continue
         try:
-            obj = json.loads(line)
+            yield json.loads(line)
         except json.JSONDecodeError:
             continue
+
+
+def _extract_usage(body):
+    found = None
+    for obj in _response_objects(body):
         usage = _usage_from_obj(obj)
         if usage is not None:
             found = usage
     return found
+
+
+def _model_output_from_obj(obj):
+    if not isinstance(obj, dict) or obj.get("error") or obj.get("type") == "error":
+        return False
+    if any(isinstance(obj.get(key), str) and obj[key] for key in
+           ("response", "content", "text", "thinking", "reasoning_content", "refusal", "partial_json")):
+        return True
+    if obj.get("type") == "tool_use" and obj.get("name"):
+        return True
+    if any((call.get("function") or {}).get("name") or (call.get("function") or {}).get("arguments")
+           for call in (obj.get("tool_calls") or []) if isinstance(call, dict)):
+        return True
+    return (any(_model_output_from_obj(obj.get(key)) for key in ("message", "delta", "content_block"))
+            or any(_model_output_from_obj(part) for part in (obj.get("content") or []) if isinstance(part, dict))
+            or any(_model_output_from_obj(choice) for choice in obj.get("choices", [])))
 
 
 def _ensure_v1_usage(path, method, body):
@@ -238,6 +256,114 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     Reaches its LoggingProxy through self.server.proxy (attached in start()).
     """
 
+    def _native_chat(self, body, anthropic=False):
+        """Translate local OpenAI chat to native Ollama, including streamed tools."""
+        proxy = self.server.proxy
+        try:
+            obj = json.loads(body)
+            native = (anthropic_request if anthropic else native_request)(obj, proxy.request_settings)
+        except (ValueError, KeyError, TypeError) as exc:
+            payload = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": str(exc)}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
+        gen = proxy.metrics.current_generation()
+        start = time.monotonic()
+        upstream_error = None
+        response_recorded = False
+        try:
+            try:
+                conn.request("POST", proxy.path_prefix + "/api/chat", json.dumps(native),
+                             {"Content-Type": "application/json", **proxy.extra_headers})
+                resp = conn.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
+                self._send_502()
+                return
+            if resp.status != 200:
+                proxy.metrics.add_error(generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}")
+                payload = resp.read()
+                self.send_response(resp.status)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream" if native["stream"] else "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            def send(payload):
+                self.wfile.write(b"%X\r\n" % len(payload) + payload + b"\r\n")
+                self.wfile.flush()
+            first = None
+            last = {}
+            tool_index = 0
+            def items():
+                nonlocal first, last, upstream_error, response_recorded
+                while True:
+                    try:
+                        line = resp.readline()
+                        if not line:
+                            if not last.get("done"):
+                                raise ValueError("native response ended before completion")
+                            return
+                        item = json.loads(line)
+                        if item.get("error"):
+                            raise ValueError(item["error"])
+                    except (OSError, http.client.HTTPException, ValueError) as exc:
+                        upstream_error = f"upstream response failed: {exc}"
+                        raise
+                    first = first if first is not None else time.monotonic() - start
+                    last = item
+                    if not response_recorded and _model_output_from_obj(item):
+                        proxy.metrics.add_model_response(generation=gen)
+                        response_recorded = True
+                    yield item
+            if native["stream"] and anthropic:
+                for event in anthropic_events(items(), obj["model"]):
+                    send(b"event: " + event["type"].encode() + b"\ndata: " + json.dumps(event).encode() + b"\n\n")
+            elif native["stream"]:
+                for item in items():
+                    translated = openai_response(item, obj["model"])
+                    choice = translated["choices"][0]
+                    delta = choice.pop("message")
+                    for call in delta.get("tool_calls", []):
+                        call["index"] = tool_index
+                        call["id"] = f"call_{tool_index}"
+                        tool_index += 1
+                    choice["delta"] = delta
+                    choice["finish_reason"] = ("tool_calls" if tool_index else "length" if item.get("done_reason") == "length" else "stop") if item.get("done") else None
+                    translated["object"] = "chat.completion.chunk"
+                    if not item.get("done"):
+                        translated.pop("usage", None)
+                    send(b"data: " + json.dumps(translated).encode() + b"\n\n")
+                send(b"data: [DONE]\n\n")
+            else:
+                try:
+                    last = json.loads(resp.read())
+                    if last.get("error") or not last.get("done"):
+                        raise ValueError(last.get("error") or "native response ended before completion")
+                except (OSError, http.client.HTTPException, ValueError) as exc:
+                    upstream_error = f"upstream response failed: {exc}"
+                    raise
+                if _model_output_from_obj(last):
+                    proxy.metrics.add_model_response(generation=gen)
+                first = time.monotonic() - start
+                send(json.dumps((anthropic_response if anthropic else openai_response)(last, obj["model"])).encode())
+            proxy.applied_settings.update(k for k, v in proxy.request_settings.items() if v is not None)
+            proxy.metrics.add_call(last.get("prompt_eval_count", 0), last.get("eval_count", 0),
+                                   time.monotonic() - start, first, generation=gen)
+            self.wfile.write(b"0\r\n\r\n")
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            proxy.metrics.add_error(generation=gen, reason=upstream_error)
+            self.close_connection = True
+        finally:
+            conn.close()
+
     # Chunked transfer-encoding only exists in HTTP/1.1. Under the default
     # HTTP/1.0 the client would ignore our chunk framing and read raw framing
     # bytes as body until the connection closed.
@@ -249,13 +375,57 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _forward(self):
         proxy = self.server.proxy
+        path = urllib.parse.urlsplit(self.path).path
 
         # ---- request side -------------------------------------------------
         # Harness clients send bodies with Content-Length (never chunked),
         # so reading exactly that many bytes is the whole story.
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
-        body = _ensure_v1_usage(self.path, self.command, body)
+        if (self.command == "POST" and path.endswith("/chat/completions")
+                and proxy.request_settings and proxy.native_settings):
+            self._native_chat(body)
+            return
+        if (self.command == "POST" and path.endswith("/messages")
+                and proxy.request_settings and proxy.native_settings):
+            self._native_chat(body, anthropic=True)
+            return
+        applied = set()
+        if self.command == "POST" and body and proxy.request_settings:
+            obj = json.loads(body)
+            if path in ("/api/chat", "/api/generate"):
+                obj.setdefault("options", {})
+                for key, target in (("context_length", "num_ctx"), ("temperature", "temperature")):
+                    if proxy.request_settings.get(key) is not None:
+                        obj["options"][target] = proxy.request_settings[key]
+                        applied.add(key)
+                if proxy.request_settings.get("thinking") is not None:
+                    obj["think"] = proxy.request_settings["thinking"]
+                    applied.add("thinking")
+            elif path.endswith("/chat/completions"):
+                if proxy.request_settings.get("temperature") is not None:
+                    obj["temperature"] = proxy.request_settings["temperature"]
+                    applied.add("temperature")
+                if proxy.request_settings.get("thinking") is not None:
+                    level = proxy.request_settings["thinking"]
+                    obj["reasoning"] = ({"enabled": False} if proxy.reasoning_provider == "openrouter" else {"effort": "none"}) if level in ("off", "none", False) else {"effort": "medium" if level is True else level}
+                    applied.add("thinking")
+            elif path.endswith("/messages"):
+                if proxy.request_settings.get("temperature") is not None:
+                    obj["temperature"] = proxy.request_settings["temperature"]
+                    applied.add("temperature")
+                level = proxy.request_settings.get("thinking")
+                if level is not None and proxy.reasoning_provider in ("ollama", "ollama-cloud"):
+                    if isinstance(level, bool):
+                        obj["thinking"] = {"type": "enabled" if level else "disabled"}
+                        if level:
+                            obj["thinking"]["budget_tokens"] = 1024
+                    else:
+                        obj.pop("thinking", None)
+                        obj.setdefault("output_config", {})["effort"] = level
+                    applied.add("thinking")
+            body = json.dumps(obj).encode()
+        body = _ensure_v1_usage(path, self.command, body)
 
         # Rebuild headers for the upstream: end-to-end headers pass through,
         # hop-by-hop are dropped (see _HOP_BY_HOP), then we set our own
@@ -265,7 +435,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         up_headers = {}
         for name, value in self.headers.items():
             if name.lower() not in _HOP_BY_HOP:
-                up_headers[name] = value
+                up_headers[name.title()] = value
         up_headers["Host"] = proxy.host_header
         up_headers["Content-Length"] = str(len(body))
         up_headers.update(proxy.extra_headers)
@@ -297,16 +467,21 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                              body=body or None, headers=up_headers)
                 resp = conn.getresponse()
                 break
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as exc:
                 conn.close()
                 self._upstream_conn = None
                 if attempt == 2:
                     # Upstream genuinely unreachable (refused, DNS, reset
                     # before headers). Tell the harness plainly; the handler
                     # thread survives and the next request starts fresh.
-                    proxy.metrics.add_error(generation=gen)
+                    proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
                     self._send_502()
                     return
+
+        if resp.status == 200:
+            proxy.applied_settings.update(applied)
+        elif resp.status >= 400:
+            proxy.metrics.add_error(generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}")
 
         # ---- response side (the load-bearing part) ------------------------
         # Bodiless responses first: HEAD replies and 204/304/1xx statuses
@@ -335,6 +510,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # would see nothing until generation finished.
         tee = bytearray()  # decoded-body copy for post-stream metric parsing
         ttfb = None
+        upstream_error = None
+        response_recorded = False
+        model_request = self.command == "POST" and (path in ("/api/chat", "/api/generate")
+                        or path.endswith(("/completions", "/messages")))
         try:
             self.send_response(resp.status)
             for name, value in resp.getheaders():
@@ -350,7 +529,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 # first-8KB instead of first token. read1 returns whatever
                 # has arrived (b"" only at EOF), keeping the stream live and
                 # the TTFB ≈ TTFT approximation honest.
-                chunk = resp.read1(8192)
+                try:
+                    chunk = resp.read1(8192)
+                    if not chunk and resp.length:
+                        raise http.client.IncompleteRead(bytes(tee), resp.length)
+                except (OSError, http.client.HTTPException) as exc:
+                    upstream_error = f"upstream response failed: {exc}"
+                    raise
                 if not chunk:
                     break
                 if ttfb is None:
@@ -358,6 +543,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     # generation calls, so this approximates TTFT.
                     ttfb = time.monotonic() - start
                 tee += chunk
+                if (resp.status == 200 and model_request and not response_recorded
+                        and any(_model_output_from_obj(obj) for obj in _response_objects(tee))):
+                    proxy.metrics.add_model_response(generation=gen)
+                    response_recorded = True
                 # One wire chunk per upstream read — framed and written as a
                 # single send (wfile is unbuffered, so separate writes would
                 # be 3 syscalls per token-sized chunk).
@@ -369,7 +558,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # already be on the wire, so a 502 is impossible — count the
             # call as errored and drop this connection. The upstream
             # connection is half-read and unusable — discard it too.
-            proxy.metrics.add_error(generation=gen)
+            proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
             conn.close()
             self._upstream_conn = None
@@ -387,7 +576,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # or /v1/models probe is not a model call and must not dilute the
         # calls/wall-time sums ("record nothing").
         usage = _extract_usage(tee)  # bytearray decodes directly; no copy
-        if usage is not None:
+        if usage is not None and resp.status == 200:
             proxy.metrics.add_call(usage[0], usage[1], wall, ttfb,
                                    generation=gen)
 
@@ -464,7 +653,11 @@ class LoggingProxy:
         self._connection_class = (http.client.HTTPSConnection
                                   if parts.scheme == "https"
                                   else http.client.HTTPConnection)
-        self.extra_headers = dict(extra_headers or {})
+        self.extra_headers = {name.title(): value for name, value in (extra_headers or {}).items()}
+        self.request_settings = {}
+        self.applied_settings = set()
+        self.native_settings = True
+        self.reasoning_provider = "ollama"
         self.port = port
         self.metrics = RunMetrics()
         self._server = None

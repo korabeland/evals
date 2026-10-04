@@ -3,3 +3,5 @@ prompt = "prompt.md"
 artifacts = ["output.txt"]
 timeout_s = 180
 seeds = []
+
+agent_timeout_s = 60

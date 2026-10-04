@@ -1,0 +1,6 @@
+id = "t2_event_journal"
+prompt = "prompt.md"
+artifacts = ["app/memory.py", "app/disk.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = ["seed/app"]

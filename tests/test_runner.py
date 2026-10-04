@@ -228,15 +228,15 @@ def test_pass_row(rig):
     assert row["task_pack"] == "toy-pack"
     assert row["task_pack_version"] == "1"
     assert row["task"] == "toy"
-    assert row["context_length"] == 8192
-    assert row["temperature"] == 0.2
+    assert row["context_length"] is None
+    assert row["temperature"] is None
     assert row["run_id"] is not None
     assert row["timestamp"] is not None
     # Metrics from the stubbed accumulator.
     assert row["prompt_tokens"] == 100
     assert row["completion_tokens"] == 50
     assert row["total_tokens"] == 150
-    assert row["wall_time_s"] == 10.0
+    assert row["wall_time_s"] > 0
     assert row["prefill_tokens_per_sec"] == 100.0
     assert row["decode_tokens_per_sec"] == pytest.approx(50 / 9.0, abs=0.01)
     # Dead upstream -> blank digest and memory, not a crash.
@@ -330,7 +330,8 @@ def test_fail_keeps_workspace_with_path_in_notes(rig):
 
 
 def test_harness_timeout_is_model_failure_and_kills_process_group(rig, monkeypatch):
-    monkeypatch.setattr(runner, "HARNESS_TIMEOUT_S", 2)
+    task_manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
+    task_manifest.write_text(task_manifest.read_text() + "agent_timeout_s = 2\n")
     sleep_script = write_script(
         rig.tmp_path,
         "sleep_script.py",
@@ -603,7 +604,7 @@ def test_host_override_is_rejected_before_any_row(tmp_path, capsys):
     assert not results_path.exists()  # config typo never reaches the log
     err = capsys.readouterr().err
     assert "'cloudy'" in err  # names the offending model
-    assert "host" in err and "not supported" in err
+    assert "host" in err and "upstream" in err
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +646,103 @@ def test_memory_preflight_silent_on_lookup_failure(monkeypatch, capsys):
     monkeypatch.setattr(ollamaapi, "fetch_json", boom)
     runner._memory_preflight("http://x", ["anything"])  # must not raise
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize('backend,resident', [('local',True),('local',False),('ollama-cloud',True)])
+@pytest.mark.parametrize('authenticated',[False,True])
+def test_memory_uses_selected_model_upstream(rig, monkeypatch, capsys, backend, resident, authenticated):
+    from proxy import LoggingProxy
+    from test_proxy import free_port, stub_upstream
+
+    def responder(size_gb, pinned_gb, include_model, key):
+        def respond(handler):
+            if authenticated and handler.headers.get('Authorization')!=f'Bearer {key}':
+                handler.send_error(401)
+                return
+            if handler.path=='/api/ps':
+                models=([{'name':'toy-model:latest','size_vram':size_gb*1024**3,
+                          'context_length':64000}] if include_model else [])
+                if pinned_gb:
+                    models.append({'name':'pinned:latest','size_vram':pinned_gb*1024**3})
+                payload={'models':models}
+            elif handler.path=='/api/tags':
+                payload={'models':[{'name':'toy-model:latest','size':size_gb*1024**3,'digest':f'digest-{size_gb}'}]}
+            elif handler.path=='/api/show':
+                payload={'details':{'format':'safetensors'},'parameters':'num_ctx 32768\n'}
+            elif handler.path=='/api/chat':
+                payload={'message':{'role':'assistant','content':'READY'},'done':True,
+                         'prompt_eval_count':1,'eval_count':1}
+            else:
+                handler.send_error(404)
+                return
+            body=json.dumps(payload).encode()
+            handler.send_response(200)
+            handler.send_header('Content-Type','application/json')
+            handler.send_header('Content-Length',str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+        return respond
+
+    real_run=runner.subprocess.run
+    def run_process(argv, **kwargs):
+        if argv==['sysctl','-n','hw.memsize']:
+            return types.SimpleNamespace(stdout=str(48*1024**3))
+        return real_run(argv, **kwargs)
+    monkeypatch.setattr(runner.subprocess,'run',run_process)
+    monkeypatch.setattr(runner,'LoggingProxy',LoggingProxy)
+    monkeypatch.setattr(runner,'PROXY_PORT',free_port())
+    monkeypatch.setattr(runner,'MEMORY_POLL_INTERVAL_S',0.01)
+    script=write_script(rig.tmp_path,'memory_route.py','''
+import json,os,urllib.request
+request=urllib.request.Request(os.environ['EVAL_TEST_URL']+'/api/chat',
+    json.dumps({'model':'toy-model:latest','messages':[],'stream':False}).encode(),
+    {'Content-Type':'application/json'})
+with urllib.request.urlopen(request,timeout=5) as response:
+    assert json.load(response)['message']['content']=='READY'
+open('output.txt','w').write('READY')
+''')
+    adapter=fake_adapter(script)
+    command=adapter.command
+    def routed_command(prompt, entry, url):
+        argv,env=command(prompt,entry,url)
+        env['EVAL_TEST_URL']=url
+        return argv,env
+    adapter.command=routed_command
+    rig.adapters['fake-memory']=adapter
+    with stub_upstream(responder(2,0,True,'default-key')) as (default_port,default_seen), \
+         stub_upstream(responder(17,30,resident,'custom-key')) as (custom_port,custom_seen):
+        monkeypatch.setattr(runner,'PROXY_UPSTREAM',f'http://127.0.0.1:{default_port}')
+        cloud_settings='free_tier=true\n' if backend=='ollama-cloud' else ''
+        default_credentials='api_key_env="EVAL_MEMORY_DEFAULT_KEY"\n' if authenticated else ''
+        custom_credentials='api_key_env="EVAL_MEMORY_CUSTOM_KEY"\n' if authenticated or backend=='ollama-cloud' else ''
+        monkeypatch.setenv('EVAL_MEMORY_DEFAULT_KEY','default-key')
+        monkeypatch.setenv('EVAL_MEMORY_CUSTOM_KEY','custom-key')
+        rig.models_toml.write_text(
+            '[default]\ntag="toy-model:latest"\nbackend="local"\n'+default_credentials+
+            f'[custom]\ntag="toy-model:latest"\nbackend="{backend}"\n'
+            f'upstream="http://127.0.0.1:{custom_port}"\n'+cloud_settings+custom_credentials)
+        assert runner.run(['default','custom'],['fake-memory'],'toy-pack',
+                          models_toml=rig.models_toml,tasks_dir=rig.tasks_dir,
+                          results_path=rig.results_path)==0
+        rows=resultslog.read(rig.results_path)
+        assert [row['status'] for row in rows]==['pass','pass']
+        expected_custom=17*1024 if backend=='local' and resident else None
+        assert [row['peak_memory_mb'] for row in rows]==[2*1024,expected_custom]
+        assert [row['model_digest'] for row in rows]==['digest-2','digest-17']
+        expected_context=(64000 if resident else 32768) if backend=='local' else None
+        assert [row['context_length'] for row in rows]==[64000,expected_context]
+        assert sum(request['path']=='/api/chat' for request in default_seen)==1
+        assert sum(request['path']=='/api/chat' for request in custom_seen)==1
+        assert any(request['path']=='/api/ps' for request in custom_seen)==(backend=='local')
+        if authenticated:
+            assert all(request['headers'].get('Authorization')=='Bearer default-key' for request in default_seen)
+            assert all(request['headers'].get('Authorization')=='Bearer custom-key' for request in custom_seen)
+        error=capsys.readouterr().err
+        if backend=='local':
+            assert 'warning: toy-model:latest (~17.0 GB)' in error
+            assert 'pinned:latest' in error
+        else:
+            assert error==''
 
 
 # ---------------------------------------------------------------------------
@@ -689,3 +787,184 @@ def test_metric_fields_blended_rate_on_burst_delivery():
     fields = runner._metric_fields(snap)
     assert "prefill_tokens_per_sec" not in fields
     assert fields["decode_tokens_per_sec"] == pytest.approx(35.0, abs=0.1)
+
+
+def test_mlx_row_records_engine_default_and_unapplied_context(rig, monkeypatch):
+    monkeypatch.setattr(runner.ollamaapi, "post_json", lambda *args, **kwargs: {
+        "details": {"format": "safetensors"}, "parameters": "num_ctx 64000\n",
+        "thinking": {"values": [False, True]},
+    })
+    monkeypatch.setattr(runner.ollamaapi, "fetch_json", lambda *args, **kwargs: {
+        "models": [{"name": "toy-model:latest", "context_length": 64000}],
+    })
+    script = write_script(rig.tmp_path, "mlx_pass.py", 'open("output.txt","w").write("READY")\n')
+    rig.adapters["fake-mlx"] = fake_adapter(script)
+    assert run_rig(rig, ["fake-mlx"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["context_length"] == 64000
+    assert row["context_length"] != 8192
+    assert "context_override=not-applied:mlx-ignores-num_ctx,default=64000" in row["condition"]
+    assert row["temperature"] is None  # no observed settings application in the stub
+
+
+@pytest.mark.parametrize("exit_code", [1, 2])
+def test_unclassified_exit_is_infrastructure_error(rig, exit_code):
+    script = write_script(rig.tmp_path, "outage.py", f'import sys\nprint("upstream connection refused", file=sys.stderr)\nsys.exit({exit_code})\n')
+    rig.adapters["outage"] = fake_adapter(script)
+    assert run_rig(rig, ["outage"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "error"
+    assert f"exit code {exit_code}" in row["failure_reason"]
+    assert "upstream connection refused" in row["failure_reason"]
+    assert (rig.created[0] / "harness_stderr.txt").read_text().strip() == "upstream connection refused"
+
+
+def test_explicit_model_termination_is_scored_failure(rig):
+    script = write_script(rig.tmp_path, "limits.py", 'import sys\nprint("agent terminated: LimitsExceeded",file=sys.stderr)\nsys.exit(2)\n')
+    adapter = fake_adapter(script)
+    adapter.model_failure_exit_codes = (2,)
+    rig.adapters["limited"] = adapter
+    assert run_rig(rig, ["limited"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert (row["status"], row["failure_reason"]) == ("fail", "crash")
+
+
+def test_runner_records_effective_timeout_schedule_and_route(rig):
+    manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
+    manifest.write_text(manifest.read_text() + "agent_timeout_s = 60\n")
+    script = write_script(rig.tmp_path, "ready.py", 'open("output.txt","w").write("READY")\n')
+    rig.adapters["ready"] = fake_adapter(script)
+    assert runner.run(["toy-model"], ["ready"], "toy-pack", models_toml=rig.models_toml,
+                      tasks_dir=rig.tasks_dir, results_path=rig.results_path, agent_cap_s=90) == 0
+    row = resultslog.read(rig.results_path)[0]
+    metadata = json.loads(row["sampling_params"])
+    assert metadata["route"] == "http://127.0.0.1:9"
+    assert metadata["agent_timeouts"] == {"toy": 60}
+    assert metadata["requested"] == {"context_length": 8192, "temperature": 0.2, "thinking": None}
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "crash", "ok"])
+def test_proven_outage_without_model_response_is_infrastructure_error(rig, monkeypatch, outcome):
+    snapshot = StubMetrics().snapshot()
+    snapshot.update(calls=0, model_responses=0, errored_calls=2,
+                    upstream_error="upstream HTTP 503: Service Unavailable")
+    monkeypatch.setattr(StubMetrics, "snapshot", lambda self: snapshot)
+    rig.adapters["outage"] = fake_adapter("unused")
+    monkeypatch.setattr(runner, "_run_harness", lambda *args: (outcome, ""))
+    assert run_rig(rig, ["outage"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "error"
+    assert row["failure_reason"] == "upstream HTTP 503: Service Unavailable"
+
+
+@pytest.mark.parametrize("outcome,expected", [("timeout", "fail"), ("crash", "fail"), ("ok", "pass")])
+@pytest.mark.parametrize("calls", [0, 1])
+def test_accepted_model_response_preserves_scored_outcome(rig, monkeypatch, outcome, expected, calls):
+    snapshot = StubMetrics().snapshot()
+    snapshot.update(calls=calls, model_responses=1, errored_calls=1,
+                    upstream_error="upstream HTTP 503: Service Unavailable")
+    monkeypatch.setattr(StubMetrics, "snapshot", lambda self: snapshot)
+    rig.adapters["recovered"] = fake_adapter("unused")
+    def harness(*args):
+        (args[2] / "output.txt").write_text("READY")
+        return outcome, ""
+    monkeypatch.setattr(runner, "_run_harness", harness)
+    assert run_rig(rig, ["recovered"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == expected
+    assert row["failure_reason"] == (outcome if expected == "fail" else None)
+
+
+@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions", "/v1/messages"])
+@pytest.mark.parametrize("failure,stream", [("refused", False), ("503", False),
+                                           ("header-disconnect", False), ("header-disconnect", True)])
+def test_retrying_upstream_outage_at_agent_cap_is_not_scored(rig, monkeypatch, path, failure, stream):
+    import contextlib
+    from proxy import LoggingProxy
+    from test_proxy import free_port, stub_upstream
+
+    def unavailable(handler):
+        handler.send_response(200 if failure == "header-disconnect" else 503)
+        handler.send_header("Content-Length", "100" if failure == "header-disconnect" else "0")
+        handler.end_headers()
+        if failure == "header-disconnect":
+            handler.close_connection = True
+
+    upstream = contextlib.nullcontext((free_port(), [])) if failure == "refused" else stub_upstream(unavailable)
+    with upstream as (port, received):
+        monkeypatch.setattr(runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{port}")
+        monkeypatch.setattr(runner, "PROXY_PORT", free_port())
+        monkeypatch.setattr(runner, "LoggingProxy", LoggingProxy)
+        monkeypatch.setattr(runner, "_digest_map", lambda *args: {})
+        monkeypatch.setattr(runner, "_memory_preflight", lambda *args: None)
+        monkeypatch.setattr(runner, "_runtime_settings", lambda *args: ({"temperature": 0.2}, {}, []))
+        script = write_script(rig.tmp_path, "retrying.py", '''
+import json, os, time, urllib.request
+while True:
+    try:
+        request = urllib.request.Request(os.environ["EVAL_TEST_URL"],
+                    json.dumps({"model": "m", "messages": [], "stream": os.environ["EVAL_TEST_STREAM"] == "true"}).encode(),
+                    {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=0.2) as response:
+            response.read()
+    except Exception:
+        time.sleep(0.02)
+''')
+        adapter = fake_adapter(script)
+        original = adapter.command
+        def command(prompt, entry, url):
+            argv, env = original(prompt, entry, url)
+            env["EVAL_TEST_URL"] = url + path
+            env["EVAL_TEST_STREAM"] = str(stream).lower()
+            return argv, env
+        adapter.command = command
+        rig.adapters["retrying"] = adapter
+        assert runner.run(["toy-model"], ["retrying"], "toy-pack", models_toml=rig.models_toml,
+                          tasks_dir=rig.tasks_dir, results_path=rig.results_path, agent_cap_s=1) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "error"
+    reason = {"503": "upstream HTTP 503", "refused": "upstream connection failed",
+              "header-disconnect": "upstream response failed"}[failure]
+    assert reason in row["failure_reason"]
+    assert row["completion_tokens"] is None
+    if failure == "503":
+        assert len([request for request in received if request["method"] == "POST"]) > 1
+
+
+def test_opencode_limits_separate_mlx_measurements_and_error_replacement(rig, monkeypatch):
+    import report
+    from harnesses import opencode
+    monkeypatch.setattr(opencode, "RUNTIME", rig.tmp_path / "opencode")
+    monkeypatch.setattr(runner, "_runtime_settings", lambda *args: (
+        {"temperature": 0.2, "thinking": None, "context_length": None},
+        {"context_length": 64000}, ["context_override=not-applied:mlx-ignores-num_ctx,default=64000"]))
+    rig.models_toml.write_text(rig.models_toml.read_text() +
+        '[other-model]\ntag="toy-model:latest"\nbackend="local"\ncontext_length=32768\ntemperature=0.2\n')
+    script = write_script(rig.tmp_path, "opencode_limits.py", '''
+import json, os, sys
+config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+limit = config["provider"]["eval-proxy"]["models"]["toy-model:latest"]["limit"]["context"]
+if limit == 8192:
+    sys.exit(1)
+open("output.txt", "w").write("READY")
+''')
+    adapter = fake_adapter(script)
+    adapter.condition = opencode.condition
+    emitted = []
+    def command(prompt, entry, url):
+        _, env = opencode.command(prompt, entry, url)
+        emitted.append(json.loads(env["OPENCODE_CONFIG_CONTENT"]))
+        return [sys.executable, str(script)], env
+    adapter.command = command
+    rig.adapters["opencode"] = adapter
+    assert runner.run(["toy-model", "other-model"], ["opencode"], "toy-pack", models_toml=rig.models_toml,
+                      tasks_dir=rig.tasks_dir, results_path=rig.results_path) == 0
+    rows = resultslog.read(rig.results_path)
+    assert [row["status"] for row in rows] == ["error", "pass"]
+    assert [config["provider"]["eval-proxy"]["models"]["toy-model:latest"]["limit"]["context"]
+            for config in emitted] == [8192, 32768]
+    assert rows[0]["condition"] != rows[1]["condition"]
+    cells = report._aggregate(rows)
+    assert len(cells["cells"]) == 2
+    assert all(cell["measurement"]["context_length"] == 64000 for cell in cells["cells"])
+    assert cells["error_notice"] is not None

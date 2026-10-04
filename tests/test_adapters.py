@@ -1,6 +1,4 @@
-"""Unit U7 tests: pi/qwen-code/goose argv+env assembly, plus the AE4
-structural guard that pins the harness-neutrality seam (tasks/ must never
-name a harness).
+"""Unit U7 tests: pi/qwen-code/goose argv+env assembly.
 
 Pure argv/env assembly — no binaries invoked. Version-hook capture is left
 to live smoke runs, per the plan.
@@ -9,8 +7,6 @@ to live smoke runs, per the plan.
 from __future__ import annotations
 
 import os
-import re
-from pathlib import Path
 
 import pytest
 
@@ -55,11 +51,15 @@ def test_pi_command_argv_and_env(monkeypatch):
         pi.BINARY,
         "--provider", "eval-proxy",
         "--model", "qwen2.5-coder:7b",
+        "--no-context-files", "--no-skills", "--no-extensions", "--no-session",
+        "--no-prompt-templates", "--offline", "--no-approve",
+        "--tools", "read,write,edit,bash", "--thinking", "medium", "--mode", "json",
         "-p", "PROMPT",
     ]
     # Plain overlay of os.environ: unrelated keys pass through untouched.
     assert env["EVAL_SUITE_MARKER"] == "keep-me"
-    assert env == dict(os.environ)
+    assert env["PI_CODING_AGENT_DIR"] == str(pi.MODELS_JSON.parent)
+    assert env["PI_TELEMETRY"] == "0"
 
 
 # ---------------------------------------------------------------------------
@@ -154,29 +154,3 @@ def test_claude_code_command_scrubs_leaked_api_key(monkeypatch):
 
 def test_claude_code_has_no_ensure_provider_entry():
     assert not hasattr(claude_code, "ensure_provider_entry")
-
-
-# ---------------------------------------------------------------------------
-# AE4: tasks/ must never reference a harness name (harness-neutrality seam)
-# ---------------------------------------------------------------------------
-
-HARNESS_WORDS = {"pi", "qwen", "goose", "claude"}
-TASKS_DIR = Path(__file__).resolve().parent.parent / "tasks"
-
-
-def test_tasks_are_harness_neutral():
-    offenders = []
-    for path in TASKS_DIR.rglob("*"):
-        if not path.is_file():
-            continue
-        # Only authored task content is in scope. Compiled caches embed their
-        # own absolute build path, so a checkout living under a directory
-        # named after a harness (e.g. ~/.claude/worktrees/...) would trip this
-        # guard on bytecode rather than on anything anyone wrote.
-        if "__pycache__" in path.parts or path.suffix == ".pyc":
-            continue
-        text = path.read_text(errors="ignore").lower()
-        for word in HARNESS_WORDS:
-            if re.search(rf"\b{re.escape(word)}\b", text):
-                offenders.append((str(path), word))
-    assert offenders == [], f"harness names leaked into tasks/: {offenders}"

@@ -7,7 +7,11 @@ spelling must win outright; the prefix fallback only fires when no exact
 spelling is resident.
 """
 
-from ollamaapi import size_vram_for_tag, tag_matches
+import json
+
+import pytest
+
+from ollamaapi import fetch_json, post_json, size_vram_for_tag, tag_matches
 
 GB = 1024 * 1024 * 1024
 
@@ -96,3 +100,19 @@ def test_model_key_spelling_and_non_numeric_size_tolerated():
 def test_empty_payload_returns_none():
     assert size_vram_for_tag({}, "qwen3:8b") is None
     assert size_vram_for_tag({"models": []}, "qwen3:8b") is None
+
+
+@pytest.mark.parametrize("headers", [None, {"Authorization": "Bearer api-test-key"}])
+def test_json_helpers_deliver_headers_and_payload(headers):
+    from test_proxy import content_length_responder, stub_upstream
+
+    with stub_upstream(content_length_responder(b'{"ok":true}')) as (port, seen):
+        url = f"http://127.0.0.1:{port}/native"
+        assert fetch_json(url, timeout=2, headers=headers) == {"ok": True}
+        assert post_json(url, {"model": "toy-model"}, timeout=2, headers=headers) == {"ok": True}
+        assert [request["method"] for request in seen] == ["GET", "POST"]
+        assert [request["path"] for request in seen] == ["/native", "/native"]
+        assert json.loads(seen[1]["body"]) == {"model": "toy-model"}
+        assert seen[1]["headers"]["Content-Type"] == "application/json"
+        for request in seen:
+            assert request["headers"].get("Authorization") == (headers or {}).get("Authorization")

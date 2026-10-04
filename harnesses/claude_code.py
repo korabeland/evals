@@ -1,5 +1,5 @@
 """Claude Code adapter: headless invocation via ANTHROPIC_* env vars, pointed
-at Ollama's Anthropic-compat /v1/messages endpoint through the proxy.
+at the logging proxy's /v1/messages endpoint.
 
 Claude Code speaks the Anthropic Messages API natively, so redirecting it at
 the proxy is a matter of env vars — no config file, no provider-entry
@@ -8,7 +8,7 @@ bookkeeping like Pi needs. ANTHROPIC_BASE_URL takes the bare proxy_url
 value the local daemon ignores, set only because Claude Code refuses to start
 without some credential present.
 
-argv: --allowedTools grants the tool surface the other three harnesses get
+argv: --allowedTools grants the tool surface the other harnesses get
 from their own auto-approve flags (Write, Edit, Read, Bash, Glob, Grep),
 without reaching for a blanket permission bypass. --strict-mcp-config with
 no --mcp-config given means zero MCP servers load — an eval cell should only

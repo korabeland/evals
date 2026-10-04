@@ -1,15 +1,19 @@
 """The report command: answers F2 ("which (model, harness) pair wins?").
 
-Reads the whole results log (resultslog.read), groups rows into
-(model_tag, harness) cells, and prints a plain fixed-width comparison table.
+Reads the whole results log and prints a plain fixed-width comparison table.
+Measurement identity prevents changed execution conditions from being pooled;
+comparison identity permits advice across harnesses with common settings.
 Aggregation is plain dict loops over the in-memory row list (R13: readable
 end-to-end, no pandas) -- at this suite's scale that is plenty fast.
 """
 
 from __future__ import annotations
 
+import math
+import re
 import json
 import sys
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 from typing import IO
@@ -64,6 +68,45 @@ def _filter_rows(
     return out
 
 
+def _run_parameters(row):
+    try:
+        parameters = json.loads(row.get("sampling_params") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parameters if isinstance(parameters, dict) else {}
+
+
+def _settings_identity(row):
+    parameters = _run_parameters(row)
+    effective = parameters.get("effective", row)
+    values = []
+    for key in ("temperature", "thinking", "context_length"):
+        value = effective.get(key)
+        if key == "thinking":
+            value = "on" if value is True else "off" if value is False else value
+        values.append(value)
+    return tuple(values)
+
+
+def _measurement_identity(row):
+    parameters = _run_parameters(row)
+    return tuple(row.get(key) for key in (
+        "model_tag", "harness", "task_pack", "task_pack_version",
+        "backend_name", "model_digest", "harness_version",
+    )) + (tier_for(row), row.get("condition") or "historical",
+          parameters.get("route"), json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
+          _settings_identity(row))
+
+
+def _comparison_identity(row):
+    parameters = _run_parameters(row)
+    return (row.get("task_pack"), row.get("task_pack_version"), tier_for(row),
+            row.get("backend_name"), parameters.get("route"),
+            json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
+            parameters.get("protocol") or row.get("condition") or "historical",
+            _settings_identity(row))
+
+
 def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     """Aggregate one (model_tag, harness) cell's rows into report fields.
 
@@ -71,7 +114,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     are not valid measurements) except the last-run date, which reflects
     the most recent activity on the cell regardless of outcome.
     """
-    model_tag, harness = key
+    model_tag, harness = key[:2]
     valid = [r for r in rows_in_cell if r.get("status") != "error"]
     error_count = len(rows_in_cell) - len(valid)
 
@@ -93,7 +136,40 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     backend_source = valid[0] if valid else rows_in_cell[0]
     is_local = backend_source.get("backend_type") == "local"
 
+    z = 1.959963984540054
+    if valid_runs:
+        centre = (pass_fraction + z*z/(2*valid_runs))/(1+z*z/valid_runs)
+        radius = z*math.sqrt(pass_fraction*(1-pass_fraction)/valid_runs+z*z/(4*valid_runs**2))/(1+z*z/valid_runs)
+        interval = [max(0, centre-radius), min(1, centre+radius)]
+    else:
+        interval = None
+    walls = [r.get("wall_time_s") for r in valid]
+    seconds_per_pass = sum(walls)/passes if passes and all(w is not None for w in walls) else None
+    parameters = _run_parameters(rows_in_cell[0])
+    schedule = parameters.get("agent_timeouts") or {}
+    expected_tasks = schedule
+    if (not schedule and rows_in_cell[0].get("task_pack") == "coding-python"
+            and rows_in_cell[0].get("task_pack_version") in ("1", "2")):
+        expected_tasks = [tomllib.loads(manifest.read_text())["id"] for manifest in
+                          (Path(__file__).parent / "tasks" / "coding_python").glob("*/task.toml")]
+    counts = {task: 0 for task in expected_tasks
+              if tier_for({**rows_in_cell[0], "task": task}) == tier_for(rows_in_cell[0])}
+    counts.update({r.get("task"): 0 for r in rows_in_cell})
+    for r in valid:
+        counts[r.get("task")] += 1
+    measurement = {key: rows_in_cell[0].get(key) for key in ("model_digest", "harness_version")}
+    measurement.update(zip(("temperature", "thinking", "context_length"), _settings_identity(rows_in_cell[0])))
+    measurement.update(route=parameters.get("route"), agent_timeouts=parameters.get("agent_timeouts"))
     return {
+        "pack": rows_in_cell[0].get("task_pack"),
+        "pack_version": rows_in_cell[0].get("task_pack_version"),
+        "tier": tier_for(rows_in_cell[0]),
+        "condition": rows_in_cell[0].get("condition") or "historical",
+        "comparison_identity": _comparison_identity(rows_in_cell[0]),
+        "measurement": measurement,
+        "interval": interval,
+        "seconds_per_pass": seconds_per_pass,
+        "min_reps": min(counts.values(), default=0) if expected_tasks else 0,
         "model_tag": model_tag,
         "harness": harness,
         "is_local": is_local,
@@ -110,11 +186,11 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
 
 
 def _sort_key(cell: dict) -> tuple:
-    # F2: pass rate desc, mean decode tok/s desc as tiebreak. Cells with no
-    # valid runs at all (pass_fraction is None) sort last.
+    # F2 uses seconds per pass to charge failed attempts as well as successes.
+    # Cells with no valid measurements sort last.
     pass_rank = cell["pass_fraction"] if cell["pass_fraction"] is not None else -1
-    tokps_rank = cell["mean_tokps"] if cell["mean_tokps"] is not None else float("-inf")
-    return (-pass_rank, -tokps_rank)
+    speed = cell["seconds_per_pass"] if cell["seconds_per_pass"] is not None else float("inf")
+    return (-pass_rank, speed)
 
 
 def _close_call_notice(cells: list[dict]) -> str | None:
@@ -122,16 +198,17 @@ def _close_call_notice(cells: list[dict]) -> str | None:
     are within one task's worth of pass rate (<=20 points) of each other,
     recommend re-running both contenders at N=5 before deciding.
 
-    Trigger is deliberately simple: just the raw percentage-point gap
-    between the top two local cells, regardless of how many repetitions
-    back each fraction -- <=20 points is "one task out of five" whether
-    that five is a single sweep or an aggregate across many.
+    The fixed 20-point threshold retains the smoke pack's one-task rule.
+    Advice clears only after every scheduled task in both contenders has
+    five scored attempts, including tasks absent from the supplied rows.
     """
     local_cells = [c for c in cells if c["is_local"] and c["pass_fraction"] is not None]
     if len(local_cells) < 2:
         return None
 
     top, runner_up = local_cells[0], local_cells[1]
+    if top["min_reps"] >= 5 and runner_up["min_reps"] >= 5:
+        return None
     gap = abs(top["pass_fraction"] - runner_up["pass_fraction"]) * 100
     if gap > 20:
         return None
@@ -159,6 +236,11 @@ def _blank(value, fmt: str = "{}") -> str:
     return "" if value is None else fmt.format(value)
 
 
+def tier_for(row):
+    match = re.match(r"t([0-4])_", row.get("task") or "")
+    return "T" + match.group(1) if match else "T0" if row.get("task_pack") == "coding-python" else "bench"
+
+
 def _render_table(cells: list[dict]) -> list[str]:
     w = _COL_WIDTHS
     header = (
@@ -166,6 +248,7 @@ def _render_table(cells: list[dict]) -> list[str]:
         f"{'pass':<{w['pass']}} {'tok/s':<{w['tokps']}} {'mem(MB)':<{w['mem']}} "
         f"{'cost($)':<{w['cost']}} {'last run':<{w['last_run']}}"
     )
+    header += "  95% interval  seconds/pass  pack/version tier condition"
     lines = [header]
     for c in cells:
         lines.append(
@@ -175,7 +258,10 @@ def _render_table(cells: list[dict]) -> list[str]:
             f"{_blank(c['mean_tokps'], '{:.1f}'):<{w['tokps']}} "
             f"{_blank(c['mean_mem'], '{:.0f}'):<{w['mem']}} "
             f"{_blank(c['total_cost'], '{:.2f}'):<{w['cost']}} "
-            f"{_blank(c['last_run_date']):<{w['last_run']}}"
+            f"{_blank(c['last_run_date']):<{w['last_run']}} "
+            + (f"{c['interval'][0]:.1%}..{c['interval'][1]:.1%}" if c['interval'] else "")
+            + f"  {_blank(c['seconds_per_pass'], '{:.1f}')}  {_blank(c['pack'])}/{_blank(c['pack_version'])} {c['tier']} {c['condition']}"
+            + " " + json.dumps(c["measurement"], sort_keys=True)
         )
     return lines
 
@@ -192,7 +278,7 @@ def _aggregate(rows: list[dict]) -> dict:
     """
     grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for row in rows:
-        grouped[(row.get("model_tag"), row.get("harness"))].append(row)
+        grouped[_measurement_identity(row)].append(row)
 
     all_cells = [_build_cell(key, cell_rows) for key, cell_rows in grouped.items()]
     cells = [c for c in all_cells if c["harness"] != "direct"]
@@ -200,12 +286,20 @@ def _aggregate(rows: list[dict]) -> dict:
     cells.sort(key=_sort_key)
     benches.sort(key=_sort_key)
 
-    error_rows = [r for r in rows if r.get("status") == "error"]
+    def identity(r):
+        return _measurement_identity(r) + (r.get("task"), r.get("repetition_index"))
+    error_rows = [r for r in rows if r.get("status") == "error" and not any(
+        identity(later) == identity(r) and later.get("status") in ("pass", "fail")
+        and (later.get("timestamp") or "") > (r.get("timestamp") or "") for later in rows)]
+    comparable = defaultdict(list)
+    for c in cells:
+        comparable[c["comparison_identity"]].append(c)
+    notices = [n for group in comparable.values() if (n := _close_call_notice(group))]
     return {
         "cells": cells,
         "benches": benches,
         "error_notice": _error_notice(error_rows),
-        "close_call": _close_call_notice(cells),
+        "close_call": "\n".join(notices) or None,
     }
 
 
@@ -228,6 +322,10 @@ def _render_report(agg: dict, out: IO[str]) -> None:
 
 def _cell_to_json(cell: dict) -> dict:
     return {
+        "pack": cell["pack"], "pack_version": cell["pack_version"],
+        "tier": cell["tier"], "condition": cell["condition"],
+        "measurement": cell["measurement"],
+        "pass_rate_interval_95": cell["interval"], "seconds_per_passing_run": cell["seconds_per_pass"],
         "model_tag": cell["model_tag"],
         "harness": cell["harness"],
         "local": cell["is_local"],

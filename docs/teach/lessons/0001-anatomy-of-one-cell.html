@@ -136,12 +136,12 @@
 <p>Every cell walks the same path. This is the loop body at <code>runner.py:386-480</code>:</p>
 
 <ol class="pipeline">
-  <li><b>Build a fresh workspace</b><span>A new <code>evalrun-*</code> directory in system temp, with any seed files copied in flat by basename. The model gets a clean room it cannot escape into your repo.</span><span class="src">workspace.py:23</span></li>
+  <li><b>Build a fresh workspace</b><span>A new <code>evalrun-*</code> directory in system temp. Seed files are copied by basename; directory seeds retain their internal structure. This separates ordinary relative writes from your repo, but does not prevent deliberate absolute-path writes.</span><span class="src">workspace.py:23</span></li>
   <li><b>Zero the meters</b><span>Reset the proxy's counters. A generation counter is bumped so that late-arriving calls from the <em>previous</em> cell get silently dropped instead of polluting this one.</span><span class="src">proxy.py:82-85</span></li>
   <li><b>Ask the adapter for a command</b><span>The harness adapter returns <code>(argv, env)</code> — the exact headless invocation, with the base URL pointed at the proxy rather than at Ollama.</span><span class="src">harnesses/*.py · runner.py:419</span></li>
-  <li><b>Run the agent, watch the memory</b><span>Subprocess in its own session, cwd = the workspace, hard 600s cap. A background thread polls <code>/api/ps</code> every 2s for peak VRAM.</span><span class="src">runner.py:186 · runner.py:138</span></li>
+  <li><b>Run the agent, watch the memory</b><span>Subprocess in its own session, working in the workspace. Task caps are defined in the <a href="../../ladder-build.md">ladder guide</a>. A background thread samples peak memory from the selected local server.</span><span class="src">runner.py:186 · runner.py:138</span></li>
   <li><b>Grade the filesystem</b><span>Run the task's <code>grade.py</code> against the workspace. It inspects <em>files the model wrote</em> — never the transcript. Verdict comes back as one JSON line.</span><span class="src">grading.py:87</span></li>
-  <li><b>Snapshot the meters</b><span>Ask the proxy what it saw: call count, token sums, wall time, per-call time-to-first-byte. Turn those into columns.</span><span class="src">runner.py:228</span></li>
+  <li><b>Snapshot the meters</b><span>Ask the proxy what it saw: call count, token sums, and per-call timing. The <a href="../../ladder-build.md">ladder guide</a> explains how these differ from the row's wall time.</span><span class="src">runner.py:228</span></li>
   <li><b>Append one row, then move on</b><span>Written immediately — a sweep killed at 3am keeps everything finished. On <em>pass</em> the workspace is deleted; on <em>fail</em> or <em>error</em> it's kept and its path goes in <code>notes</code>.</span><span class="src">workspace.py:42 · runner.py:470</span></li>
 </ol>
 
@@ -158,8 +158,8 @@
   <thead><tr><th>Process</th><th>Role</th><th>Can it lie to you?</th></tr></thead>
   <tbody>
     <tr><td class="k">cli.py / runner.py</td><td>Orchestrator. Owns the loop and the log.</td><td>No — it's the referee.</td></tr>
-    <tr><td class="k">the harness</td><td>Pi / Qwen-Code / Goose, headless, in the workspace.</td><td>Yes — so its output is never trusted for metrics.</td></tr>
-    <tr><td class="k">the proxy (:11435)</td><td>Sits between harness and Ollama (:11434). Counts.</td><td>No — it reads the wire, not the harness.</td></tr>
+    <tr><td class="k">the harness</td><td>The selected headless adapter, in the workspace.</td><td>Yes, so its output is never trusted for metrics.</td></tr>
+    <tr><td class="k">the proxy (:11435)</td><td>Sits between harness and configured model server. Counts.</td><td>It reads the wire independently of the harness.</td></tr>
     <tr><td class="k">grade.py</td><td>Separate subprocess, own process group.</td><td>No — but it can crash, hence <code>status=error</code>.</td></tr>
   </tbody>
 </table>
@@ -180,7 +180,7 @@
 <p><strong>Reference:</strong> <a href="../reference/glossary.html">The Glossary</a> — every term this suite uses, in one page. It will be adhered to in every future lesson.</p>
 
 <div class="nextup">
-  <p><strong>Lesson 2 will be:</strong> the proxy — why the measurement had to live outside the harness, what it actually computes (less than you'd think), and the one request it's allowed to modify.</p>
+  <p><strong>Lesson 2 covers:</strong> the proxy, why measurement lives outside the harness, and how traffic passes through it.</p>
   <p style="margin-top:.7rem"><strong>Ask me things.</strong> I'm your teacher for this, not just a lesson generator. If any step above is fuzzy — especially step 2's generation counter, or why <em>fail</em> and <em>error</em> are different — say so and we'll go deeper before moving on.</p>
 </div>
 
@@ -205,8 +205,8 @@ const QUESTIONS = [
     fb: "Right. A cell is a whole agentic session — the harness makes many calls (read a file, think, write, verify), and each resends the growing context. <code>_metric_fields</code> sums across all of them (<code>runner.py:233-234</code>). This is also why qwen-code's 42,857 dwarfs Pi's 6,772 on the identical task: different harnesses have wildly different prompt overhead. That difference is a real, measurable property of the harness — and it's exactly what a harness-neutral proxy exists to expose."
   },
   {
-    row: "wall_time_s=72.008 · task timeout_s=180 · HARNESS_TIMEOUT_S=600",
-    q: "Suppose that same run had instead hit 600s and been killed. What status?",
+    row: "Historical row: wall_time_s=72.008 · grader cap=180s · agent cap=600s",
+    q: "Suppose the model had hung until the agent cap, with no upstream outage. What status?",
     opts: [
       "status=error, because the infrastructure killed the process",
       "status=fail with failure_reason=timeout, counted against it",

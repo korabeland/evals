@@ -15,17 +15,18 @@ import json
 import urllib.request
 
 
-def fetch_json(url: str, timeout: float = 3.0):
+def fetch_json(url: str, timeout: float = 3.0, headers: dict | None = None):
     """GET `url` and parse the response body as JSON."""
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)
 
 
-def post_json(url: str, payload: dict, timeout: float):
+def post_json(url: str, payload: dict, timeout: float, headers: dict | None = None):
     """POST `payload` as JSON to `url` and parse the response body as JSON."""
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json"}
+        url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)

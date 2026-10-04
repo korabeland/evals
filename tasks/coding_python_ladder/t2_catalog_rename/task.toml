@@ -1,0 +1,6 @@
+id = "t2_catalog_rename"
+prompt = "prompt.md"
+artifacts = ["app/offering.py", "app/product.py", "app/catalog.py", "app/codec.py", "app/pricing.py", "app/cli.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = ["seed/app"]

@@ -36,12 +36,32 @@ with tempfile.TemporaryDirectory() as temp:
     r=subprocess.run([sys.executable,'-m','app.cli',str(p)],capture_output=True,text=True)
     assert r.returncode==0 and json.loads(r.stdout)=={'n':2,'a':1,'b':2}
     valid=p.read_bytes();DiskJournal(p).read();assert p.read_bytes()==valid
-    for bad in ['{', '{}', '{"next_id":true,"floor":0,"events":[]}', '{"next_id":2,"floor":2,"events":[]}', '{"next_id":2,"floor":0,"events":[{"id":2,"event":{"key":"x","delta":1}}]}']:
-        p.write_text(bad)
-        try:DiskJournal(p).read()
-        except ValueError:pass
-        else:raise AssertionError(bad)
-        assert p.read_text()==bad
+    bad_states=[]
+    for next_id in [True,0,-1,1.5,'3',None]:
+        bad_states.append({'next_id':next_id,'floor':0,'events':[]})
+    for floor in [True,-1,0.5,'0',None,3,4]:
+        bad_states.append({'next_id':3,'floor':floor,'events':[]})
+    for events in [None,{},'events']:
+        bad_states.append({'next_id':3,'floor':0,'events':events})
+    for ids,floor in [([True],0),([1.5],0),(['1'],0),([None],0),([0],0),([-1],0),
+                      ([1],1),([3],0),([4],0),([2,1],0),([1,1],0)]:
+        bad_states.append({'next_id':3,'floor':floor,'events':[
+            {'id':identity,'event':{'key':'x','delta':1}} for identity in ids]})
+    for row in [None,[],{}, {'id':1}, {'event':{'key':'x','delta':1}},
+                {'id':1,'event':{'key':'x','delta':1},'extra':2}]:
+        bad_states.append({'next_id':3,'floor':0,'events':[row]})
+    bad_events=[None,[],{}, {'key':'x'}, {'delta':1}, {'key':'x','delta':1,'extra':2}]
+    bad_events.extend({'key':key,'delta':1} for key in ['',True,1,None,[]])
+    bad_events.extend({'key':'x','delta':delta} for delta in [True,1.5,'1',None])
+    for event in bad_events:
+        bad_states.append({'next_id':3,'floor':0,'events':[{'id':1,'event':event}]})
+    for bad in ['{','{}',*[json.dumps(state) for state in bad_states]]:
+        before=bad.encode();p.write_bytes(before)
+        for method,args in [('read',()),('append',({'key':'valid','delta':1},)),('checkpoint',(0,))]:
+            try:getattr(DiskJournal(p),method)(*args)
+            except ValueError:pass
+            else:raise AssertionError((method,bad))
+            assert p.read_bytes()==before
 
 import os
 from contextlib import ExitStack
@@ -62,7 +82,6 @@ for method,arg in [('append',{'key':'new','delta':2}),('checkpoint',1)]:
             except OSError:pass
             else:raise AssertionError(f'{method} did not use atomic replacement')
         assert path.read_bytes()==before
-        assert sorted(p.name for p in Path(temp).iterdir())==['atomic.json']
         if method=='append':
             assert journal.append(arg)==3;floor=0;ids=[1,2,3]
         else:
@@ -70,4 +89,3 @@ for method,arg in [('append',{'key':'new','delta':2}),('checkpoint',1)]:
             assert journal.append({'key':'new','delta':2})==3;floor=1;ids=[2,3]
         assert [e['id'] for e in DiskJournal(path).read()]==ids
         data=json.loads(path.read_text());assert (data['floor'],data['next_id'])==(floor,4)
-        assert sorted(p.name for p in Path(temp).iterdir())==['atomic.json']

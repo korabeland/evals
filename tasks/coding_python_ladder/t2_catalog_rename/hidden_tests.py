@@ -37,7 +37,7 @@ try:c.add_offering('a',2)
 except ValueError:pass
 else:raise AssertionError('duplicate')
 expected=[{'name':'a','price_cents':1}];text=json.dumps(expected)
-canonical_setup='''import app,importlib,runpy,sys
+canonical_setup='''import app,app.product,importlib,runpy,sys
 class CanonicalCatalog:
     def __init__(self):self.offerings={}
     def add_offering(self,name,price_cents):self.offerings[name]=app.Offering(name,price_cents)
@@ -45,7 +45,7 @@ class CanonicalCatalog:
     def list_offerings(self):return [self.offerings[name] for name in sorted(self.offerings)]
 app.Catalog=app.catalog.Catalog=CanonicalCatalog
 del app.Product
-del sys.modules['app.product'].Product
+del app.product.Product
 importlib.reload(importlib.import_module('app.codec'))
 importlib.reload(importlib.import_module('app.pricing'))
 '''

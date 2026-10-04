@@ -22,7 +22,8 @@ def test_correct_solution_and_unchanged_seed(task_dir,tmp_path):
 
 
 @pytest.mark.parametrize('operation',['replace','rename','replace_alias','rename_alias'])
-def test_journal_accepts_atomic_replacement_spellings(operation,tmp_path):
+@pytest.mark.parametrize('retain_temporary',[False,True])
+def test_journal_accepts_atomic_replacement_spellings(operation,retain_temporary,tmp_path):
     task_dir=ROOT/'tasks/coding_python_ladder/t2_event_journal'
     shutil.copytree(ROOT/'tests/solutions/t2_event_journal',tmp_path,dirs_exist_ok=True)
     disk=tmp_path/'app/disk.py';source=disk.read_text()
@@ -30,8 +31,49 @@ def test_journal_accepts_atomic_replacement_spellings(operation,tmp_path):
         source=f'from os import {operation.removesuffix("_alias")} as commit\n'+source.replace('os.replace(temp,self.path)','commit(temp,self.path)')
     else:
         source=source.replace('os.replace(temp,self.path)',f'os.{operation}(temp,self.path)')
+    if retain_temporary:
+        source=source.replace('if temp is not None:temp.unlink(missing_ok=True)','pass')
     disk.write_text(source)
     assert grade(load_task(task_dir),tmp_path)==Verdict('pass',''),(tmp_path/'hidden_tests.log').read_text()
+
+
+@pytest.mark.parametrize('compatibility_import',['from .offering import Offering as Product','from . import Product'])
+def test_catalog_grader_accepts_direct_product_alias(compatibility_import,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_catalog_rename'
+    shutil.copytree(ROOT/'tests/solutions/t2_catalog_rename',tmp_path,dirs_exist_ok=True)
+    (tmp_path/'app/__init__.py').write_text('from .offering import Offering\nProduct=Offering\nfrom .catalog import Catalog\n')
+    (tmp_path/'app/product.py').write_text(compatibility_import+'\n')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('pass',''),(tmp_path/'hidden_tests.log').read_text()
+
+
+@pytest.mark.parametrize('layer',['service','cli'])
+@pytest.mark.parametrize('operation',['reserve','release'])
+def test_inventory_grader_rejects_replaced_reservation_totals(layer,operation,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_inventory_reservations'
+    shutil.copytree(ROOT/'tests/solutions/t2_inventory_reservations',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/f'app/{layer}.py';source=path.read_text()
+    if layer=='service':
+        change=('item.reserved=count if direction==1 else item.reserved-count' if operation=='reserve'
+                else 'item.reserved=item.reserved+count if direction==1 else 0')
+        source=source.replace('item.reserved+=direction*count',change)
+    else:
+        value='int(a.count)' if operation=='reserve' else '0'
+        source=source.replace('try:getattr(inv,a.command)(a.sku,int(a.count))',
+            'try:\n            getattr(inv,a.command)(a.sku,int(a.count))\n'
+            f'            if a.command=={operation!r}:\n'
+            '                items=inv.store.load()\n'
+            f'                items[a.sku].reserved={value}\n'
+            '                inv.store.save(items)')
+    path.write_text(source)
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+def test_journal_grader_rejects_unvalidated_persisted_events(tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_event_journal'
+    shutil.copytree(ROOT/'tests/solutions/t2_event_journal',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/'app/common.py'
+    path.write_text(path.read_text().replace("previous=row['id'];event(row['event'])", "previous=row['id']"))
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
 
 
 @pytest.mark.parametrize('mutation',['reserve_and_release','release','availability','quantity_as_availability'])

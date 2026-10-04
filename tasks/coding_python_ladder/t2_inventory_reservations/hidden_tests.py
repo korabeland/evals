@@ -10,10 +10,15 @@ with tempfile.TemporaryDirectory() as temp:
     p=Path(temp)/'stock.json';p.write_text('{"legacy":12}')
     inv=Inventory(p);assert inv.list()==[('legacy',12)]
     for i in range(40):
-        sku=f's{i:02}';inv.add(sku,i+2);inv.reserve(sku,1)
-        other=Inventory(p);assert dict(other.availability())[sku]==i+1
-        item=Store(p).load()[sku];assert (item.quantity,item.reserved,item.available)==(i+2,1,i+1)
-        inv.release(sku,1);assert dict(inv.availability())[sku]==i+2
+        sku=f's{i:02}';inv.add(sku,i+2)
+        for method,reserved in [('reserve',1),('reserve',2),('release',1),('release',0)]:
+            getattr(inv,method)(sku,1)
+            assert dict(inv.availability())[sku]==i+2-reserved
+            other=Inventory(p);assert dict(other.availability())[sku]==i+2-reserved
+            assert dict(other.list())[sku]==i+2
+            item=Store(p).load()[sku]
+            assert (item.quantity,item.reserved,item.available)==(i+2,reserved,i+2-reserved)
+            assert json.loads(p.read_text())[sku]=={'quantity':i+2,'reserved':reserved}
     assert display([('a',2)])=='a: 2'
     inv.reserve('legacy',5)
     for method,sku,count,exc in [('reserve','legacy',8,ValueError),('release','legacy',6,ValueError),('reserve','missing',1,KeyError),('release','legacy',0,ValueError),('reserve','legacy',True,ValueError),('reserve','legacy',1.5,ValueError)]:
@@ -61,11 +66,15 @@ with tempfile.TemporaryDirectory() as temp:
     r=subprocess.run([sys.executable,'-m','app.cli',str(legacy),'remove','legacy'],capture_output=True,text=True)
     assert (r.returncode,r.stdout,r.stderr)==(0,'','')
     assert json.loads(legacy.read_text())=={'new':{'quantity':0,'reserved':0}}
-    for command,reserved in [(('reserve','s00','1'),1),(('release','s00','1'),0)]:
+    for command,reserved in [(('reserve','s00','1'),1),(('reserve','s00','1'),2),
+                             (('release','s00','1'),1),(('release','s00','1'),0)]:
         r=subprocess.run([sys.executable,'-m','app.cli',str(p),*command],capture_output=True,text=True)
         assert (r.returncode,r.stdout,r.stderr)==(0,'','')
         expected['s00']['reserved']=reserved
         assert json.loads(p.read_text())==expected
+        assert dict(Inventory(p).availability())['s00']==2-reserved
+        item=Store(p).load()['s00']
+        assert (item.quantity,item.reserved,item.available)==(2,reserved,2-reserved)
         r=subprocess.run([sys.executable,'-m','app.cli',str(p),'availability'],capture_output=True,text=True)
         assert (r.returncode,r.stderr)==(0,'')
         assert json.loads(r.stdout)==[[f's{i:02}',i+2-(reserved if i==0 else 0)] for i in range(40)]

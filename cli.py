@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Entry point for the eval suite: `run` a sweep, or `report` on past runs.
+"""Command-line dispatch for the eval suite.
 
-This module only does argument parsing. The actual work (running a matrix of
-model x harness x task combinations, or aggregating the results log into a
-table) lives in runner.py and report.py. Validation of model/harness/pack
-names for `run` lives in runner.run; `bench` validates its own --model here
+Validation of model/harness/pack names for `run` lives in runner.run;
+`bench` validates its own --model here
 via validate_choices (it loads the registry itself and never goes through
 runner).
 """
@@ -16,6 +14,7 @@ import sys
 from pathlib import Path
 
 import report
+import publish_results
 import resultslog
 import runner
 from benches import speed_bench, tool_bench
@@ -137,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format: fixed-width table (default) or machine-readable JSON.",
     )
 
+    subparsers.add_parser("publish-results", help="Commit and push nightly results to main.")
+
     return parser
 
 
@@ -192,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "publish-results":
+        return publish_results.publish(REPO_ROOT)
     if args.command == "run":
         return cmd_run(args)
     if args.command == "bench":

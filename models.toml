@@ -17,13 +17,12 @@
 #                   that the Ollama model is included in your free allowance.
 #                   OpenRouter additionally requires a tag ending in :free.
 #                   The suite does not buy credits or create credentials.
-#   context_length  optional native num_ctx override. The current MLX engine
-#                   ignores it; results record the verified engine default
-#                   and condition says context_override=not-applied. The requested
-#                   limit is still sent to both engines.
-#   temperature     optional sampling override (0 to 2). Omit for maker settings.
+#   context_length  optional positive context limit, sent as native num_ctx.
+#                   See docs/ladder-build.md for engine checks and enforcement limits.
+#   temperature     optional sampling override (0 to 2). For local models,
+#                   omission uses installed model parameters, then engine defaults.
 #   sampling        optional top_k/top_p/min_p/presence_penalty/repeat_penalty
-#                   overrides, for published settings missing from Ollama.
+#                   overrides for local models, replacing installed parameters.
 #   thinking        optional requested level, resolved using /api/show for
 #                   local models. Boolean-only models log on/off, not a
 #                   fabricated medium level. Unsupported requested settings stop execution before the harness starts.

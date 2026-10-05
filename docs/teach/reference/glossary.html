@@ -105,7 +105,7 @@
   <dd>The grader ran the model's work and confirmed it does what was asked. The only outcome that deletes the workspace.</dd>
 
   <dt><span class="val">fail</span></dt>
-  <dd><strong>The model didn't deliver.</strong> Counts against its score. Four flavours: <span class="val">wrong_answer</span>, <span class="val">no_artifact</span> (never produced the file), <span class="val">timeout</span> (hung), <span class="val">crash</span>.</dd>
+  <dd><strong>The model didn't deliver.</strong> Counts against its score. See the <a href="../../brainstorms/2026-07-16-local-model-eval-suite-requirements.md#grading-mechanism">outcome definitions</a> for failure reasons and the Pi tool-use rule.</dd>
 
   <dt><span class="val">error</span></dt>
   <dd><strong>Your setup was broken, not the model.</strong> A missing program, a bug in the suite itself. These rows are <strong>thrown out of every average</strong> and should be re-run, not scored.</dd>

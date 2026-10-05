@@ -115,9 +115,9 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             raise ConfigError(f"{path}: entry {name!r}: thinking must be a string")
         if "host" in fields:
             raise ConfigError(f"{path}: entry {name!r}: host is unsupported; use upstream")
-        for field in ("upstream", "api_key_env"):
-            if fields.get(field) is not None and (not isinstance(fields[field], str) or not fields[field]):
-                raise ConfigError(f"{path}: entry {name!r}: {field} must be a nonempty string")
+        for field_name in ("upstream", "api_key_env"):
+            if fields.get(field_name) is not None and (not isinstance(fields[field_name], str) or not fields[field_name]):
+                raise ConfigError(f"{path}: entry {name!r}: {field_name} must be a nonempty string")
         models[name] = ModelEntry(
             name=name,
             tag=tag,

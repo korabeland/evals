@@ -47,6 +47,13 @@ def native_request(obj, settings):
     for source, target in (("max_tokens", "num_predict"), ("top_p", "top_p"), ("top_k", "top_k"), ("stop", "stop"), ("seed", "seed")):
         if source in obj:
             options[target] = obj[source]
+    # Local maker mode must also remove sampling injected by the harness.
+    if "sampling" in settings:
+        for key in ("temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"):
+            options.pop(key, None)
+        options.update(settings["sampling"])
+        if settings.get("temperature") is not None:
+            options["temperature"] = settings["temperature"]
     result["options"] = options
     if settings.get("thinking") is not None:
         result["think"] = settings["thinking"]

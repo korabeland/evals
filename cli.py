@@ -83,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repetitions per (model, harness, task) cell (default: 1).",
     )
 
+    run_parser.add_argument("--long-time-pass", action="store_true",
+                            help="Run only ladder T1 tasks with a separate 600-second agent limit.")
+
     bench_parser = subparsers.add_parser(
         "bench",
         help="Run a direct-call benchmark (harness=direct, no workspace).",
@@ -148,6 +151,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         pack=args.pack,
         task=args.task,
         reps=args.reps,
+        long_time_pass=args.long_time_pass,
     )
 
 

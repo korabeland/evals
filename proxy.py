@@ -354,7 +354,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     proxy.metrics.add_model_response(generation=gen)
                 first = time.monotonic() - start
                 send(json.dumps((anthropic_response if anthropic else openai_response)(last, obj["model"])).encode())
-            proxy.applied_settings.update(k for k, v in proxy.request_settings.items() if v is not None)
+            proxy.applied_settings.update(k for k, v in proxy.request_settings.items()
+                                          if v is not None and k not in proxy.unsupported_settings)
             proxy.metrics.add_call(last.get("prompt_eval_count", 0), last.get("eval_count", 0),
                                    time.monotonic() - start, first, generation=gen)
             self.wfile.write(b"0\r\n\r\n")
@@ -395,6 +396,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             obj = json.loads(body)
             if path in ("/api/chat", "/api/generate"):
                 obj.setdefault("options", {})
+                if "sampling" in proxy.request_settings:
+                    for key in ("temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"):
+                        obj["options"].pop(key, None)
+                    obj["options"].update(proxy.request_settings["sampling"])
+                    applied.add("sampling")
                 for key, target in (("context_length", "num_ctx"), ("temperature", "temperature")):
                     if proxy.request_settings.get(key) is not None:
                         obj["options"][target] = proxy.request_settings[key]
@@ -479,7 +485,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     return
 
         if resp.status == 200:
-            proxy.applied_settings.update(applied)
+            proxy.applied_settings.update(applied - proxy.unsupported_settings)
         elif resp.status >= 400:
             proxy.metrics.add_error(generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}")
 
@@ -656,6 +662,7 @@ class LoggingProxy:
         self.extra_headers = {name.title(): value for name, value in (extra_headers or {}).items()}
         self.request_settings = {}
         self.applied_settings = set()
+        self.unsupported_settings = set()
         self.native_settings = True
         self.reasoning_provider = "ollama"
         self.port = port

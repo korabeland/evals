@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -29,6 +29,7 @@ class ModelEntry:
     context_length: int | None = None
     temperature: float | None = None
     thinking: str | None = None
+    sampling: dict = field(default_factory=dict)
     upstream: str | None = None
     api_key_env: str | None = None
     free_tier: bool = False
@@ -103,13 +104,20 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
         temperature = fields.get("temperature")
         if temperature is not None and (type(temperature) not in (int, float) or not math.isfinite(temperature) or not 0 <= temperature <= 2):
             raise ConfigError(f"{path}: entry {name!r}: temperature must be finite and between 0 and 2")
+        sampling = fields.get("sampling", {})
+        if not isinstance(sampling, dict) or any(
+            key not in {"top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"}
+            or type(value) not in (int, float) or not math.isfinite(value)
+            for key, value in sampling.items()
+        ):
+            raise ConfigError(f"{path}: entry {name!r}: invalid sampling parameters")
         if fields.get("thinking") is not None and not isinstance(fields["thinking"], str):
             raise ConfigError(f"{path}: entry {name!r}: thinking must be a string")
         if "host" in fields:
             raise ConfigError(f"{path}: entry {name!r}: host is unsupported; use upstream")
-        for field in ("upstream", "api_key_env"):
-            if fields.get(field) is not None and (not isinstance(fields[field], str) or not fields[field]):
-                raise ConfigError(f"{path}: entry {name!r}: {field} must be a nonempty string")
+        for field_name in ("upstream", "api_key_env"):
+            if fields.get(field_name) is not None and (not isinstance(fields[field_name], str) or not fields[field_name]):
+                raise ConfigError(f"{path}: entry {name!r}: {field_name} must be a nonempty string")
         models[name] = ModelEntry(
             name=name,
             tag=tag,
@@ -117,6 +125,7 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             context_length=fields.get("context_length"),
             temperature=fields.get("temperature"),
             thinking=fields.get("thinking"),
+            sampling=sampling,
             upstream=fields.get("upstream"),
             api_key_env=fields.get("api_key_env"),
             free_tier=fields.get("free_tier", False),

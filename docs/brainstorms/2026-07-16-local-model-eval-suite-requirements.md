@@ -95,7 +95,7 @@ Resolved 2026-07-17 (grilling session). Settles the R6 grading question for the 
 
 **Core principle (from the Pi smoke test):** a grader observes the *workspace filesystem*, never the model's transcript. In that test the agent claimed success and *did* write the file — into a self-invented sibling directory. Any grader that trusts the model's account would have scored that a pass; one that checks the expected path catches it.
 
-- **Behavioral by default — run the code.** After the harness run completes, the grader executes the produced artifact (imports it, or runs it as a subprocess with known inputs) and checks what it *does*. "Pass" = the code works, robust to *how* the agent solved it. File-state inspection (asserting on file content/existence without executing) is reserved for the occasional task where behavior genuinely isn't the point (e.g. "create this config file").
+- **Behavioral by default: run the code.** After the harness run completes, the grader executes the produced artifact (imports it, or runs it as a subprocess with known inputs) and checks what it *does*. A grader pass means the code works, regardless of how the agent solved it. The runner records the final outcome under the taxonomy below. File-state inspection (asserting on file content/existence without executing) is reserved for the occasional task where behavior genuinely isn't the point (e.g. "create this config file").
 - **Correctness via assertion tests as the norm.** Each task has a hidden test with hand-written expected values (`assert solution(input) == known_output`, plus edge cases). Self-documenting and pins the specific behaviors that matter, without the whitespace/ordering/precision fragility of byte-diffing two implementations. A **golden reference** (write a correct solution once, run both, compare) stays available per-task for any task whose input space is too large/awkward to hand-derive — expected to be the exception.
 - **Python-only for v1, as a `coding-python` pack.** All five v1 tasks are Python; grading is a plain assert script / `pytest` in one environment. Language is a *pack-level* dimension: a future JS pack is new self-contained content (R8), not a runner change — the pack is named `coding-python` so no one is tempted to cram another language in and contaminate the cross-model comparison.
 - **Stdlib-only for v1.** Tasks are constrained so a correct solution needs nothing beyond the Python standard library — hermetic grading, no install step in the hot path, nothing that drifts and silently changes a result months later (protecting R9's March-vs-June comparability). Real agent capability (parsing, data transforms, file I/O, a CLI) is fully exercisable in stdlib.
@@ -125,7 +125,7 @@ Resolved 2026-07-17 (grilling session). Settles the R3 sandboxing + metric-extra
 
 - **(i) No cross-run contamination** — hard requirement; the same task runs many times (R14 repetitions, sweeps) and one run's leftover files must never fake another's result.
 - **(ii) No *accidental* host-file writes** — a confused relative path must land on scratch, not your real repos. Cheap mitigation, not hard enforcement.
-- **Out of scope for v1:** defending against *deliberate* absolute-path escape (the models are sometimes wrong, not adversarial), and git-diff baselines (grading asserts against a declared artifact path, so no tree-diff is needed). The Pi caveat — agent wrote to a self-invented sibling dir — is an *accidental* misplacement already caught by the artifact-path contract as `no_artifact`; it does not justify OS-level sandboxing.
+- **Out of scope for v1:** defending against *deliberate* absolute-path escape (the models are sometimes wrong, not adversarial), and git-diff baselines (grading asserts against a declared artifact path, so no tree-diff is needed). The Pi caveat, an agent writing to a self-invented sibling directory, is an accidental misplacement caught by the [artifact contract](#grading-mechanism). It does not justify OS-level sandboxing.
 
 **Sandboxing mechanism:**
 
@@ -163,7 +163,7 @@ The original five tasks remain the smoke pack. For current versions and grader c
 
 | # | id | Capability | Difficulty | Artifact contract | Grading |
 |---|---|---|---|---|---|
-| 1 | `create_file` | Tool-use floor | Floor | write `output.txt` (workspace root) | exists at path AND content == `READY`; missing/misplaced → `fail`/`no_artifact` |
+| 1 | `create_file` | Tool-use floor | Floor | write `output.txt` (workspace root) | exists at path AND content == `READY`; final outcomes follow the [grading contract](#grading-mechanism) |
 | 2 | `implement_function` | Implement from spec | Easy–med | `wordcount.py` exposing `top_words(text, n)` | assert cases incl. a **tie-break** (ties → alphabetical) and **n > distinct** (spec-adherence probes) |
 | 3 | `edit_code` | Surgical edit | Med | seed `calc.py` (add/sub/mul) → add `divide` | `divide` works + raises `ValueError` on `/0` **AND existing ops still pass** (regression check = the real probe) |
 | 4 | `write_tests` | Comprehension + verification | Med–hard | seed `is_valid.py` (correct `is_valid_password`) → write `test_is_valid.py` | Mutation grading; see the [current grader](../../tasks/coding_python/write_tests/grade.py) for the seed and mutant set. Kills `assert True`. |

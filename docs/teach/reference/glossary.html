@@ -102,14 +102,14 @@
 <h2>Outcomes</h2>
 <dl>
   <dt><span class="val">pass</span></dt>
-  <dd>The grader ran the model's work and confirmed it does what was asked. The only outcome that deletes the workspace.</dd>
+  <dd>The run met the <a href="../../brainstorms/2026-07-16-local-model-eval-suite-requirements.md#grading-mechanism">grading contract</a>. The only outcome that deletes the workspace.</dd>
 
   <dt><span class="val">fail</span></dt>
   <dd><strong>The model didn't deliver.</strong> Counts against its score. See the <a href="../../brainstorms/2026-07-16-local-model-eval-suite-requirements.md#grading-mechanism">outcome definitions</a> for failure reasons and the Pi tool-use rule.</dd>
 
   <dt><span class="val">error</span></dt>
   <dd><strong>Your setup was broken, not the model.</strong> A missing program, a bug in the suite itself. These rows are <strong>thrown out of every average</strong> and should be re-run, not scored.</dd>
-  <dd class="warn">Model-caused timeouts count against the score. Excluding them would inflate a model's ranking. See the <a href="../../ladder-build.md">ladder guide</a> for the boundary between a timeout and an upstream outage.</dd>
+  <dd class="warn">Model-caused timeouts count against the score. Excluding them would inflate a model's ranking. See the <a href="../../brainstorms/2026-07-16-local-model-eval-suite-requirements.md#grading-mechanism">grading contract</a> for the boundary between a timeout and an upstream outage.</dd>
 </dl>
 
 <h2>Measurements</h2>

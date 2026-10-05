@@ -16,7 +16,8 @@ current run — no request tagging).
 Outcome taxonomy note: model-caused timeouts count against pass rate;
 excluding them would inflate a hang-prone model's ranking. A proven upstream
 outage before any accepted model response is an infrastructure error even
-at the agent cap. See docs/ladder-build.md for the reporting boundary.
+at the agent cap. See the Grading mechanism section in
+docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md.
 """
 
 from __future__ import annotations

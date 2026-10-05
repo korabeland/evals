@@ -42,7 +42,12 @@ def test_registry_equal_context_explicit_thinking_and_ornith_card():
         assert models[name].thinking == ('off' if name == 'lfm2.5-8b' else 'on')
     assert models['qwen3.5-9b-mtp'].tag == 'qwen3.5:9b-mtp-nvfp4-64k'
     assert models['lfm2.5-8b'].temperature is None
-    assert models['qwen3.5-9b-mtp'].temperature is None
+    for name in ('qwen3.5-9b-mtp', 'qwen3.6-35b-a3b'):
+        assert models[name].temperature == 0.6
+        assert models[name].sampling == {'top_p': 0.95, 'top_k': 20, 'presence_penalty': 0.0}
+    assert models['qwen3.5-9b'].context_length is None
+    assert models['qwen3.5-9b'].temperature is None
+    assert models['qwen3.5-9b'].sampling == {}
     assert models['ornith-1.5-9b'].temperature == 0.6
     assert models['ornith-1.5-9b'].sampling['presence_penalty'] == 0.0
 
@@ -224,20 +229,27 @@ def test_report_counts_historical_missing_failure_reasons():
                        'thinking': None, 'capabilities': ['tools', 'thinking']}, True),
     ('lfm2.5-8b', {'details': {'format': 'gguf'}, 'parameters': 'temperature 0.2\ntop_k 80\n',
                    'thinking': {'values': [False]}}, False),
-    ('qwen3.5-9b-mtp', {'details': {'format': 'safetensors'}, 'parameters': 'num_ctx 64000\n',
+    ('qwen3.5-9b-mtp', {'details': {'format': 'safetensors'},
+                        'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
                         'thinking': {'values': [False, True]}}, True),
-    ('qwen3.6-35b-a3b', {'details': {'format': 'safetensors'}, 'parameters': 'num_ctx 64000\n',
+    ('qwen3.6-35b-a3b', {'details': {'format': 'safetensors'},
+                        'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
+                        'thinking': {'values': [False, True]}}, True),
+    ('qwen3.5-9b', {'details': {'format': 'safetensors'},
+                        'parameters': 'num_ctx 131072\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
                         'thinking': {'values': [False, True]}}, True),
 ])
-@pytest.mark.parametrize('path', ['/api/chat', '/v1/chat/completions', '/v1/messages'])
-def test_screen_settings_reach_backend_and_result_rows(rig, monkeypatch, name, metadata, thinking, path):
+@pytest.mark.parametrize('path', ['/api/chat', '/api/generate', '/v1/chat/completions', '/v1/messages'])
+def test_registry_settings_reach_backend_and_result_rows(rig, monkeypatch, name, metadata, thinking, path):
     from proxy import LoggingProxy
     from test_proxy import free_port, stub_upstream
 
     def respond(handler):
         payload = metadata if handler.path == '/api/show' else (
             {'message': {'content': 'READY'}, 'done': True, 'prompt_eval_count': 1, 'eval_count': 1}
-            if handler.path == '/api/chat' else {'models': []})
+            if handler.path in ('/api/chat', '/api/generate') else {
+                'models': [{'name': 'qwen3.5-9b:latest', 'context_length': 131072}]
+                if name == 'qwen3.5-9b' else []})
         body = json.dumps(payload).encode()
         handler.send_response(200)
         handler.send_header('Content-Length', str(len(body)))
@@ -249,7 +261,10 @@ def test_screen_settings_reach_backend_and_result_rows(rig, monkeypatch, name, m
 import json, os, urllib.request
 request = urllib.request.Request(os.environ['TEST_SETTINGS_URL'],
     json.dumps({'model': os.environ['TEST_SETTINGS_MODEL'], 'messages': [],
-                'stream': False, 'max_tokens': 100}).encode(), {'Content-Type': 'application/json'})
+                'prompt': 'test', 'stream': False, 'max_tokens': 100,
+                'temperature': 0.7, 'top_p': 0.1, 'top_k': 5,
+                'options': {'temperature': 0.7, 'top_p': 0.1, 'top_k': 5,
+                            'presence_penalty': 2.0}}).encode(), {'Content-Type': 'application/json'})
 with urllib.request.urlopen(request, timeout=5) as response:
     response.read()
 open('output.txt', 'w').write('READY')
@@ -269,16 +284,28 @@ open('output.txt', 'w').write('READY')
         monkeypatch.setattr(runner, 'PROXY_UPSTREAM', f'http://127.0.0.1:{port}')
         assert runner.run([name], ['fake'], 'toy-pack', models_toml=rig.models_toml,
                           tasks_dir=rig.tasks_dir, results_path=rig.results_path) == 0
-    sent = [json.loads(r['body']) for r in received if r['path'] == '/api/chat']
+    sent = [json.loads(r['body']) for r in received if r['path'] in ('/api/chat', '/api/generate')]
     assert len(sent) == 1
-    assert sent[0]['options']['num_ctx'] == 64000
+    if name == 'qwen3.5-9b':
+        assert 'num_ctx' not in sent[0]['options']
+    else:
+        assert sent[0]['options']['num_ctx'] == 64000
     assert sent[0]['think'] is thinking
     row = resultslog.read(rig.results_path)[0]
     assert row['status'] == 'pass'
-    assert row['context_length'] == 64000
+    assert row['context_length'] == (131072 if name == 'qwen3.5-9b' else 64000)
     assert row['thinking'] == ('on' if thinking else 'off')
-    assert json.loads(row['sampling_params'])['effective']['thinking'] is thinking
-    if metadata['details']['format'] == 'safetensors':
+    settings = json.loads(row['sampling_params'])
+    assert settings['effective']['thinking'] is thinking
+    if name.startswith('qwen'):
+        expected = {'temperature': 1.0 if name == 'qwen3.5-9b' else 0.6,
+                    'top_p': 0.95, 'top_k': 20,
+                    'presence_penalty': 1.5 if name == 'qwen3.5-9b' else 0.0}
+        assert {key: sent[0]['options'][key] for key in expected} == expected
+        assert settings['effective']['sampling'] == expected
+        assert row['temperature'] == expected['temperature']
+        assert settings['sampling_source'] == ('ollama-model-parameters' if name == 'qwen3.5-9b' else 'registry')
+    if metadata['details']['format'] == 'safetensors' and name != 'qwen3.5-9b':
         assert 'context_enforcement=unconfirmed:model-parameter' in row['condition']
 
 

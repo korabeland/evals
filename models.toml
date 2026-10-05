@@ -52,13 +52,14 @@
 ["qwen3.6-35b-a3b"]      # MLX nvfp4, 35B MoE — the pinned daily driver
 tag = "qwen3.6-35b-a3b"
 backend = "local"
+temperature = 0.6
+sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
 context_length = 64000
 thinking = "on"
 
 ["qwen3.5-9b"]           # MLX nvfp4 — the second pinned model
 tag = "qwen3.5-9b"
 backend = "local"
-context_length = 64000
 thinking = "on"
 
 ["ornith-1.5-9b"]        # GGUF Q4_K_M, 9.0B — boolean thinking
@@ -73,6 +74,8 @@ thinking = "on"
 ["qwen3.5-9b-mtp"]       # MLX safetensors nvfp4, 9.7B — boolean thinking
 tag = "qwen3.5:9b-mtp-nvfp4-64k"
 backend = "local"
+temperature = 0.6
+sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
 context_length = 64000
 thinking = "on"
 

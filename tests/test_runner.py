@@ -148,6 +148,10 @@ def rig(tmp_path, monkeypatch):
     # digest fetch and memory poller exercise their tolerate-unreachable
     # paths without slowing the tests down.
     monkeypatch.setattr(runner, "PROXY_UPSTREAM", "http://127.0.0.1:9")
+    real_post = ollamaapi.post_json
+    monkeypatch.setattr(ollamaapi, "post_json", lambda url, *args, **kwargs:
+                        {"details": {"format": "gguf"}} if url == "http://127.0.0.1:9/api/show"
+                        else real_post(url, *args, **kwargs))
     # Belt and suspenders: even if a fake adapter grew the pi prepare hook,
     # the suite must never touch the real ~/.pi during tests.
     monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "guard-models.json")
@@ -790,6 +794,7 @@ def test_metric_fields_blended_rate_on_burst_delivery():
 
 
 def test_mlx_row_records_engine_default_and_unapplied_context(rig, monkeypatch):
+    rig.models_toml.write_text(rig.models_toml.read_text().replace("8192", "64000"))
     monkeypatch.setattr(runner.ollamaapi, "post_json", lambda *args, **kwargs: {
         "details": {"format": "safetensors"}, "parameters": "num_ctx 64000\n",
         "thinking": {"values": [False, True]},
@@ -802,7 +807,6 @@ def test_mlx_row_records_engine_default_and_unapplied_context(rig, monkeypatch):
     assert run_rig(rig, ["fake-mlx"]) == 0
     row = resultslog.read(rig.results_path)[0]
     assert row["context_length"] == 64000
-    assert row["context_length"] != 8192
     assert "context_override=not-applied:mlx-ignores-num_ctx,default=64000" in row["condition"]
     assert row["temperature"] is None  # no observed settings application in the stub
 

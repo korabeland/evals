@@ -380,16 +380,14 @@ def _runtime_settings(entry, upstream):
         headers = _request_headers(entry)
         info = ollamaapi.post_json(upstream + "/api/show", {"model": entry.tag}, API_TIMEOUT_S,
                                   **({"headers": headers} if headers else {}))
-    except Exception:
-        # Unknown capabilities must not turn a label into a claimed setting.
-        settings["thinking"] = None
+    except Exception as exc:
+        if entry.thinking is not None or (entry.backend == "local" and entry.context_length is not None):
+            raise RuntimeError(f"{entry.tag}: requested settings cannot be confirmed: model capabilities unavailable") from exc
         notes.append("model-capabilities=unavailable")
-        if entry.context_length is not None and entry.backend == "local":
-            notes.append("context_override=not-applied:capabilities-unavailable")
         return settings, defaults, notes
     if entry.backend == "local":
         sampling = {}
-        for line in info.get("parameters", "").splitlines():
+        for line in (info.get("parameters") or "").splitlines():
             parts = line.split()
             if len(parts) == 2 and parts[0] in {
                 "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"
@@ -415,18 +413,23 @@ def _runtime_settings(entry, upstream):
         except Exception:
             pass
         if effective is None:
-            match = re.search(r"^num_ctx\s+(\d+)\s*$", info.get("parameters", ""), re.MULTILINE)
+            match = re.search(r"^num_ctx\s+(\d+)\s*$", info.get("parameters") or "", re.MULTILINE)
             effective = int(match.group(1)) if match else None
+            notes.append("context_enforcement=unconfirmed:model-parameter")
         if effective is not None:
             defaults["context_length"] = effective
         if entry.context_length is not None:
+            if effective != entry.context_length:
+                raise RuntimeError(f"{entry.tag}: MLX context {effective or 'unknown'} does not match requested {entry.context_length}")
             settings["context_length"] = entry.context_length
             notes.append(f"context_override=not-applied:mlx-ignores-num_ctx,default={effective or 'unknown'}")
     elif entry.backend == "local" and info.get("details", {}).get("format") == "gguf":
         settings["context_length"] = entry.context_length
     elif entry.backend == "local" and entry.context_length is not None:
-        notes.append("context_override=not-applied:unknown-engine")
-    values = info.get("thinking", {}).get("values", [])
+        raise RuntimeError(f"{entry.tag}: requested context cannot be confirmed: unknown engine")
+    values = (info.get("thinking") or {}).get("values")
+    if values is None:
+        values = [False, True] if "thinking" in (info.get("capabilities") or []) else []
     if entry.thinking is not None:
         if entry.thinking in ("off", "none"):
             settings["thinking"] = False if False in values else None
@@ -435,7 +438,7 @@ def _runtime_settings(entry, upstream):
         elif entry.thinking not in values:
             settings["thinking"] = None
         if settings["thinking"] is None:
-            notes.append("thinking_override=not-applied:unsupported-level")
+            raise RuntimeError(f"{entry.tag}: unsupported thinking setting {entry.thinking!r}")
     return settings, defaults, notes
 
 
@@ -660,7 +663,7 @@ def run(
                     verdict = Verdict("error", detail)
                 else:
                     verdict = grading.grade(task_obj, ws)
-                    if (verdict.status == "fail" and verdict.failure_reason == "no_artifact"
+                    if (verdict.status != "error" and verdict.failure_reason != "timeout"
                             and harness_name == "pi" and _pi_used_tools(ws) is False):
                         verdict = Verdict("fail", "no_tool_calls")
 

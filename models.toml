@@ -26,7 +26,7 @@
 #                   overrides, for published settings missing from Ollama.
 #   thinking        optional requested level, resolved using /api/show for
 #                   local models. Boolean-only models log on/off, not a
-#                   fabricated medium level. Unsupported overrides are recorded explicitly in the condition.
+#                   fabricated medium level. Unsupported requested settings stop execution before the harness starts.
 #                   For route limits and application records, see docs/ladder-build.md.
 #
 # Copy-paste template for a new entry (quote the key if it contains dots,
@@ -52,13 +52,13 @@
 ["qwen3.6-35b-a3b"]      # MLX nvfp4, 35B MoE — the pinned daily driver
 tag = "qwen3.6-35b-a3b"
 backend = "local"
-context_length = 32768
+context_length = 64000
 thinking = "on"
 
 ["qwen3.5-9b"]           # MLX nvfp4 — the second pinned model
 tag = "qwen3.5-9b"
 backend = "local"
-context_length = 32768
+context_length = 64000
 thinking = "on"
 
 ["ornith-1.5-9b"]        # GGUF Q4_K_M, 9.0B — boolean thinking
@@ -67,20 +67,20 @@ backend = "local"
 # https://huggingface.co/ornith-ai/Ornith-1.5-9B (precise coding tasks)
 temperature = 0.6
 sampling = { top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0, repeat_penalty = 1.0 }
-context_length = 32768
+context_length = 64000
 thinking = "on"
 
 ["qwen3.5-9b-mtp"]       # MLX safetensors nvfp4, 9.7B — boolean thinking
-tag = "qwen3.5:9b-mtp-nvfp4"
+tag = "qwen3.5:9b-mtp-nvfp4-64k"
 backend = "local"
-context_length = 32768
+context_length = 64000
 thinking = "on"
 
 ["lfm2.5-8b"]            # GGUF Q4_K_M, 8.5B — boolean thinking
 tag = "lfm2.5:8b"
 backend = "local"
-context_length = 32768
-thinking = "on"
+context_length = 64000
+thinking = "off"
 
 # Historical reference model. Cloud usage is credit-metered; this entry is
 # not authorized for new runs until free eligibility is declared explicitly. The signed-in local daemon proxies :cloud tags to

@@ -269,10 +269,9 @@ def _render_table(cells: list[dict]) -> list[str]:
             + f"  {_blank(c['seconds_per_pass'], '{:.1f}')}  {_blank(c['pack'])}/{_blank(c['pack_version'])} {c['tier']} {c['condition']}"
             + " " + json.dumps(c["measurement"], sort_keys=True)
         )
-    for cell in cells:
-        if cell["failures"]:
-            lines.append(f"  {cell['model_tag']} x {cell['harness']} failures: " +
-                         ", ".join(f"{reason}={count}" for reason, count in cell["failures"].items()))
+        if c["failures"]:
+            lines.append("  failures: " +
+                         ", ".join(f"{reason}={count}" for reason, count in c["failures"].items()))
     return lines
 
 

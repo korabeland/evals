@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Entry point for the eval suite: `run` a sweep, or `report` on past runs.
+"""Command-line dispatch for the eval suite.
 
-This module only does argument parsing. The actual work (running a matrix of
-model x harness x task combinations, or aggregating the results log into a
-table) lives in runner.py and report.py. Validation of model/harness/pack
-names for `run` lives in runner.run; `bench` validates its own --model here
+Validation of model/harness/pack names for `run` lives in runner.run;
+`bench` validates its own --model here
 via validate_choices (it loads the registry itself and never goes through
 runner).
 """

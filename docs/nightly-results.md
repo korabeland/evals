@@ -14,17 +14,10 @@ files, submit [the publish job](examples/nightly-publish-results.toml) directly:
 python3 -m nightshift.submit ~/ai-workstation/evals/docs/examples/nightly-publish-results.toml
 ```
 
-The example uses the launchd environment verified in Nightshift's evals
-manifest: a login shell, the live evals directory, no foreign `PYTHONPATH`,
-`~/.local/bin` prepended to `PATH`, and the absolute Miniforge interpreter.
-The exact command inside `/bin/zsh -lc` is:
+The [publish job](examples/nightly-publish-results.toml) owns the launchd
+command, environment, and resource settings.
 
-```sh
-cd $HOME/ai-workstation/evals && unset PYTHONPATH && export PATH="$HOME/.local/bin:$PATH" && exec /opt/homebrew/Caskroom/miniforge/base/bin/python3 cli.py publish-results
-```
-
-The job needs no model. Its cap is five minutes and 0.5 GB. Individual Git
-commands time out after two minutes. Publication logs start with
+Individual Git commands time out after two minutes. Publication logs start with
 `publish-results:`. Push rejection, rebase failure, and other Git or file
 errors return nonzero, leaving results in the live folder for retry next night.
 Successful publication and benign skips, such as no new rows, return zero.
@@ -34,6 +27,8 @@ uncommitted rows, including rows left by earlier nights.
 
 Publication requires the live checkout to be on `main`, with nothing except
 `results.csv` staged. Historical rows and the header must remain unchanged.
+An unmet requirement skips publication and returns zero. Pending local merge
+commits or commits that change other files also skip publication and return zero.
 Unrelated unstaged and untracked files are preserved. The publisher uses a
 private Git index and creates commits without hooks, so no other file or
 co-author trailer is added. It does not stash, reset, discard changes, rewrite

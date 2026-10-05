@@ -1,4 +1,4 @@
-"""Publication of append-only results, without touching other files."""
+"""Publish append-only results while preserving unrelated local edits."""
 from __future__ import annotations
 
 import csv
@@ -60,7 +60,7 @@ def publish(repo: Path) -> int:
         if added:
             date = datetime.now(timezone.utc).date().isoformat()
             message = f"chore(results): nightly {date} ({len(added)} rows)"
-            # A private index bypasses hooks and cannot include unrelated files.
+            # A private index isolates staged files; commit-tree bypasses hooks.
             with tempfile.TemporaryDirectory(prefix=".publish-results-", dir=repo) as tmp:
                 env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
                 _git(repo, "read-tree", head, env=env)

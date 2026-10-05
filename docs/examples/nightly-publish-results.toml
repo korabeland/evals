@@ -1,4 +1,4 @@
-# Whoever submits nightly eval jobs submits this job last; Firstmate routinely does this.
+# Submission order and publication behavior: ../nightly-results.md
 [job]
 project = "evals"
 id = "publish-results"

@@ -35,4 +35,4 @@ Aggregation and error replacement distinguish resolved execution settings, harne
 
 Failed workspaces retain harness stdout/stderr, grader stdout/stderr, mutation or hidden-test logs, and requested/applied settings. Their location is in the row's notes.
 
-The accepted staged plan ships T0 to T2 and defers T3/T4 as private, parameterised tasks. A Pi extension, nightly submission, model pulls and paid cloud calibration remain follow-up work. T1/T2 difficulty is not yet calibrated by model sweeps.
+The accepted staged plan ships T0 to T2 and defers T3/T4 as private, parameterised tasks. A Pi extension, model pulls and paid cloud calibration remain follow-up work. For nightly submission and publication, see the [nightly results guide](nightly-results.md). T1/T2 difficulty is not yet calibrated by model sweeps.

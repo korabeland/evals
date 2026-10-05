@@ -211,11 +211,11 @@ def test_mlx_context_records_verified_default_instead_of_requested_value(monkeyp
     monkeypatch.setattr(runner.ollamaapi,'post_json',lambda *args,**kwargs:{'details':{'format':'safetensors'},'parameters':'num_ctx 64000\n','thinking':{'values':[False,True]}})
     monkeypatch.setattr(runner.ollamaapi,'fetch_json',lambda *args,**kwargs:{'models':[{'name':'daily:latest','context_length':64000}]})
     settings,defaults,notes=runner._runtime_settings(entry,'http://unused')
-    assert settings=={'context_length':None,'temperature':0.7,'thinking':True}
+    assert settings=={'context_length':32768,'temperature':0.7,'thinking':True,'sampling':{'temperature':0.7}}
     assert defaults=={'context_length':64000}
     assert notes==['context_override=not-applied:mlx-ignores-num_ctx,default=64000']
     sent=native_request({'model':'daily','messages':[]},settings)
-    assert 'num_ctx' not in sent['options']
+    assert sent['options']['num_ctx'] == 32768
 
 
 def test_gguf_context_is_sent_as_a_real_override(monkeypatch):

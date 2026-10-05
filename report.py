@@ -95,7 +95,7 @@ def _measurement_identity(row):
         "backend_name", "model_digest", "harness_version",
     )) + (tier_for(row), row.get("condition") or "historical",
           parameters.get("route"), json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
-          _settings_identity(row))
+          _settings_identity(row), json.dumps(parameters.get("effective", {}).get("sampling"), sort_keys=True))
 
 
 def _comparison_identity(row):
@@ -104,7 +104,7 @@ def _comparison_identity(row):
             row.get("backend_name"), parameters.get("route"),
             json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
             parameters.get("protocol") or row.get("condition") or "historical",
-            _settings_identity(row))
+            _settings_identity(row), json.dumps(parameters.get("effective", {}).get("sampling"), sort_keys=True))
 
 
 def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
@@ -157,8 +157,13 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     counts.update({r.get("task"): 0 for r in rows_in_cell})
     for r in valid:
         counts[r.get("task")] += 1
+    failures = defaultdict(int)
+    for row in valid:
+        if row.get("status") == "fail":
+            failures[row.get("failure_reason") or "unspecified"] += 1
     measurement = {key: rows_in_cell[0].get(key) for key in ("model_digest", "harness_version")}
     measurement.update(zip(("temperature", "thinking", "context_length"), _settings_identity(rows_in_cell[0])))
+    measurement["sampling"] = parameters.get("effective", {}).get("sampling")
     measurement.update(route=parameters.get("route"), agent_timeouts=parameters.get("agent_timeouts"))
     return {
         "pack": rows_in_cell[0].get("task_pack"),
@@ -182,6 +187,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "total_cost": total_cost,
         "last_run_date": last_run_date,
         "error_count": error_count,
+        "failures": dict(sorted(failures.items())),
     }
 
 
@@ -263,6 +269,10 @@ def _render_table(cells: list[dict]) -> list[str]:
             + f"  {_blank(c['seconds_per_pass'], '{:.1f}')}  {_blank(c['pack'])}/{_blank(c['pack_version'])} {c['tier']} {c['condition']}"
             + " " + json.dumps(c["measurement"], sort_keys=True)
         )
+    for cell in cells:
+        if cell["failures"]:
+            lines.append(f"  {cell['model_tag']} x {cell['harness']} failures: " +
+                         ", ".join(f"{reason}={count}" for reason, count in cell["failures"].items()))
     return lines
 
 
@@ -337,6 +347,7 @@ def _cell_to_json(cell: dict) -> dict:
         "cost_usd_sum": cell["total_cost"],
         "last_run": cell["last_run_date"],
         "errors": cell["error_count"],
+        "failures": cell["failures"],
     }
 
 

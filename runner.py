@@ -232,6 +232,32 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
     return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 
 
+def _pi_used_tools(ws: Path) -> bool | None:
+    """Only structured Pi events prove tool use; prose JSON is still text.
+
+    Missing/malformed/incomplete transcripts are unknown, never a new failure.
+    """
+    path = ws / "harness_stdout.txt"
+    if not path.is_file():
+        return None
+    completed = False
+    try:
+        for line in path.read_text().splitlines():
+            event = json.loads(line)
+            if event.get("type") == "tool_execution_start":
+                return True
+            message = event.get("message", {})
+            if message.get("role") == "assistant" and any(
+                part.get("type") == "toolCall" for part in message.get("content", [])
+                if isinstance(part, dict)
+            ):
+                return True
+            completed |= event.get("type") == "agent_end"
+    except (ValueError, OSError, AttributeError, TypeError):
+        return None
+    return False if completed else None
+
+
 def _metric_fields(snap: dict) -> dict:
     """Turn a proxy snapshot into results-log columns.
 
@@ -338,6 +364,8 @@ def _runtime_settings(entry, upstream):
     settings = {"context_length": None, "temperature": entry.temperature, "thinking": entry.thinking}
     defaults = {}
     notes = []
+    if entry.backend == "local":
+        settings["sampling"] = dict(entry.sampling)
     if entry.backend != "local":
         if entry.context_length is not None:
             notes.append("context_override=not-applied:cloud-managed")
@@ -359,6 +387,23 @@ def _runtime_settings(entry, upstream):
         if entry.context_length is not None and entry.backend == "local":
             notes.append("context_override=not-applied:capabilities-unavailable")
         return settings, defaults, notes
+    if entry.backend == "local":
+        sampling = {}
+        for line in info.get("parameters", "").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] in {
+                "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"
+            }:
+                try:
+                    sampling[parts[0]] = int(parts[1]) if parts[0] == "top_k" else float(parts[1])
+                except ValueError:
+                    continue
+        sampling.update(entry.sampling)
+        if entry.temperature is not None:
+            sampling["temperature"] = entry.temperature
+        settings["sampling"] = sampling
+        if entry.temperature is None:
+            settings["temperature"] = sampling.get("temperature")
     is_mlx = info.get("details", {}).get("format") == "safetensors"
     if entry.backend == "local" and is_mlx:
         effective = None
@@ -375,6 +420,7 @@ def _runtime_settings(entry, upstream):
         if effective is not None:
             defaults["context_length"] = effective
         if entry.context_length is not None:
+            settings["context_length"] = entry.context_length
             notes.append(f"context_override=not-applied:mlx-ignores-num_ctx,default={effective or 'unknown'}")
     elif entry.backend == "local" and info.get("details", {}).get("format") == "gguf":
         settings["context_length"] = entry.context_length
@@ -385,7 +431,7 @@ def _runtime_settings(entry, upstream):
         if entry.thinking in ("off", "none"):
             settings["thinking"] = False if False in values else None
         elif True in values and all(type(v) is bool for v in values):
-            settings["thinking"] = True
+            settings["thinking"] = True if entry.thinking in ("on", "low", "medium", "high") else None
         elif entry.thinking not in values:
             settings["thinking"] = None
         if settings["thinking"] is None:
@@ -404,6 +450,7 @@ def run(
     tasks_dir: str | Path | None = None,
     results_path: str | Path | None = None,
     agent_cap_s: float | None = None,
+    long_time_pass: bool = False,
 ) -> int:
     """Run the requested matrix slice. Called by cli.py's run subcommand.
 
@@ -442,8 +489,18 @@ def run(
             )
         pack_info = packs[pack]
         tasks = _load_pack_tasks(pack_info, task)
+        if long_time_pass:
+            if pack != "coding-python-ladder" or (task is not None and any(
+                    not t.id.startswith("t1_") for t in tasks)):
+                raise config.ConfigError("--long-time-pass requires ladder T1 tasks")
+            tasks = [t for t in tasks if t.id.startswith("t1_")]
+            if not tasks:
+                raise config.ConfigError("long-time pass found no T1 tasks")
+            if agent_cap_s is not None:
+                raise config.ConfigError("long-time pass cannot be combined with agent_cap_s")
         agent_timeouts = {
-            t.id: min(t.agent_timeout_s, agent_cap_s) if agent_cap_s else t.agent_timeout_s
+            t.id: (600 if long_time_pass and t.id.startswith("t1_") else
+                   min(t.agent_timeout_s, agent_cap_s) if agent_cap_s else t.agent_timeout_s)
             for t in _load_pack_tasks(pack_info, None)
         }
     except config.ConfigError as e:
@@ -510,18 +567,31 @@ def run(
                 settings, defaults, setting_notes = _runtime_settings(entry, upstream)
                 proxy.request_settings = settings
                 proxy.applied_settings = set()
+                proxy.unsupported_settings = ({"context_length"} if any(
+                    note.startswith("context_override=not-applied") for note in setting_notes
+                ) else set())
                 proxy.native_settings = entry.backend == "local"
                 proxy.reasoning_provider = entry.backend
+                effective_settings = {**settings, **defaults}
+                if "context_length" in proxy.unsupported_settings:
+                    effective_settings["context_length"] = defaults.get("context_length")
                 row["sampling_params"] = json.dumps({
                     "protocol": 3, "route": upstream, "agent_timeouts": agent_timeouts,
                     "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
-                    "effective": {**settings, **defaults},
+                    "effective": effective_settings,
+                    "pass": "long-time-t1" if long_time_pass else "standard",
+                    "sampling_source": ("registry" if entry.temperature is not None or entry.sampling else
+                                        "unavailable" if "model-capabilities=unavailable" in setting_notes else
+                                        "ollama-model-parameters"),
+                    "unsupported": sorted(proxy.unsupported_settings),
                 }, sort_keys=True)
 
                 adapter = get_adapter(harness_name)
                 row["harness_version"] = adapter.version()
                 condition = getattr(adapter, "condition", None)
                 row["condition"] = condition(entry) if condition else "protocol=3"
+                if long_time_pass:
+                    row["condition"] += ";pass=long-time-t1;agent-limit=600"
                 if setting_notes:
                     row["condition"] += ";" + ";".join(setting_notes)
 
@@ -563,7 +633,11 @@ def run(
                     row.update(defaults)
                 for key in proxy.applied_settings:
                     value = proxy.request_settings[key]
-                    row[key] = ("on" if value is True else "off" if value is False else value)
+                    if key in resultslog.COLUMNS:
+                        row[key] = ("on" if value is True else "off" if value is False else value)
+                # Sending num_ctx does not prove MLX accepted it.
+                if "context_length" in defaults:
+                    row["context_length"] = defaults["context_length"] if snap.get("calls") else None
                 (ws / "settings.json").write_text(json.dumps({
                     "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
                     "sent": settings, "applied": sorted(proxy.applied_settings),
@@ -586,6 +660,9 @@ def run(
                     verdict = Verdict("error", detail)
                 else:
                     verdict = grading.grade(task_obj, ws)
+                    if (verdict.status == "fail" and verdict.failure_reason == "no_artifact"
+                            and harness_name == "pi" and _pi_used_tools(ws) is False):
+                        verdict = Verdict("fail", "no_tool_calls")
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason

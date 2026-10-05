@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import report
+import publish_results
 import resultslog
 import runner
 from benches import speed_bench, tool_bench
@@ -137,6 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format: fixed-width table (default) or machine-readable JSON.",
     )
 
+    subparsers.add_parser("publish-results", help="Commit and push nightly results to main.")
+
     return parser
 
 
@@ -192,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "publish-results":
+        return publish_results.publish(REPO_ROOT)
     if args.command == "run":
         return cmd_run(args)
     if args.command == "bench":

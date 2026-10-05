@@ -1,0 +1,14 @@
+# Copy to a dated job file and submit AFTER all that night's eval jobs.
+[job]
+project = "evals"
+id = "publish-results"
+command = [
+  "/bin/zsh", "-lc",
+  "cd $HOME/ai-workstation/evals && unset PYTHONPATH && export PATH=\"$HOME/.local/bin:$PATH\" && exec /opt/homebrew/Caskroom/miniforge/base/bin/python3 cli.py publish-results",
+]
+duration_cap_min = 5
+peak_gb = 0.5
+models = []
+on_preempt = "restartable"
+estimate_min = 1
+grace_s = 30

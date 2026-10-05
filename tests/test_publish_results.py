@@ -1,0 +1,211 @@
+"""Exercise publication against real disposable Git remotes, never GitHub."""
+from pathlib import Path
+import subprocess
+
+import pytest
+import publish_results
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+
+@pytest.fixture
+def repos(tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "--initial-branch=main", str(remote)], check=True, capture_output=True)
+    live = tmp_path / "live"
+    subprocess.run(["git", "clone", str(remote), str(live)], check=True, capture_output=True)
+    git(live, "config", "user.name", "Test")
+    git(live, "config", "user.email", "test@example.com")
+    (live / "results.csv").write_text("run_id,timestamp,model_tag\nold,2026-10-01,model\n")
+    (live / "other.txt").write_text("original\n")
+    git(live, "add", ".")
+    git(live, "commit", "-m", "initial")
+    git(live, "push", "origin", "main")
+    peer = tmp_path / "peer"
+    subprocess.run(["git", "clone", str(remote), str(peer)], check=True, capture_output=True)
+    git(peer, "config", "user.name", "Test")
+    git(peer, "config", "user.email", "test@example.com")
+    return live, peer, remote
+
+
+def append(repo, row="new,2026-10-05,model\n"):
+    with (repo / "results.csv").open("a") as stream:
+        stream.write(row)
+
+
+def publish(repo):
+    assert publish_results.publish(repo) == 0
+
+
+def advance(peer, file="other.txt", content="remote change\n"):
+    (peer / file).write_text(content)
+    git(peer, "add", file)
+    git(peer, "commit", "-m", "remote change")
+    git(peer, "push", "origin", "main")
+
+
+@pytest.mark.parametrize("case", ["branch", "detached", "staged", "no_rows", "edited"])
+def test_skip(repos, case, capsys):
+    live, _, remote = repos
+    head = git(live, "rev-parse", "HEAD")
+    if case != "no_rows":
+        append(live)
+    if case == "branch":
+        git(live, "checkout", "-b", "feature")
+    elif case == "detached":
+        git(live, "checkout", "--detach")
+    elif case == "staged":
+        (live / "other.txt").write_text("staged")
+        git(live, "add", "other.txt")
+    elif case == "edited":
+        (live / "results.csv").write_text("run_id,timestamp,model_tag\nchanged,date,model\n")
+    status = git(live, "status", "--porcelain")
+    content = (live / "results.csv").read_bytes()
+    publish(live)
+    assert "skipped" in capsys.readouterr().out
+    assert git(live, "rev-parse", "HEAD") == head == git(remote, "rev-parse", "main")
+    assert git(live, "status", "--porcelain") == status
+    assert (live / "results.csv").read_bytes() == content
+
+
+def test_commit_only_results(repos):
+    live, _, remote = repos
+    append(live)
+    (live / "other.txt").write_text("dirty")
+    (live / "untracked.txt").write_text("leave me")
+    git(live, "add", "results.csv")
+    publish(live)
+    assert git(live, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD") == "results.csv"
+    assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+    assert (live / "other.txt").read_text() == "dirty"
+    assert (live / "untracked.txt").read_text() == "leave me"
+    message = git(live, "log", "-1", "--format=%B")
+    assert message.startswith("chore(results): nightly ") and "(1 rows)" in message
+    assert "Co-authored" not in message
+
+
+def test_rebase_with_dirty_unrelated_file(repos, capsys):
+    live, peer, remote = repos
+    (peer / "new.txt").write_text("remote")
+    git(peer, "add", "new.txt")
+    git(peer, "commit", "-m", "add file")
+    git(peer, "push", "origin", "main")
+    remote_head = git(remote, "rev-parse", "main")
+    append(live)
+    (live / "other.txt").write_text("dirty")
+    publish(live)
+    assert "replayed" in capsys.readouterr().out
+    assert git(live, "rev-parse", "HEAD^") == remote_head
+    assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+    assert (live / "other.txt").read_text() == "dirty"
+    assert (live / "new.txt").read_text() == "remote"
+    assert git(live, "diff", "--cached", "--name-only") == ""
+
+
+def test_conflict_abort_preserves_commit_and_files(repos, capsys):
+    live, peer, remote = repos
+    append(peer, "remote,date,model\n")
+    git(peer, "add", "results.csv")
+    git(peer, "commit", "-m", "remote results")
+    git(peer, "push", "origin", "main")
+    append(live)
+    (live / "other.txt").write_text("dirty")
+    content = (live / "results.csv").read_bytes()
+    publish(live)
+    local = git(live, "rev-parse", "HEAD")
+    status = git(live, "status", "--porcelain")
+    assert "rebase aborted" in capsys.readouterr().out
+    assert (live / "results.csv").read_bytes() == content
+    assert (live / "other.txt").read_text() == "dirty"
+    publish(live)
+    assert git(live, "rev-parse", "HEAD") == local
+    assert git(live, "status", "--porcelain") == status
+    assert not list(live.glob(".publish-results-*"))
+    assert not Path(git(live, "rev-parse", "--absolute-git-dir"), "rebase-merge").exists()
+
+
+def test_push_failure_retries_without_new_rows(repos, capsys):
+    live, _, remote = repos
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    original = git(remote, "rev-parse", "main")
+    append(live)
+    publish(live)
+    assert "push failed" in capsys.readouterr().out
+    local = git(live, "rev-parse", "HEAD")
+    assert local != original == git(remote, "rev-parse", "main")
+    hook.unlink()
+    publish(live)
+    assert git(remote, "rev-parse", "main") == local
+    assert git(live, "rev-parse", "HEAD") == local
+
+
+def test_staged_filename_with_leading_space_skips(repos, capsys):
+    live, _, _ = repos
+    append(live)
+    (live / " results.csv").write_text("unrelated")
+    git(live, "add", " results.csv")
+    head = git(live, "rev-parse", "HEAD")
+    publish(live)
+    assert "other than results.csv are staged" in capsys.readouterr().out
+    assert git(live, "rev-parse", "HEAD") == head
+
+
+def test_rebase_updates_clean_remote_files(repos):
+    live, peer, remote = repos
+    advance(peer)
+    append(live)
+    publish(live)
+    assert (live / "other.txt").read_text() == "remote change\n"
+    assert git(live, "status", "--porcelain") == ""
+    assert git(live, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+
+
+def test_rebase_refuses_to_overwrite_dirty_remote_file(repos, capsys):
+    live, peer, remote = repos
+    advance(peer)
+    remote_head = git(remote, "rev-parse", "main")
+    (live / "other.txt").write_text("local dirty\n")
+    append(live)
+    content = (live / "results.csv").read_bytes()
+    publish(live)
+    assert "skipped" in capsys.readouterr().out
+    assert (live / "other.txt").read_text() == "local dirty\n"
+    assert (live / "results.csv").read_bytes() == content
+    assert git(remote, "rev-parse", "main") == remote_head
+    assert git(live, "diff", "--cached", "--name-only") == ""
+    assert git(live, "log", "-1", "--format=%s").startswith("chore(results): nightly")
+
+
+def test_unrelated_local_commit_never_pushed(repos, capsys):
+    live, _, remote = repos
+    remote_head = git(remote, "rev-parse", "main")
+    (live / "other.txt").write_text("local code\n")
+    git(live, "add", "other.txt")
+    git(live, "commit", "-m", "local code")
+    local = git(live, "rev-parse", "HEAD")
+    append(live)
+    publish(live)
+    assert "commits other than results-only" in capsys.readouterr().out
+    assert git(live, "rev-parse", "HEAD") == local
+    assert git(remote, "rev-parse", "main") == remote_head
+
+
+def test_retry_multiple_results_commits_after_remote_advance(repos):
+    live, peer, remote = repos
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    append(live)
+    publish(live)
+    hook.unlink()
+    advance(peer)
+    remote_head = git(remote, "rev-parse", "main")
+    append(live, "next,date,model\n")
+    publish(live)
+    assert git(live, "rev-parse", "HEAD~2") == remote_head
+    assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+    assert len(publish_results._rows((live / "results.csv").read_text())) == 3

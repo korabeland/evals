@@ -1,4 +1,4 @@
-"""Best-effort publication of append-only results, without touching other files."""
+"""Publication of append-only results, without touching other files."""
 from __future__ import annotations
 
 import csv
@@ -25,7 +25,7 @@ def _rows(content: str) -> list[dict]:
 
 
 def publish(repo: Path) -> int:
-    """Return success even when publication must wait for a later nightly run."""
+    """Return nonzero on publication errors, retaining results for retry."""
     def log(message):
         print(f"publish-results: {message}", flush=True)
 
@@ -89,7 +89,7 @@ def publish(repo: Path) -> int:
                 except RuntimeError as error:
                     _git(scratch, "rebase", "--abort")
                     log(f"rebase aborted; live checkout unchanged; retry later: {error}")
-                    return 0
+                    return 1
                 replayed = _git(scratch, "rev-parse", "HEAD")
                 _git(repo, "fetch", str(scratch), "replay")
                 # Git refuses overlapping dirty or untracked files. Unrelated
@@ -101,8 +101,9 @@ def publish(repo: Path) -> int:
             _git(repo, "push", "origin", "HEAD:refs/heads/main")
         except RuntimeError as error:
             log(f"push failed; local results commit retained for retry: {error}")
-            return 0
+            return 1
         log("published results to origin main")
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
-        log(f"skipped; results retained for retry: {error}")
+        log(f"failed; results retained for retry: {error}")
+        return 1
     return 0

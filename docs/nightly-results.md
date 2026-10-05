@@ -1,18 +1,17 @@
 # Publish nightly results
 
-Submit one final Nightshift job after all of that night's eval jobs. The final
-job runs `cli.py publish-results` alone, creating one commit for every new row
-in `results.csv`. Do not chain publication after individual eval jobs.
+Whoever submits the eval jobs each night also submits one final publish job
+last. Firstmate routinely does this. The final job runs `cli.py publish-results`
+alone, automatically committing all new rows in `results.csv` and pushing to
+`main` once it runs. Do not chain publication after individual eval jobs.
 Nightshift runs queued jobs one at a time in submission order. This changes
 only the submitted job files, not Nightshift itself.
 
-Copy [the example job](examples/nightly-publish-results.toml) to a dated file,
-for example `evals-publish-2026-10-05.toml`. From
-`~/ai-workstation/nightshift`, after submitting that night's eval job files,
-submit the final file with:
+From `~/ai-workstation/nightshift`, after submitting that night's eval job
+files, submit [the publish job](examples/nightly-publish-results.toml) directly:
 
 ```sh
-python3 -m nightshift.submit ~/ai-workstation/evals/docs/examples/evals-publish-2026-10-05.toml
+python3 -m nightshift.submit ~/ai-workstation/evals/docs/examples/nightly-publish-results.toml
 ```
 
 The example uses the launchd environment verified in Nightshift's evals
@@ -26,7 +25,9 @@ cd $HOME/ai-workstation/evals && unset PYTHONPATH && export PATH="$HOME/.local/b
 
 The job needs no model. Its cap is five minutes and 0.5 GB. Individual Git
 commands time out after two minutes. Publication logs start with
-`publish-results:` and return success even when publication must wait.
+`publish-results:`. Push rejection, rebase failure, and other Git or file
+errors return nonzero, leaving results in the live folder for retry next night.
+Successful publication and benign skips, such as no new rows, return zero.
 The commit message is `chore(results): nightly <UTC date> (<n> rows)`;
 the date is the publication date and the count covers all previously
 uncommitted rows, including rows left by earlier nights.
@@ -45,7 +46,7 @@ temporary clone inside the evals directory. A conflict aborts that temporary
 rebase, leaving the live checkout exactly as it was before replay. Independent
 appends to the same CSV can conflict; the publisher does not invent a merge.
 A successful replay is installed only if Git can preserve local edits.
-Overlapping dirty or untracked files cause a safe skip.
+Overlapping dirty or untracked files cause a failure without overwriting them.
 
 A push failure leaves the local results commit intact. The next publication
 retries pending results commits even if no new rows were added. With no new

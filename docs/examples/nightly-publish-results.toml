@@ -1,4 +1,4 @@
-# Copy to a dated job file and submit AFTER all that night's eval jobs.
+# Whoever submits nightly eval jobs submits this job last; Firstmate routinely does this.
 [job]
 project = "evals"
 id = "publish-results"

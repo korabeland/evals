@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+import cli
 import publish_results
 
 
@@ -113,13 +114,13 @@ def test_conflict_abort_preserves_commit_and_files(repos, capsys):
     append(live)
     (live / "other.txt").write_text("dirty")
     content = (live / "results.csv").read_bytes()
-    publish(live)
+    assert publish_results.publish(live) == 1
     local = git(live, "rev-parse", "HEAD")
     status = git(live, "status", "--porcelain")
     assert "rebase aborted" in capsys.readouterr().out
     assert (live / "results.csv").read_bytes() == content
     assert (live / "other.txt").read_text() == "dirty"
-    publish(live)
+    assert publish_results.publish(live) == 1
     assert git(live, "rev-parse", "HEAD") == local
     assert git(live, "status", "--porcelain") == status
     assert not list(live.glob(".publish-results-*"))
@@ -133,10 +134,12 @@ def test_push_failure_retries_without_new_rows(repos, capsys):
     hook.chmod(0o755)
     original = git(remote, "rev-parse", "main")
     append(live)
-    publish(live)
+    content = (live / "results.csv").read_bytes()
+    assert publish_results.publish(live) == 1
     assert "push failed" in capsys.readouterr().out
     local = git(live, "rev-parse", "HEAD")
     assert local != original == git(remote, "rev-parse", "main")
+    assert (live / "results.csv").read_bytes() == content
     hook.unlink()
     publish(live)
     assert git(remote, "rev-parse", "main") == local
@@ -171,8 +174,8 @@ def test_rebase_refuses_to_overwrite_dirty_remote_file(repos, capsys):
     (live / "other.txt").write_text("local dirty\n")
     append(live)
     content = (live / "results.csv").read_bytes()
-    publish(live)
-    assert "skipped" in capsys.readouterr().out
+    assert publish_results.publish(live) == 1
+    assert "failed" in capsys.readouterr().out
     assert (live / "other.txt").read_text() == "local dirty\n"
     assert (live / "results.csv").read_bytes() == content
     assert git(remote, "rev-parse", "main") == remote_head
@@ -200,7 +203,7 @@ def test_retry_multiple_results_commits_after_remote_advance(repos):
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
     append(live)
-    publish(live)
+    assert publish_results.publish(live) == 1
     hook.unlink()
     advance(peer)
     remote_head = git(remote, "rev-parse", "main")
@@ -209,3 +212,38 @@ def test_retry_multiple_results_commits_after_remote_advance(repos):
     assert git(live, "rev-parse", "HEAD~2") == remote_head
     assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
     assert len(publish_results._rows((live / "results.csv").read_text())) == 3
+
+
+def test_fetch_failure_preserves_results_and_index_for_retry(repos, capsys):
+    live, _, remote = repos
+    append(live)
+    git(live, "add", "results.csv")
+    head = git(live, "rev-parse", "HEAD")
+    status = git(live, "status", "--porcelain")
+    content = (live / "results.csv").read_bytes()
+    git(live, "remote", "set-url", "origin", str(remote.parent / "missing.git"))
+    assert publish_results.publish(live) == 1
+    assert "failed; results retained for retry" in capsys.readouterr().out
+    assert git(live, "rev-parse", "HEAD") == head == git(remote, "rev-parse", "main")
+    assert git(live, "status", "--porcelain") == status
+    assert (live / "results.csv").read_bytes() == content
+    git(live, "remote", "set-url", "origin", str(remote))
+    publish(live)
+    assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("case,expected", [("success", 0), ("no_rows", 0), ("rejected", 1)])
+def test_cli_returns_publication_status(repos, monkeypatch, case, expected):
+    live, _, remote = repos
+    monkeypatch.setattr(cli, "REPO_ROOT", live)
+    if case != "no_rows":
+        append(live)
+    if case == "rejected":
+        hook = remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+    assert cli.main(["publish-results"]) == expected
+    if expected == 0:
+        assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+    else:
+        assert git(remote, "rev-parse", "main") != git(live, "rev-parse", "HEAD")

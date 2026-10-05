@@ -56,4 +56,4 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 - **Layout**: flat modules at root (`cli.py`, `runner.py`, `proxy.py`, `grading.py`, `resultslog.py`, `report.py`, `config.py`, `ollamaapi.py`, `workspace.py`) + `harnesses/` (adapters), `tasks/<pack>/<task>/` (task.toml + prompt.md + grade.py, self-contained), `benches/`, `tests/`.
 - **Harnesses**: pi · qwen-code · goose · claude-code · opencode · mini-swe-agent (6 registered).
 - **Adding a model**: one table in `models.toml` (quote keys containing dots). **Adding a harness**: adapter module in `harnesses/` + one entry in `config.HARNESSES`. **Adding a task**: new self-contained dir under the pack — never reference harness names inside `tasks/`.
-- **Results log**: `results.csv` at repo root, append-only, committed to git.
+- **Results log**: `results.csv` at repo root holds current task-pack results and is committed to git; v1 rows stay frozen in `results-archive-v1.csv`.

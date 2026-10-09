@@ -615,6 +615,10 @@ def test_host_override_is_rejected_before_any_row(tmp_path, capsys):
 # Memory preflight: warn when a model won't fit beside pinned residents
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(
+    sys.platform != "darwin" or shutil.which("sysctl") is None,
+    reason="requires macOS memory information from sysctl hw.memsize",
+)
 def test_memory_preflight_warns_when_model_wont_fit(monkeypatch, capsys):
     """Big model + ~30 GB of pinned residents on a 48 GB machine -> warning."""
     def fake_fetch(url, timeout=None):

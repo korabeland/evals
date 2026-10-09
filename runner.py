@@ -455,6 +455,7 @@ def run(
     results_path: str | Path | None = None,
     agent_cap_s: float | None = None,
     long_time_pass: bool = False,
+    long_time_limit: int | None = None,
 ) -> int:
     """Run the requested matrix slice. Called by cli.py's run subcommand.
 
@@ -472,6 +473,13 @@ def run(
     # written: a config typo must never become status=error rows in the
     # append-only log.
     try:
+        if long_time_limit is not None:
+            if type(long_time_limit) is not int or long_time_limit <= 0:
+                raise config.ConfigError("--long-time-limit must be a positive integer number of seconds")
+            if not long_time_pass:
+                raise config.ConfigError("--long-time-limit requires --long-time-pass")
+        else:
+            long_time_limit = 600
         registry = config.load_models(models_toml)
         packs = config.discover_packs(tasks_dir)
         for name in models:
@@ -503,7 +511,7 @@ def run(
             if agent_cap_s is not None:
                 raise config.ConfigError("long-time pass cannot be combined with agent_cap_s")
         agent_timeouts = {
-            t.id: (600 if long_time_pass and t.id.startswith("t1_") else
+            t.id: (long_time_limit if long_time_pass and t.id.startswith("t1_") else
                    min(t.agent_timeout_s, agent_cap_s) if agent_cap_s else t.agent_timeout_s)
             for t in _load_pack_tasks(pack_info, None)
         }
@@ -595,7 +603,7 @@ def run(
                 condition = getattr(adapter, "condition", None)
                 row["condition"] = condition(entry) if condition else "protocol=3"
                 if long_time_pass:
-                    row["condition"] += ";pass=long-time-t1;agent-limit=600"
+                    row["condition"] += f";pass=long-time-t1;agent-limit={long_time_limit}"
                 if setting_notes:
                     row["condition"] += ";" + ";".join(setting_notes)
 

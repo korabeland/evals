@@ -92,7 +92,7 @@ def test_runner_failure_taxonomy(rig, artifact, tool, expected):
     assert resultslog.read(rig.results_path)[0]['failure_reason'] == expected
 
 
-def test_long_time_pass_filters_t1_records_600_and_separates_report(rig, monkeypatch):
+def test_long_time_pass_records_limits_and_separates_report(rig, monkeypatch):
     pack_dir = rig.tasks_dir / 'toy_pack'
     (pack_dir / 'pack.toml').write_text('id="coding-python-ladder"\nversion="1"\n')
     template = (pack_dir / 'toy_task' / 'task.toml').read_text()
@@ -112,19 +112,54 @@ def test_long_time_pass_filters_t1_records_600_and_separates_report(rig, monkeyp
     kwargs = dict(models_toml=rig.models_toml, tasks_dir=rig.tasks_dir, results_path=rig.results_path)
     assert runner.run(['toy-model'], ['fake'], 'coding-python-ladder', task='t1_fake', **kwargs) == 0
     assert runner.run(['toy-model'], ['fake'], 'coding-python-ladder', long_time_pass=True, **kwargs) == 0
-    assert limits == [240, 600]
+    assert runner.run(['toy-model'], ['fake'], 'coding-python-ladder', long_time_pass=True,
+                      long_time_limit=1200, **kwargs) == 0
+    assert limits == [240, 600, 1200]
     rows = resultslog.read(rig.results_path)
-    assert [r['task'] for r in rows] == ['t1_fake', 't1_fake']
-    assert json.loads(rows[1]['sampling_params'])['pass'] == 'long-time-t1'
-    assert len(report._aggregate(rows)['cells']) == 2
+    assert [r['task'] for r in rows] == ['t1_fake', 't1_fake', 't1_fake']
+    for row, limit in zip(rows[1:], (600, 1200)):
+        metadata = json.loads(row['sampling_params'])
+        assert metadata['pass'] == 'long-time-t1'
+        assert metadata['agent_timeouts'] == {'toy': 600, 't1_fake': limit, 't2_fake': 240}
+        assert f';pass=long-time-t1;agent-limit={limit}' in row['condition']
+    assert len(report._aggregate(rows)['cells']) == 3
 
 
-def test_cli_exposes_long_time_pass(monkeypatch):
+@pytest.mark.parametrize('extra,expected', [([], None), (['--long-time-limit', '1200'], 1200)])
+def test_cli_exposes_long_time_pass(monkeypatch, extra, expected):
     seen = {}
     monkeypatch.setattr(cli.runner, 'run', lambda **kwargs: seen.update(kwargs) or 0)
-    assert cli.main(['run','--model','m','--harness','pi','--pack','coding-python-ladder','--long-time-pass']) == 0
+    assert cli.main(['run','--model','m','--harness','pi','--pack','coding-python-ladder','--long-time-pass'] + extra) == 0
     assert seen['long_time_pass'] is True
+    assert seen['long_time_limit'] == expected
 
+
+
+@pytest.mark.parametrize('value', ['0', '-1', '1.5', 'abc'])
+def test_cli_rejects_invalid_long_time_limit(value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['run', '--model', 'm', '--harness', 'pi', '--pack', 'coding-python-ladder',
+                  '--long-time-pass', '--long-time-limit', value])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert '--long-time-limit' in error
+    assert 'positive integer' in error
+
+
+@pytest.mark.parametrize('long_pass,limit,error', [
+    (False, 1200, '--long-time-limit requires --long-time-pass'),
+    (True, 0, '--long-time-limit must be a positive integer'),
+    (True, -1, '--long-time-limit must be a positive integer'),
+    (True, 1.5, '--long-time-limit must be a positive integer'),
+    (True, '1200', '--long-time-limit must be a positive integer'),
+    (True, True, '--long-time-limit must be a positive integer'),
+])
+def test_runner_rejects_invalid_long_time_limit_before_execution(rig, capsys, long_pass, limit, error):
+    assert runner.run(['toy-model'], ['pi'], 'toy-pack', long_time_pass=long_pass,
+                      long_time_limit=limit, models_toml=rig.models_toml,
+                      tasks_dir=rig.tasks_dir, results_path=rig.results_path) == 1
+    assert error in capsys.readouterr().err
+    assert not rig.results_path.exists()
 
 def test_long_time_pass_rejects_other_packs_before_execution(rig):
     assert runner.run(['toy-model'], ['pi'], 'toy-pack', long_time_pass=True,

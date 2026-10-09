@@ -8,6 +8,8 @@ Run tests from the repository root:
 
     /opt/homebrew/Caskroom/miniforge/base/bin/python3 -m pytest tests/
 
+For automated syntax and test checks, see the [Checks workflow](../.github/workflows/checks.yml). The memory-warning test runs only on macOS when `sysctl` is available.
+
 Password-task grading verifies a pytest-equipped interpreter before running. It prefers miniforge and falls back to the suite interpreter. The harness receives that interpreter's directory on PATH for the password task. The [password grader](../tasks/coding_python/write_tests/grade.py) owns the mutation contract.
 
 Install mini-swe-agent locally, after checking for existing copies:

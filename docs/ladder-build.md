@@ -43,6 +43,12 @@ For a separate ability pass on all three T1 tasks:
 
     python3 cli.py run --model lfm2.5-8b --harness pi --pack coding-python-ladder --reps 3 --long-time-pass
 
-Repeat --model for each screen model. This pass selects T1 only and sets the agent limit to 600 seconds. It records pass=long-time-t1 and its timeout schedule separately from standard rows, so reports cannot pool the passes. --task may select one T1 task; T2 and other packs are refused. Grader limits do not change.
+Repeat --model for each screen model. This pass selects T1 only and defaults to a 600-second agent limit. Add --long-time-limit SECONDS to choose a different limit. The value must be a positive integer and requires --long-time-pass. It records pass=long-time-t1 and its timeout schedule separately from standard rows, so reports cannot pool the passes. --task may select one T1 task; T2 and other packs are refused. Grader limits do not change.
+
+For example, give Ornith 1200 seconds per T1 task:
+
+    python3 cli.py run --model ornith-1.5-9b --harness pi --pack coding-python-ladder --reps 3 --long-time-pass --long-time-limit 1200
+
+Rows record the actual limit in sampling_params.agent_timeouts and condition's agent-limit entry. Reports keep different limits separate.
 
 Each report failure summary appears directly beneath its measurement row. That row identifies the pack, tier, condition, timeout schedule and sampling settings. For the distinction between no_tool_calls and artifact failures, see the [grading contract](brainstorms/2026-07-16-local-model-eval-suite-requirements.md#grading-mechanism).

@@ -40,6 +40,16 @@ def validate_choices(requested: list[str], valid: list[str], kind: str) -> str |
     )
 
 
+def positive_seconds(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer number of seconds") from None
+    if seconds <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer number of seconds")
+    return seconds
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cli.py",
@@ -84,7 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     run_parser.add_argument("--long-time-pass", action="store_true",
-                            help="Run only ladder T1 tasks with a separate 600-second agent limit.")
+                            help="Run only ladder T1 tasks with a separate agent limit (default: 600 seconds).")
+    run_parser.add_argument("--long-time-limit", type=positive_seconds, metavar="SECONDS",
+                            help="Agent limit for --long-time-pass; positive integer seconds (default: 600).")
 
     bench_parser = subparsers.add_parser(
         "bench",
@@ -152,6 +164,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         task=args.task,
         reps=args.reps,
         long_time_pass=args.long_time_pass,
+        long_time_limit=args.long_time_limit,
     )
 
 

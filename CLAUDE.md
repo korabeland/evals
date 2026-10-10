@@ -24,7 +24,7 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 ## Environment
 
 - Models served locally via Ollama on an Apple Silicon Mac; cloud API models are also eval targets.
-- Ollama runs two engines (verified 2026-07-17): MLX (format `safetensors`, nvfp4/int4 quants) and llama.cpp (`gguf`). **Prefer MLX builds** when a model has both. Two models are pinned Forever in GPU (`qwen3.6-35b-a3b:latest` 22 GB + `qwen3.5-9b:latest` 8.2 GB, both MLX) — eval measurements of other models run alongside that ~30 GB residency; check `ollama ps` when memory numbers matter.
+- Ollama runs two engines (verified 2026-07-17): MLX (format `safetensors`, nvfp4/int4 quants) and llama.cpp (`gguf`). **Prefer MLX builds** when a model has both. Two models are pinned Forever in GPU (`qwen3.6-35b-a3b:latest` 22 GB + `qwen3.5-9b:latest` 8.2 GB, both MLX; the models.toml `qwen3.5-9b` entry runs a separate 64k copy, `qwen3.5:9b-nvfp4-64k`, which is not pinned) — eval measurements of other models run alongside that ~30 GB residency; check `ollama ps` when memory numbers matter.
 - Memory budget: 48 GB MacBook Pro (M5 Pro); GPU wired budget ≈ 36 GB (stock 75% default). After the ~28 GB of pins, only ~4-8 GB headroom — models bigger than that need a pinned model stopped first (coordinate with the owning project; never auto-unpin). The runner's `_memory_preflight` warns when a requested local model won't fit.
 - Harness invocation and isolation are documented in `docs/ladder-build.md`. Claude Code points `ANTHROPIC_BASE_URL` at the logging proxy; its adapter scrubs `ANTHROPIC_API_KEY` and isolates `CLAUDE_CONFIG_DIR`, both correctness-critical, see the 2026-08-07 note.
 

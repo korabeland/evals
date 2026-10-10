@@ -56,9 +56,12 @@ sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
 context_length = 64000
 thinking = "on"
 
-["qwen3.5-9b"]           # MLX nvfp4 — the second pinned model
-tag = "qwen3.5-9b"
+["qwen3.5-9b"]           # MLX nvfp4, separate 64k eval copy of pinned qwen3.5-9b:latest
+tag = "qwen3.5:9b-nvfp4-64k"
 backend = "local"
+temperature = 0.6
+sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
+context_length = 64000
 thinking = "on"
 
 ["ornith-1.5-9b"]        # GGUF Q4_K_M, 9.0B — boolean thinking

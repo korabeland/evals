@@ -164,7 +164,9 @@ def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
     assert all(r["task"] == "speed" for r in rows)
     assert all(r["model_tag"] == "toy-model:latest" for r in rows)
     assert all(r["context_length"] == 8192 for r in rows)
-    assert all(r["temperature"] == 0.2 for r in rows)
+    # The speed request sends no temperature, so the row must not claim the
+    # registry value (0.2).
+    assert all(r["temperature"] is None for r in rows)
 
     row128 = rows[0]
     assert row128["prompt_tokens"] == 128
@@ -222,7 +224,7 @@ def test_speed_bench_error_row_on_one_size_continues_to_next(tmp_path, monkeypat
 
 
 def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
-    entry = make_entry()
+    entry = make_entry(temperature=0.6)
     results_path = tmp_path / "results.csv"
     items = tool_bench.TOOL_ITEMS
     ids = [item["id"] for item in items]
@@ -258,6 +260,8 @@ def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
 
     rows = resultslog.read(results_path)
     assert [r["condition"] for r in rows] == [f"item={i}" for i in ids]
+    # Requests carry temperature 0, so rows record 0, not the entry's 0.6.
+    assert all(r["temperature"] == 0 for r in rows)
     assert rows[0]["status"] == "pass"
     assert rows[1]["status"] == "pass"
     assert rows[2]["status"] == "fail"

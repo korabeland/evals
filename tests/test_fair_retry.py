@@ -37,17 +37,15 @@ def test_maker_sampling_replaces_harness_settings(monkeypatch, parameters, expec
 
 def test_registry_equal_context_explicit_thinking_and_ornith_card():
     models = config.load_models(runner.MODELS_TOML)
-    for name in ('ornith-1.5-9b', 'qwen3.5-9b-mtp', 'lfm2.5-8b', 'qwen3.6-35b-a3b'):
+    for name in ('ornith-1.5-9b', 'qwen3.5-9b', 'qwen3.5-9b-mtp', 'lfm2.5-8b', 'qwen3.6-35b-a3b'):
         assert models[name].context_length == 64000
         assert models[name].thinking == ('off' if name == 'lfm2.5-8b' else 'on')
     assert models['qwen3.5-9b-mtp'].tag == 'qwen3.5:9b-mtp-nvfp4-64k'
     assert models['lfm2.5-8b'].temperature is None
-    for name in ('qwen3.5-9b-mtp', 'qwen3.6-35b-a3b'):
+    for name in ('qwen3.5-9b', 'qwen3.5-9b-mtp', 'qwen3.6-35b-a3b'):
         assert models[name].temperature == 0.6
         assert models[name].sampling == {'top_p': 0.95, 'top_k': 20, 'presence_penalty': 0.0}
-    assert models['qwen3.5-9b'].context_length is None
-    assert models['qwen3.5-9b'].temperature is None
-    assert models['qwen3.5-9b'].sampling == {}
+    assert models['qwen3.5-9b'].tag == 'qwen3.5:9b-nvfp4-64k'
     assert models['ornith-1.5-9b'].temperature == 0.6
     assert models['ornith-1.5-9b'].sampling['presence_penalty'] == 0.0
 
@@ -271,7 +269,10 @@ def test_report_counts_historical_missing_failure_reasons():
                         'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
                         'thinking': {'values': [False, True]}}, True),
     ('qwen3.5-9b', {'details': {'format': 'safetensors'},
-                        'parameters': 'num_ctx 131072\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
+                        'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
+                        'thinking': {'values': [False, True]}}, True),
+    ('toy-ollama-params', {'details': {'format': 'safetensors'},
+                        'parameters': 'num_ctx 64000\ntemperature 0.9\ntop_p 0.8\ntop_k 40\npresence_penalty 1.0\n',
                         'thinking': {'values': [False, True]}}, True),
 ])
 @pytest.mark.parametrize('path', ['/api/chat', '/api/generate', '/v1/chat/completions', '/v1/messages'])
@@ -283,15 +284,17 @@ def test_registry_settings_reach_backend_and_result_rows(rig, monkeypatch, name,
         payload = metadata if handler.path == '/api/show' else (
             {'message': {'content': 'READY'}, 'done': True, 'prompt_eval_count': 1, 'eval_count': 1}
             if handler.path in ('/api/chat', '/api/generate') else {
-                'models': [{'name': 'qwen3.5-9b:latest', 'context_length': 131072}]
-                if name == 'qwen3.5-9b' else []})
+                'models': []})
         body = json.dumps(payload).encode()
         handler.send_response(200)
         handler.send_header('Content-Length', str(len(body)))
         handler.end_headers()
         handler.wfile.write(body)
 
-    rig.models_toml.write_text(runner.MODELS_TOML.read_text())
+    if name == 'toy-ollama-params':
+        rig.models_toml.write_text('["toy-ollama-params"]\ntag="toy:latest"\nbackend="local"\ncontext_length=64000\nthinking="on"\n')
+    else:
+        rig.models_toml.write_text(runner.MODELS_TOML.read_text())
     script = write_script(rig.tmp_path, 'settings_client.py', '''
 import json, os, urllib.request
 request = urllib.request.Request(os.environ['TEST_SETTINGS_URL'],
@@ -321,26 +324,24 @@ open('output.txt', 'w').write('READY')
                           tasks_dir=rig.tasks_dir, results_path=rig.results_path) == 0
     sent = [json.loads(r['body']) for r in received if r['path'] in ('/api/chat', '/api/generate')]
     assert len(sent) == 1
-    if name == 'qwen3.5-9b':
-        assert 'num_ctx' not in sent[0]['options']
-    else:
-        assert sent[0]['options']['num_ctx'] == 64000
+    assert sent[0]['options']['num_ctx'] == 64000
     assert sent[0]['think'] is thinking
     row = resultslog.read(rig.results_path)[0]
     assert row['status'] == 'pass'
-    assert row['context_length'] == (131072 if name == 'qwen3.5-9b' else 64000)
+    assert row['context_length'] == 64000
     assert row['thinking'] == ('on' if thinking else 'off')
     settings = json.loads(row['sampling_params'])
     assert settings['effective']['thinking'] is thinking
     if name.startswith('qwen'):
-        expected = {'temperature': 1.0 if name == 'qwen3.5-9b' else 0.6,
-                    'top_p': 0.95, 'top_k': 20,
-                    'presence_penalty': 1.5 if name == 'qwen3.5-9b' else 0.0}
+        expected = {'temperature': 0.6, 'top_p': 0.95, 'top_k': 20, 'presence_penalty': 0.0}
         assert {key: sent[0]['options'][key] for key in expected} == expected
         assert settings['effective']['sampling'] == expected
         assert row['temperature'] == expected['temperature']
-        assert settings['sampling_source'] == ('ollama-model-parameters' if name == 'qwen3.5-9b' else 'registry')
-    if metadata['details']['format'] == 'safetensors' and name != 'qwen3.5-9b':
+        assert settings['sampling_source'] == 'registry'
+    if name == 'toy-ollama-params':
+        assert settings['sampling_source'] == 'ollama-model-parameters'
+        assert sent[0]['options']['temperature'] == 0.9
+    if metadata['details']['format'] == 'safetensors':
         assert 'context_enforcement=unconfirmed:model-parameter' in row['condition']
 
 

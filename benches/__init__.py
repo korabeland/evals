@@ -37,12 +37,16 @@ def execution_route(entry):
     return upstream, headers
 
 
-def base_row(entry, run_id: str, commit: str, task: str, condition: str, route: str) -> dict:
+def base_row(entry, run_id: str, commit: str, task: str, condition: str, route: str,
+             temperature: float | None) -> dict:
     """The identity/dimension columns every bench row shares.
 
     Both benches write the same base row apart from the task value, so the
     builder lives here rather than as a copy in each module — one place to
     keep in sync with resultslog.COLUMNS.
+
+    `temperature` is what the bench's request actually carried (None when it
+    sent none), not the registry value, so the row matches what was sent.
     """
     return {
         "run_id": run_id,
@@ -56,7 +60,7 @@ def base_row(entry, run_id: str, commit: str, task: str, condition: str, route: 
         "task": task,
         "repetition_index": 0,
         "context_length": entry.context_length,
-        "temperature": entry.temperature,
+        "temperature": temperature,
         "thinking": entry.thinking,
         "suite_commit": commit,
         "condition": condition,

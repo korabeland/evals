@@ -31,7 +31,7 @@ Boolean thinking capability without a level list accepts explicit on/off. Unsupp
 
 Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. Ollama Cloud can use a configured remote upstream, such as https://ollama.com, with OLLAMA_API_KEY by default. Without upstream, Ollama Cloud uses the signed-in local daemon. Both Ollama Cloud routes require explicit free eligibility. No cloud entry is enabled for paid use. Missing required keys skip cleanly. T3/T4 tasks are refused on cloud routes. The registry fields and examples live in models.toml.
 
-Direct speed and tool benches use the configured Ollama route and credentials. They reject providers that do not support the native Ollama API.
+Direct speed and tool benches use the configured Ollama route and credentials. They reject providers that do not support the native Ollama API. Bench rows record the temperature sent in each request: speed requests omit temperature, while tool requests send 0.
 
 For report scoring, see the [daily-driver decision rule](brainstorms/2026-07-16-local-model-eval-suite-requirements.md#key-flows). New coding rows measure the full harness duration; older rows retain their original timing meaning and condition.
 

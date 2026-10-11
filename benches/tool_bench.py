@@ -35,6 +35,7 @@ import resultslog
 from benches import base_row, execution_route
 
 POST_TIMEOUT_S = 120.0
+TEMPERATURE = 0  # sent in every request and recorded in every row
 
 # Five original items (not ported from the reference repo — see project
 # license note), spanning single- to multi-arg tool calls and including at
@@ -300,13 +301,14 @@ def run(entry, results_path) -> int:
 
     for item in TOOL_ITEMS:
         row = base_row(entry, run_id, commit, task="tool",
-                       condition=f"item={item['id']}", route=upstream)
+                       condition=f"item={item['id']}", route=upstream,
+                       temperature=TEMPERATURE)
         try:
             payload = {
                 "model": entry.tag,
                 "messages": [{"role": "user", "content": _build_prompt(item)}],
                 "stream": False,
-                "options": {"temperature": 0},
+                "options": {"temperature": TEMPERATURE},
             }
             resp = ollamaapi.post_json(
                 upstream + "/api/chat", payload, timeout=POST_TIMEOUT_S, **request_kwargs

@@ -128,7 +128,8 @@ def run(
 
     for n in prompt_sizes:
         row = base_row(entry, run_id, commit, task="speed",
-                       condition=f"prompt_size={n}", route=upstream)
+                       condition=f"prompt_size={n}", route=upstream,
+                       temperature=None)  # request sends no temperature
         try:
             payload = {
                 "model": entry.tag,

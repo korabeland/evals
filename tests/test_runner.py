@@ -509,7 +509,7 @@ def test_missing_binary_is_error_row_naming_the_path(rig):
 # Scenario (g): pi.ensure_provider_entry against tmp models.json files
 # ---------------------------------------------------------------------------
 
-PROXY_URL = "http://127.0.0.1:11435"
+PROXY_URL = "http://127.0.0.1:18435"
 
 
 def test_ensure_provider_entry_is_additive_and_idempotent(tmp_path):
@@ -529,7 +529,7 @@ def test_ensure_provider_entry_is_additive_and_idempotent(tmp_path):
     # The user's provider is untouched, dict-equal to what was there before.
     assert data["providers"]["ollama"] == original_ollama
     entry = data["providers"]["eval-proxy"]
-    assert entry["baseUrl"] == "http://127.0.0.1:11435/v1"
+    assert entry["baseUrl"] == "http://127.0.0.1:18435/v1"
     assert entry["api"] == "openai-completions"
     assert entry["apiKey"] == "ollama"
     assert entry["compat"] == {

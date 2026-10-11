@@ -159,7 +159,7 @@
   <tbody>
     <tr><td class="k">cli.py / runner.py</td><td>Orchestrator. Owns the loop and the log.</td><td>No — it's the referee.</td></tr>
     <tr><td class="k">the harness</td><td>The selected headless adapter, in the workspace.</td><td>Yes, so its output is never trusted for metrics.</td></tr>
-    <tr><td class="k">the proxy (:11435)</td><td>Sits between harness and configured model server. Counts.</td><td>It reads the wire independently of the harness.</td></tr>
+    <tr><td class="k">the proxy (:18435)</td><td>Sits between harness and configured model server. Counts.</td><td>It reads the wire independently of the harness.</td></tr>
     <tr><td class="k">grade.py</td><td>Separate subprocess, own process group.</td><td>No — but it can crash, hence <code>status=error</code>.</td></tr>
   </tbody>
 </table>

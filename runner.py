@@ -272,8 +272,11 @@ def _trim_transcript(ws: Path) -> None:
             src.seek(max(0, src.tell() - TRANSCRIPT_TAIL_BYTES))
             (ws / "harness_stdout_tail.txt").write_bytes(src.read())
         tmp.replace(path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _pi_used_tools(ws: Path) -> bool | None:
@@ -724,7 +727,6 @@ def run(
                 kept = workspace.cleanup(ws, verdict.status == "pass")
                 notes_parts = []
                 if kept is not None:
-                    _trim_transcript(kept)
                     notes_parts.append(str(kept))
                 if snap.get("errored_calls"):
                     notes_parts.append(
@@ -740,6 +742,9 @@ def run(
                 row["failure_reason"] = (str(exc) or type(exc).__name__)[:300]
                 if ws is not None:
                     row["notes"] = str(ws)
+            finally:
+                if ws is not None and ws.exists():
+                    _trim_transcript(ws)
 
             resultslog.append(results_path, row)
             reason = row.get("failure_reason") or ""

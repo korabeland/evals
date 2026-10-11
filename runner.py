@@ -233,6 +233,52 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
     return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 
 
+# Pi transcripts repeat the whole message-so-far in every partial event (one
+# night of failed runs kept ~5.5 GB, 99.6% of it thinking deltas).
+# The finished messages, tool calls/results, errors and the final result event
+# carry the same information, so only these partial-event types are dropped.
+PARTIAL_EVENT_TYPES = frozenset({"message_update", "tool_execution_update"})
+TRANSCRIPT_TAIL_BYTES = 64 * 1024  # raw tail kept so a mid-stream crash stays diagnosable
+
+
+def _trim_transcript(ws: Path) -> None:
+    """Shrink a kept failed run's harness_stdout.txt; never raises.
+
+    JSON-lines output loses its partial-message events (lines that are not
+    valid JSON, e.g. a line cut off by a crash, are kept) and the raw last
+    64 KB is saved beside it as harness_stdout_tail.txt. Output with no
+    droppable events (plain text, other formats) is left exactly as written.
+    """
+    path = ws / "harness_stdout.txt"
+    tmp = ws / "harness_stdout.txt.trim"
+    try:
+        dropped = 0
+        with path.open("rb") as src, tmp.open("wb") as dst:
+            for line in src:
+                if line.lstrip().startswith(b"{"):
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        event = None
+                    if isinstance(event, dict) and event.get("type") in PARTIAL_EVENT_TYPES:
+                        dropped += 1
+                        continue
+                dst.write(line)
+        if not dropped:
+            tmp.unlink()
+            return
+        with path.open("rb") as src:
+            src.seek(0, os.SEEK_END)
+            src.seek(max(0, src.tell() - TRANSCRIPT_TAIL_BYTES))
+            (ws / "harness_stdout_tail.txt").write_bytes(src.read())
+        tmp.replace(path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _pi_used_tools(ws: Path) -> bool | None:
     """Only structured Pi events prove tool use; prose JSON is still text.
 
@@ -696,6 +742,9 @@ def run(
                 row["failure_reason"] = (str(exc) or type(exc).__name__)[:300]
                 if ws is not None:
                     row["notes"] = str(ws)
+            finally:
+                if ws is not None and ws.exists():
+                    _trim_transcript(ws)
 
             resultslog.append(results_path, row)
             reason = row.get("failure_reason") or ""

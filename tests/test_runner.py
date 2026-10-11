@@ -435,6 +435,54 @@ def test_keyboard_interrupt_kills_harness_group_and_propagates(rig):
     assert_process_gone(int((kept / "child_pid.txt").read_text()))
 
 
+def test_keyboard_interrupt_trims_retained_transcript(rig, monkeypatch):
+    rig.adapters["fake-interrupt"] = fake_adapter("unused")
+
+    def interrupt_after_writing(argv, env, ws, timeout_s, model_failure_exit_codes=()):
+        (ws / "harness_stdout.txt").write_text(
+            '{"type":"agent_start"}\n'
+            '{"type":"message_update","message":{"content":"partial"}}\n'
+            '{"type":"message_end","message":{"content":"final"}}\n'
+        )
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "_run_harness", interrupt_after_writing)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_rig(rig, ["fake-interrupt"])
+
+    transcript = (rig.created[0] / "harness_stdout.txt").read_text().splitlines()
+    assert [json.loads(line)["type"] for line in transcript] == ["agent_start", "message_end"]
+    assert (rig.created[0] / "harness_stdout_tail.txt").exists()
+
+
+def test_post_harness_error_trims_retained_transcript(rig, monkeypatch):
+    rig.adapters["fake-error"] = fake_adapter("unused")
+
+    def finish_harness(argv, env, ws, timeout_s, model_failure_exit_codes=()):
+        (ws / "harness_stdout.txt").write_text(
+            '{"type":"agent_start"}\n'
+            '{"type":"message_update","message":{"content":"partial"}}\n'
+            '{"type":"message_end","message":{"content":"final"}}\n'
+        )
+        return "ok", ""
+
+    def fail_grading(*args):
+        raise RuntimeError("grader decode failed")
+
+    monkeypatch.setattr(runner, "_run_harness", finish_harness)
+    monkeypatch.setattr(runner.grading, "grade", fail_grading)
+
+    assert run_rig(rig, ["fake-error"]) == 0
+
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "error"
+    assert row["failure_reason"] == "grader decode failed"
+    transcript = (rig.created[0] / "harness_stdout.txt").read_text().splitlines()
+    assert [json.loads(line)["type"] for line in transcript] == ["agent_start", "message_end"]
+    assert (rig.created[0] / "harness_stdout_tail.txt").exists()
+
+
 # ---------------------------------------------------------------------------
 # Scenario (f): missing binary — infra error naming the path
 # ---------------------------------------------------------------------------

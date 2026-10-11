@@ -13,7 +13,7 @@ import pytest
 from config import HARNESSES, ModelEntry
 from harnesses import claude_code, get_adapter, goose, pi, qwen_code
 
-PROXY_URL = "http://127.0.0.1:11435"
+PROXY_URL = "http://127.0.0.1:18435"
 
 
 def make_entry(tag: str = "qwen2.5-coder:7b") -> ModelEntry:
@@ -73,7 +73,7 @@ def test_qwen_code_command_argv_and_env(monkeypatch):
     argv, env = qwen_code.command("PROMPT", entry, PROXY_URL)
 
     assert argv == [qwen_code.BINARY, "--yolo", "-p", "PROMPT"]
-    assert env["OPENAI_BASE_URL"] == "http://127.0.0.1:11435/v1"
+    assert env["OPENAI_BASE_URL"] == "http://127.0.0.1:18435/v1"
     assert env["OPENAI_API_KEY"] == "ollama"
     assert env["OPENAI_MODEL"] == "qwen2.5-coder:7b"
     # Unrelated os.environ keys pass through the overlay.
@@ -82,8 +82,8 @@ def test_qwen_code_command_argv_and_env(monkeypatch):
 
 def test_qwen_code_command_strips_trailing_slash_on_proxy_url(monkeypatch):
     entry = make_entry()
-    argv, env = qwen_code.command("PROMPT", entry, "http://127.0.0.1:11435/")
-    assert env["OPENAI_BASE_URL"] == "http://127.0.0.1:11435/v1"
+    argv, env = qwen_code.command("PROMPT", entry, "http://127.0.0.1:18435/")
+    assert env["OPENAI_BASE_URL"] == "http://127.0.0.1:18435/v1"
 
 
 def test_qwen_code_has_no_ensure_provider_entry():

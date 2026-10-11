@@ -49,7 +49,7 @@ RESULTS_PATH = resultslog.DEFAULT_PATH
 # Harnesses use one localhost address; the proxy is recreated per cell so
 # the selected upstream and credentials cannot redirect an active request.
 PROXY_UPSTREAM = "http://127.0.0.1:11434"
-PROXY_PORT = 11435
+PROXY_PORT = 18435
 
 MEMORY_POLL_INTERVAL_S = 2.0  # /api/ps cadence while a harness runs
 MIN_DECODE_SPLIT_S = 0.1  # below this, the TTFB split is noise (see _metric_fields)

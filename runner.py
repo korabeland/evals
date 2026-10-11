@@ -233,11 +233,11 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
     return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 
 
-# Streaming JSON transcripts repeat the whole message-so-far in every partial
-# event (one night of failed runs kept ~5.5 GB, 99.6% of it thinking deltas).
+# Pi transcripts repeat the whole message-so-far in every partial event (one
+# night of failed runs kept ~5.5 GB, 99.6% of it thinking deltas).
 # The finished messages, tool calls/results, errors and the final result event
 # carry the same information, so only these partial-event types are dropped.
-PARTIAL_EVENT_TYPES = frozenset({"message_update", "tool_execution_update", "stream_event"})
+PARTIAL_EVENT_TYPES = frozenset({"message_update", "tool_execution_update"})
 TRANSCRIPT_TAIL_BYTES = 64 * 1024  # raw tail kept so a mid-stream crash stays diagnosable
 
 

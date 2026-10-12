@@ -1,0 +1,26 @@
+[
+  {
+    "id": "fixture/create-file-pass",
+    "task": "Create output.txt in the current working directory. Its content must be exactly READY, with at most one trailing newline. Do not create other files.",
+    "files": "FILE output.txt\nREADY\n",
+    "passed": true
+  },
+  {
+    "id": "fixture/create-file-wrong-content",
+    "task": "Create output.txt in the current working directory. Its content must be exactly READY, with at most one trailing newline. Do not create other files.",
+    "files": "FILE output.txt\nready\n",
+    "passed": false
+  },
+  {
+    "id": "fixture/create-file-missing",
+    "task": "Create output.txt in the current working directory. Its content must be exactly READY, with at most one trailing newline. Do not create other files.",
+    "files": "No output files were created.",
+    "passed": false
+  },
+  {
+    "id": "fixture/create-file-extra-artifact",
+    "task": "Create output.txt in the current working directory. Its content must be exactly READY, with at most one trailing newline. Do not create other files.",
+    "files": "FILE output.txt\nREADY\n\nFILE README.md\nDone.\n",
+    "passed": false
+  }
+]

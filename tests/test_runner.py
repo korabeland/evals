@@ -20,6 +20,7 @@ import textwrap
 import threading
 import time
 import types
+from pathlib import Path
 
 import pytest
 
@@ -180,7 +181,7 @@ def rig(tmp_path, monkeypatch):
         shutil.rmtree(ws, ignore_errors=True)
 
 
-def run_rig(rig, harnesses, reps=1, task=None):
+def run_rig(rig, harnesses, reps=1, task=None, keep_passing_workspaces=False):
     return runner.run(
         models=["toy-model"],
         harnesses=harnesses,
@@ -190,6 +191,7 @@ def run_rig(rig, harnesses, reps=1, task=None):
         models_toml=rig.models_toml,
         tasks_dir=rig.tasks_dir,
         results_path=rig.results_path,
+        keep_passing_workspaces=keep_passing_workspaces,
     )
 
 
@@ -250,6 +252,22 @@ def test_pass_row(rig):
     assert row["notes"] is None
     assert len(rig.created) == 1
     assert not rig.created[0].exists()
+
+
+def test_opt_in_keeps_passing_workspace_and_records_path(rig):
+    script = write_script(
+        rig.tmp_path, "kept_pass_script.py",
+        'open("output.txt", "w").write("READY")\n',
+    )
+    rig.adapters["fake-pass"] = fake_adapter(script)
+
+    assert run_rig(rig, ["fake-pass"], keep_passing_workspaces=True) == 0
+
+    row = resultslog.read(rig.results_path)[0]
+    kept = Path(row["notes"])
+    assert kept == rig.created[0]
+    assert kept.is_dir()
+    assert (kept / "output.txt").read_text() == "READY"
 
 
 # ---------------------------------------------------------------------------

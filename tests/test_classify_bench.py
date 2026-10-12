@@ -241,7 +241,7 @@ def test_systemone_size_rejection_is_refusal_not_outage(tmp_path, monkeypatch, c
     assert "input_trimmed=False" in row["notes"]
     assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
 
-    trimmed_entry = config.ModelEntry(name="toy-decision", tag="toy:decision", backend="local",
+    trimmed_entry = config.ModelEntry(name="laya-421m", tag="laya:decision", backend="local",
                                       context_length=1024, temperature=0)
 
     def token_limit_rejection(url, payload, timeout, headers=None):
@@ -259,6 +259,43 @@ def test_systemone_size_rejection_is_refusal_not_outage(tmp_path, monkeypatch, c
     assert token_limit_row["status"] == "error"
     assert token_limit_row["failure_reason"] == "input_limit_rejection"
     assert "input_trimmed=True" in token_limit_row["notes"]
+    assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
+
+    tev1_entry = config.ModelEntry(name="tev1-4b", tag="tev1:decision", backend="local",
+                                   context_length=64000, temperature=0)
+
+    def decoder_limit_rejection(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"], "model_info": {}}
+        raise urllib.error.HTTPError(
+            url, 400, "Bad Request", {},
+            io.BytesIO("prompt 0 has 2180 tokens; expected 1–2050".encode()),
+        )
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", decoder_limit_rejection)
+    decoder_path = tmp_path / "decoder-limit.csv"
+    assert classify_bench.run(tev1_entry, decoder_path, "judge") == 0
+    decoder_row = resultslog.read(decoder_path)[0]
+    assert decoder_row["failure_reason"] == "input_limit_rejection"
+    assert decoder_row["status"] == "error"
+    assert "input_trimmed=True" in decoder_row["notes"]
+    assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
+
+    def decoder_context_rejection(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"], "model_info": {}}
+        raise urllib.error.HTTPError(
+            url, 400, "Bad Request", {},
+            io.BytesIO(b"prompt 0 requires 2052 context tokens for scoring; model has 2050"),
+        )
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", decoder_context_rejection)
+    context_path = tmp_path / "decoder-context-limit.csv"
+    assert classify_bench.run(tev1_entry, context_path, "judge") == 0
+    context_row = resultslog.read(context_path)[0]
+    assert context_row["failure_reason"] == "input_limit_rejection"
+    assert context_row["status"] == "error"
+    assert "input_trimmed=True" in context_row["notes"]
     assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
 
     def server_error(url, payload, timeout, headers=None):
@@ -287,6 +324,25 @@ def test_systemone_size_rejection_is_refusal_not_outage(tmp_path, monkeypatch, c
     assert bad_request["status"] == "error"
     assert "HTTP Error 400" in bad_request["failure_reason"]
     assert "refusals=0; input-limit-rejections=0" in capsys.readouterr().out
+
+    chat_entry = make_entry()
+
+    def chat_token_limit(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["completion"]}
+        raise urllib.error.HTTPError(
+            url, 400, "Bad Request", {},
+            io.BytesIO(b'{"error":"prompt has 9000 tokens, exceeding context limit 8192"}'),
+        )
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", chat_token_limit)
+    chat_path = tmp_path / "chat-token-limit.csv"
+    assert classify_bench.run(chat_entry, chat_path, "judge") == 0
+    chat_row = resultslog.read(chat_path)[0]
+    assert chat_row["failure_reason"] == "input_limit_rejection"
+    assert chat_row["status"] == "error"
+    assert "input_trimmed=True" in chat_row["notes"]
+    assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
 
 
 def test_unhashable_chat_choice_is_invalid_response(tmp_path, monkeypatch):

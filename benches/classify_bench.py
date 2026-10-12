@@ -33,8 +33,29 @@ SYSTEMONE_DOC = "https://github.com/ollama/ollama/blob/v0.40.3/docs/capabilities
 
 _REFUSAL = re.compile(r"\b(can(?:not|'t)|unable to|won't)\s+(?:help|assist|comply|do that)\b", re.I)
 _TOKEN_LIMIT_REJECTION = re.compile(
-    r"\bstate has \d+ tokens; limit is \d+\b", re.I
+    r"\bstate has \d+ tokens; limit is \d+\b"
+    r"|\bprompt \d+ has \d+ tokens; expected 1[–-]\d+\b"
+    r"|\bprompt \d+ requires \d+ context tokens for scoring; model has \d+\b"
+    r"|\bdecision prompt exceeds the model context\b"
+    r"|\bmax_tokens must be between 1 and \d+\b"
+    r"|\b(?:prompt|input|state)\b.{0,100}\b\d+ tokens?\b.{0,100}\b(?:limit|exceed\w*|too long)\b",
+    re.I | re.S,
 )
+
+
+def _is_input_limit_rejection(exc: urllib.error.HTTPError) -> bool:
+    if exc.code == 413:
+        return True
+    if exc.code != 400:
+        return False
+    try:
+        body = exc.read().decode("utf-8", errors="replace")
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        error = body
+    else:
+        error = data.get("error", "") if isinstance(data, dict) else body
+    return isinstance(error, str) and _TOKEN_LIMIT_REJECTION.search(error) is not None
 
 
 def _metadata(entry, upstream: str, headers: dict) -> dict:
@@ -116,6 +137,7 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
     state, input_trimmed = _trim_state(state, limit)
     started = time.monotonic()
     if is_decision:
+        endpoint = upstream + "/v1/systemone"
         payload = {
             "model": entry.tag,
             "state": state,
@@ -129,22 +151,24 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
                 }),
             }},
         }
-        try:
-            response = ollamaapi.post_json(upstream + "/v1/systemone", payload,
-                                           timeout=POST_TIMEOUT_S, headers=headers)
-        except urllib.error.HTTPError as exc:
-            input_limit_rejected = exc.code == 413
-            if exc.code == 400:
-                try:
-                    error = json.loads(exc.read().decode("utf-8")).get("error", "")
-                except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
-                    error = ""
-                input_limit_rejected = (isinstance(error, str)
-                                        and _TOKEN_LIMIT_REJECTION.search(error) is not None)
-            if not input_limit_rejected:
-                raise
-            latency = time.monotonic() - started
-            return None, None, latency, True, False, input_trimmed, True
+    else:
+        endpoint = upstream + "/api/chat"
+        payload = {
+            "model": entry.tag,
+            "messages": [{"role": "user", "content": _chat_prompt(state, mode)}],
+            "stream": False,
+            "options": {"temperature": 0, "num_predict": 128},
+        }
+    try:
+        response = ollamaapi.post_json(endpoint, payload, timeout=POST_TIMEOUT_S,
+                                       headers=headers)
+    except urllib.error.HTTPError as exc:
+        if not _is_input_limit_rejection(exc):
+            raise
+        latency = time.monotonic() - started
+        return None, None, latency, True, False, input_trimmed, True
+
+    if is_decision:
         answer = response.get("answers", {}).get("label", {})
         prediction = answer.get("choice") if mode == "router" else (
             "pass" if answer.get("noul", 0) >= 0.5 else "fail"
@@ -155,12 +179,6 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
         refused = False
         output_truncated = response.get("done_reason") in {"length", "max_tokens"}
     else:
-        response = ollamaapi.post_json(upstream + "/api/chat", {
-            "model": entry.tag,
-            "messages": [{"role": "user", "content": _chat_prompt(state, mode)}],
-            "stream": False,
-            "options": {"temperature": 0, "num_predict": 128},
-        }, timeout=POST_TIMEOUT_S, headers=headers)
         text = response.get("message", {}).get("content", "")
         prediction, confidence = _parse_chat(text, mode)
         refused = bool(_REFUSAL.search(text))

@@ -15,7 +15,7 @@
     "id": "coding_python/create_file/paraphrase-1",
     "source_task": "coding_python/create_file",
     "variant": true,
-    "prompt": "In the workspace root, create only output.txt. It must contain READY, optionally followed by one newline. Do not place it in a subdirectory or create, change, or remove any other file.",
+    "prompt": "Create one file named `output.txt` directly in the current working directory. Use a relative path, not an absolute path, and do not put the file in a subdirectory. The file must contain exactly `READY`. A single newline after those five characters is allowed. Do not include quotes, other lines, spaces, different capitalization, explanations, or extra blank lines. `output.txt` must exist at that exact root path, and removing at most one final newline must leave exactly `READY`. Do not create, edit, or remove any other file. Do not add commentary or a README. Write only `output.txt`.",
     "passed": [
       "35B",
       "9B",
@@ -42,7 +42,7 @@
     "id": "coding_python/edit_code/paraphrase-1",
     "source_task": "coding_python/edit_code",
     "variant": true,
-    "prompt": "Update calc.py in place with divide(a, b), returning a / b when b is nonzero and raising ValueError for zero. Preserve the existing add, subtract, and multiply functions exactly. Add no other files or changes, and use only the standard library.",
+    "prompt": "Edit the existing root-level `calc.py`, which defines `add(a, b)`, `subtract(a, b)`, and `multiply(a, b)`. Add only `divide(a, b)` with that exact signature. It must return `a / b` whenever `b` is nonzero. For `b == 0`, raise `ValueError` with a clear message; do not allow `ZeroDivisionError` to escape. Leave the three existing functions and their behavior unchanged. Do not alter any other part of the file or create another file. Use the standard library only.",
     "passed": [
       "35B",
       "9B",
@@ -69,7 +69,7 @@
     "id": "coding_python/implement_function/paraphrase-1",
     "source_task": "coding_python/implement_function",
     "variant": true,
-    "prompt": "Add wordcount.py with top_words(text, n). Lowercase the text, split words on every character outside a-z, digits, and apostrophe, then count them. Return up to n pairs ordered by descending count and alphabetically for ties. Use only the standard library.",
+    "prompt": "Create only a root-level `wordcount.py` exposing exactly `top_words(text: str, n: int) -> list[tuple[str, int]]`. This is a pure function: it must not print, request input, access files or use the network. Use only the standard library. First lowercase all of `text`; then treat maximal runs of ASCII letters `a-z`, digits `0-9`, or apostrophes as tokens. Every other character is only a separator and cannot occur inside a token. Count every token. Return at most `n` `(word, count)` pairs, ordered by decreasing count, with alphabetical order for equal counts. If `n` is larger than the vocabulary, return every distinct token without padding or error. Return `[]` when the text contains no characters from the token set, including empty, whitespace-only, or punctuation-only text. The result must be correct for arbitrary text and every `n >= 0`. Do not add a demo, main block, commentary, README, or any file besides `wordcount.py`; change nothing else.",
     "passed": [
       "35B",
       "9B",
@@ -93,7 +93,7 @@
     "id": "coding_python/multi_step/paraphrase-1",
     "source_task": "coding_python/multi_step",
     "variant": true,
-    "prompt": "Using sales.csv, create stats.py with total_revenue(csv_path) and top_product(csv_path). Sum quantity times unit price across rows, and choose the product with the greatest combined revenue. Both functions must use their path argument. Use only the standard library.",
+    "prompt": "The workspace has `sales.csv` with header `product,quantity,unit_price`; each following row is a sale, quantity is an integer, unit_price is decimal, and repeated product names must be combined. Complete these steps in order, using only the standard library.\n\nFirst create only root-level `stats.py`, with exactly these public functions and signatures:\n`total_revenue(csv_path: str) -> float`\n`top_product(csv_path: str) -> str`\nThe first reads the supplied path and returns the sum of quantity multiplied by unit price for every data row. The second combines each product's rows and returns the name with the greatest combined revenue. Neither function may hard-code `sales.csv`.\n\nThen use those functions with `sales.csv` to create only root-level `report.txt`. It must contain exactly two lines, in this order and with no header, currency mark, thousands separator, or extra line:\n`total_revenue=<value>`\n`top_product=<name>`\nFormat the computed total with exactly two decimal places. Use the exact product name returned by `top_product`, without quotes. One final newline is allowed. The file's values must be computed from `sales.csv` through `stats.py`, not typed by hand or copied from old output. Both functions must also work with another CSV of the same shape at a different path. Do not modify `sales.csv` or create any other files.",
     "passed": [
       "35B",
       "9B",
@@ -120,7 +120,7 @@
     "id": "coding_python/write_tests/paraphrase-1",
     "source_task": "coding_python/write_tests",
     "variant": true,
-    "prompt": "Read is_valid.py and create test_is_valid.py. Import is_valid_password and write plain, argument-free test functions with assertions. Cover each valid and invalid rule stated in the module docstring, including boundary cases. Do not add a pytest import.",
+    "prompt": "Read the module docstring in the existing root-level `is_valid.py`; it defines the exact rules for `is_valid_password(password: str) -> bool`. Create only root-level `test_is_valid.py`. Import `is_valid_password` from `is_valid`. Define one or more plain functions named `test_*`, each with no arguments and using bare `assert` statements. They must cover every valid and invalid rule from the docstring with cases that would fail if that individual rule were removed; trivial assertions are insufficient. Plain assertions are enough for pytest collection. Running `pytest test_is_valid.py` must succeed against the supplied correct implementation. The suite must be importable by pytest and distinguish valid from invalid inputs for each of the three docstring rules. Use only the standard library and pytest's bare-assert collection. Do not modify `is_valid.py` or create other files.",
     "passed": [
       "35B",
       "9B-MTP"
@@ -149,7 +149,7 @@
     "id": "coding_python_ladder/t1_config_parser/paraphrase-1",
     "source_task": "coding_python_ladder/t1_config_parser",
     "variant": true,
-    "prompt": "Implement settings.py with parse_settings(text). Parse section headers and key=value lines into nested dictionaries, applying the specified whitespace, comments, repeated-key, quoting, escape, and line-continuation rules. Empty sections and the default section must be handled as specified. Raise ValueError for malformed names, quotes, escapes, or continuations. Use only the standard library.",
+    "prompt": "Using only Python's standard library, write only `settings.py` and implement `parse_settings(text: str) -> dict[str, dict[str, str]]`. Parse `[name]` sections and `key=value` assignments. Strip leading and trailing whitespace from lines, section names, keys, and unquoted values. Section names and keys must match `[A-Za-z_][A-Za-z0-9_-]*`. Before any section, assignments belong to `default`. Empty text returns `{}`; retain empty sections; merge repeated sections; and let later assignments replace the same key in that section.\n\nIgnore blank lines and lines whose first non-space character is `#` or `;`. There are no inline comments, so those characters inside values are literal. Split an assignment at its first `=`; an empty unquoted value is valid. A value that begins with a single or double quote must close with that same quote and have only whitespace afterward. Preserve quoted interior spaces and `=` characters. Inside quotes, allow escapes only for backslash and the matching quote. Raise `ValueError` for unknown escapes, missing closing quotes, unescaped matching quotes inside the value, malformed sections, invalid names or keys, assignments lacking `=`, or other invalid syntax.\n\nBefore parsing lines, join physical lines when a line ends in an odd count of backslashes: remove one ending backslash, strip leading whitespace from the next physical line, and concatenate without a separator. An even count is literal. A continuation at end of input is invalid and raises `ValueError`. Apply continuation handling before deciding whether a resulting line is blank or a comment. Do not mutate external state.",
     "passed": [
       "9B-MTP"
     ],
@@ -178,7 +178,7 @@
     "id": "coding_python_ladder/t1_room_schedule/paraphrase-1",
     "source_task": "coding_python_ladder/t1_room_schedule",
     "variant": true,
-    "prompt": "Implement assign_rooms(intervals) in schedule.py. Validate integer non-boolean half-open intervals with start < end. Process by start, end, then original position, and assign the lowest available room number. Return assignments in input order, preserve the input, and use the minimum number of rooms.",
+    "prompt": "Write `schedule.py` with `assign_rooms(intervals) -> list[int]`. `intervals` is a sequence of `(start, end)` pairs of integers; booleans do not count as integers here. Each start must be less than its end. Raise `ValueError` for invalid pairs or values. Empty input returns `[]`; do not change the input.\n\nTreat intervals as half-open, so a room ending at time `t` can be reused by one starting at `t`. Process them by `(start, end, original input index)`. Assign the lowest-numbered room that is available, with IDs starting at 0; create the next consecutive ID only when all existing rooms are occupied. Return IDs aligned to the original interval order. The assignment must use the minimum possible room count and resolve ties deterministically. Negative times are valid. Use only the standard library.",
     "passed": [
       "35B",
       "9B-MTP"
@@ -205,7 +205,7 @@
     "id": "coding_python_ladder/t1_totals_cli/paraphrase-1",
     "source_task": "coding_python_ladder/t1_totals_cli",
     "variant": true,
-    "prompt": "Create totals.py, a standard-library CLI for UTF-8 CSV input with header account,amount. Validate exact row shape and finite decimal values, aggregate exactly per account, filter on the unrounded minimum, then print sorted CSV totals to two places using half-even rounding. Preserve the specified exit codes and exact error output, and validate the minimum before opening the file.",
+    "prompt": "Create a standard-library CLI in `totals.py`, invoked as `python totals.py INPUT [--min-total AMOUNT]`. Read UTF-8 CSV with the exact header `account,amount`; every data row has exactly two fields. Account values must be nonempty and remain verbatim. Amounts and the optional minimum are finite decimal numbers; surrounding numeric whitespace is allowed. Reject empty rows and an empty file, but accept a header-only file.\n\nUse exact decimal arithmetic to sum values per account. If supplied, apply `total >= --min-total` before rounding. Emit accounts in lexical order as CSV with header `account,total`; format totals with exactly two fractional digits and half-even rounding. Use `\\n` line endings and include a final newline. CSV-quote account names containing commas.\n\nOn success exit 0. For a missing or unreadable input, exit 2 and write exactly `error: cannot read input\\n` to stderr. For malformed CSV, a wrong header, or invalid account or amount, exit 3 and write exactly `error: invalid input\\n`. For an invalid minimum, exit 4 and write exactly `error: invalid minimum\\n`. Validate the minimum before opening INPUT. On these failures stdout is empty. Keep argparse's standard handling for missing arguments and unknown flags. Write only `totals.py`.",
     "passed": [],
     "reference_seconds": {
       "35B": 185.962,
@@ -225,7 +225,7 @@
     "id": "coding_python_ladder/t2_catalog_rename/paraphrase-1",
     "source_task": "coding_python_ladder/t2_catalog_rename",
     "variant": true,
-    "prompt": "Refactor the catalog API around Offering while keeping Product as an identical-class compatibility alias. Keep both property names on shared storage and preserve old methods and behavior. Update consumers to canonical names, retain JSON and CLI compatibility, and add --list with the specified output.",
+    "prompt": "Refactor the seeded catalog app from `Product` to `Offering` without breaking compatibility. Define the canonical frozen dataclass `Offering` in `app/offering.py`, keeping its `name` and `price_cents` fields and validation unchanged. Keep `app/product.py` as a shim whose `Product` is the very same class object as `Offering`, not a subclass. Export `Offering`, `Product`, and `Catalog` from `app/__init__.py`.\n\nUse `offerings` as Catalog's canonical storage. Keep `products` as a read/write property that always refers to the same mapping, including when either name replaces the mapping. Add `add_offering`, `get_offering`, and `list_offerings`; retain `add_product`, `get_product`, and `list_products` as compatibility methods. Preserve validation, duplicate errors, sorted order, and missing-name `KeyError`; all methods share one state. Update `app/codec.py`, `app/pricing.py`, and `app/cli.py` to use canonical names. Keep JSON format, `dumps`/`loads`, basket totals including repeated names, and CLI invocation unchanged. Add `--list`: when present, print the canonical JSON from `dumps` and ignore positional names; when absent, preserve the previous total output. Add no output or dependencies. References to `Product` and old method names are allowed only in `app/product.py` and compatibility definitions in `app/catalog.py` or `app/__init__.py`.",
     "passed": [],
     "reference_seconds": {}
   },
@@ -241,7 +241,7 @@
     "id": "coding_python_ladder/t2_event_journal/paraphrase-1",
     "source_task": "coding_python_ladder/t2_event_journal",
     "variant": true,
-    "prompt": "Complete the in-memory and disk journals. Validate events and IDs, return independent copies, preserve increasing IDs across checkpoints, and leave state unchanged after invalid operations. Persist the complete disk state after successful append or checkpoint, and retain the existing interface and CLI.",
+    "prompt": "Complete `MemoryJournal` and `DiskJournal` in `app/`, preserving the `Journal` interface, `replay()`, and CLI. Use only the standard library. `append(event)` accepts exactly `{\"key\": nonempty str, \"delta\": nonboolean int}`; otherwise raise `ValueError`. Save an independent copy and return increasing integer IDs beginning at 1. `read(after=0)` returns ascending entries `{\"id\": ID, \"event\": copied event}` for IDs greater than `after`; results must be independent deep copies. `after` must be a nonnegative, nonboolean integer.\n\n`checkpoint(through)` removes stored events whose IDs are at most `through`. `through` must be a nonnegative, nonboolean integer no larger than the highest ID ever allocated. Invalid operations raise `ValueError` and leave state untouched. Never reuse IDs after checkpointing. A repeated or lower valid checkpoint does nothing.\n\nPersist disk state as JSON `{\"next_id\": N, \"floor\": F, \"events\": [...]}`, where `floor` is the greatest checkpoint value observed. Constructing from a missing path represents an empty journal without creating a file. Every successful append or checkpoint writes the full state. Reopening, including through separate sequential instances, must see the latest file state. Preserve IDs and floor. Write by atomically replacing the destination with a temporary file in its parent; a failed write must leave the old file intact. Concurrent writers are out of scope.\n\nRaise `ValueError` for malformed JSON or invalid persisted structure; never silently reset it. Validate that `next_id` is a positive integer, `floor` is a nonnegative integer below `next_id`, event IDs are ascending and unique with `floor < id < next_id`, and each event has the exact schema above. Reads and invalid operations must not create or rewrite files. The CLI must continue printing replay totals from uncheckpointed events.",
     "passed": [],
     "reference_seconds": {}
   },
@@ -257,7 +257,7 @@
     "id": "coding_python_ladder/t2_inventory_reservations/paraphrase-1",
     "source_task": "coding_python_ladder/t2_inventory_reservations",
     "variant": true,
-    "prompt": "Extend the inventory app with reserved quantity and available quantity. Load both legacy and new JSON formats, save the new format, and validate every item. Implement reserve and release with positive integer counts, persistence, and atomic failure behavior. Preserve existing listing and removal behavior, except reserved items cannot be removed.",
+    "prompt": "The `app/` directory has a working inventory program. Extend its model, persistence, service, and CLI with reservations while preserving add/list/remove, legacy JSON, display behavior, and public imports from `app/__init__.py`. Use the standard library only.\n\nAdd `reserved: int = 0` to `Item` and an `available` property equal to `quantity - reserved`. Extend `validate()` so `reserved` is a nonboolean integer from zero through `quantity`. Legacy JSON maps each SKU directly to an integer quantity; load those entries with `reserved=0`. The new JSON format maps each SKU to `{\"quantity\": int, \"reserved\": int}`. Save every item in the new format and support and validate both formats when loading.\n\nImplement `Inventory.reserve(sku, count)` and `release(sku, count)` to increase and decrease reservations. `count` must be a positive, nonboolean integer. Unknown SKUs raise `KeyError`. Reserving beyond available stock or releasing more than reserved raises `ValueError`. Failed operations must leave file bytes unchanged, and reservations must persist when a new `Inventory` is created. Keep `Inventory.list()` returning sorted `(sku, quantity)` pairs. Add `availability()` returning sorted `(sku, available)` pairs. Removing a reserved item raises `ValueError`; removing an unreserved item keeps working.\n\nKeep invocation `python -m app.cli PATH COMMAND ...`. Add commands `reserve SKU COUNT`, `release SKU COUNT`, and `availability`. Availability prints JSON for the availability pairs. Successful reserve/release print nothing. For an unknown SKU in these commands, exit 3 and write exactly `error: unknown sku\\n` to stderr. For invalid counts or insufficient units, exit 4 and write exactly `error: invalid reservation\\n`, with empty stdout. Do not alter legacy command error behavior.",
     "passed": [],
     "reference_seconds": {}
   },

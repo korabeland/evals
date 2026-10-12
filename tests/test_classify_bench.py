@@ -1,12 +1,15 @@
 """Classifier bench tests use fake Ollama responses and never invoke a model."""
 
 import json
+import io
 import pytest
+import urllib.error
 
 from benches import classify_bench
 import config
 import resultslog
 import cli
+import report
 
 
 def make_entry(name="toy-chat"):
@@ -94,6 +97,8 @@ def test_chat_parser_rejects_unknown_and_reads_confidence():
         "9B", 0.75
     )
     assert classify_bench._parse_chat('{"choice":"unknown"}', "router") == (None, None)
+    assert classify_bench._parse_chat('{"choice":["35B","9B"]}', "router") == (None, None)
+    assert classify_bench._parse_chat('["35B"]', "router") == (None, None)
 
 
 def test_trimming_marks_long_inputs():
@@ -180,10 +185,93 @@ def test_trimmed_judge_input_is_counted_and_omitted_from_accuracy(tmp_path, monk
     row = resultslog.read(results_path)[0]
     assert "[Input truncated" in sent[0]
     assert row["failure_reason"] == "input_trimmed"
-    assert row["status"] == "pass"
+    assert row["status"] == "error"
     output = capsys.readouterr().out
     assert "input-trimmed=1" in output
-    assert "judge exclusions: runs=3; input-trimmed=1" in output
+    assert "judge exclusions: runs=3; input-trimmed=1; refusals=0; input-limit-rejections=0" in output
+    report_output = io.StringIO()
+    assert report.run(path=results_path, out=report_output, fmt="json") == 0
+    cell = json.loads(report_output.getvalue())["benches"][0]
+    assert cell["valid_runs"] == 0 and cell["errors"] == 1
+
+
+def test_empty_submission_with_grader_verdict_is_kept(tmp_path):
+    results_path = tmp_path / "results.csv"
+    workspace = tmp_path / "evalrun-empty"
+    workspace.mkdir()
+    (workspace / "grader_stdout.txt").write_text(
+        '{"status":"fail","failure_reason":"no_artifact"}\n'
+    )
+    (workspace / "settings.json").write_text('{"requested":{}}')
+    resultslog.append(results_path, {
+        "run_id": "empty", "task_pack": "coding-python", "task": "create_file",
+        "status": "fail", "failure_reason": "no_artifact", "notes": str(workspace),
+    })
+    cases, excluded = classify_bench._judge_cases(results_path)
+    assert excluded == 0
+    assert len(cases) == 1 and cases[0]["passed"] is False
+    assert cases[0]["files"] == "No output files were created."
+
+
+def test_systemone_size_rejection_is_refusal_not_outage(tmp_path, monkeypatch, capsys):
+    entry = config.ModelEntry(name="toy-decision", tag="toy:decision", backend="local",
+                              context_length=64000, temperature=0)
+    monkeypatch.setattr(classify_bench, "execution_route",
+                        lambda _entry: ("http://ollama.test", {}))
+    monkeypatch.setattr(classify_bench, "_judge_cases", lambda _path: ([{
+        "id": "oversized", "task": "task", "files": "x" * 70000, "passed": True,
+    }], 0))
+    calls = 0
+
+    def size_rejection(url, payload, timeout, headers=None):
+        nonlocal calls
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"], "model_info": {}}
+        calls += 1
+        raise urllib.error.HTTPError(url, 413, "Too Large", {},
+                                     io.BytesIO(b'{"error":"request body must not exceed 64 KiB"}'))
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", size_rejection)
+    results_path = tmp_path / "rejected.csv"
+    assert classify_bench.run(entry, results_path, "judge") == 0
+    row = resultslog.read(results_path)[0]
+    assert calls == 1
+    assert row["status"] == "fail"
+    assert row["failure_reason"] == "input_limit_rejection"
+    assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
+
+    def server_error(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"], "model_info": {}}
+        raise urllib.error.HTTPError(url, 500, "Server Error", {}, io.BytesIO(b'{"error":"offline"}'))
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", server_error)
+    outage_path = tmp_path / "outage.csv"
+    assert classify_bench.run(entry, outage_path, "judge") == 0
+    outage = resultslog.read(outage_path)[0]
+    assert outage["status"] == "error"
+    assert "HTTP Error 500" in outage["failure_reason"]
+    assert "refusals=0; input-limit-rejections=0" in capsys.readouterr().out
+
+
+def test_unhashable_chat_choice_is_invalid_response(tmp_path, monkeypatch):
+    entry = make_entry()
+    monkeypatch.setattr(classify_bench, "execution_route",
+                        lambda _entry: ("http://ollama.test", {}))
+    monkeypatch.setattr(classify_bench, "_router_items", lambda: [{
+        "id": "one", "prompt": "task", "passed": ["35B"], "reference_seconds": {},
+    }])
+
+    def malformed_choice(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["completion"]}
+        return {"message": {"content": '{"choice":["35B","9B"]}'}, "done_reason": "stop"}
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", malformed_choice)
+    results_path = tmp_path / "malformed.csv"
+    assert classify_bench.run(entry, results_path, "router") == 0
+    row = resultslog.read(results_path)[0]
+    assert row["status"] == "fail" and row["failure_reason"] == "invalid_response"
 
 
 def test_blank_and_non_workspace_notes_use_fixtures(tmp_path):

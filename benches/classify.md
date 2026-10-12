@@ -36,11 +36,13 @@ the answer key from each saved `grader_stdout.txt` verdict and excludes runs
 without a pass/fail grader verdict, including timeouts, crashes, and
 `no_tool_calls` overrides. It reports the count excluded. Judge input contains
 the task artifacts, but omits grader and harness diagnostics, hidden-test
-logs, and bytecode. When no valid retained workspaces are found, the bench
-uses the labeled fixtures in `classify_judge_fixtures.json` and reports that
-source.
+logs, and bytecode. A run with a verdict and no remaining artifacts stays in
+the set with an explicit empty-output description. When no valid retained
+workspaces are found, the bench uses the labeled fixtures in
+`classify_judge_fixtures.json` and reports that source.
 
 Inputs are trimmed when they exceed known model/context limits. Tev1 and Laya
 use conservative 2,050 and 1,024 token byte budgets; other models use context
 metadata or configured context length. Trimmed judge inputs are counted and
-excluded from agreement accuracy. Model refusals remain recorded.
+excluded from saved report accuracy. Refusals are counted, and System One's
+documented HTTP 413 input-size rejections are reported separately from outages.

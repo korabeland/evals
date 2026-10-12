@@ -13,33 +13,34 @@ The bench does not load models during metadata discovery.
 
 ## Router labels
 
-`classify_router_items.json` contains the 11 task prompts and three reworded
-variants for each, for 44 total items. Each variant inherits the nearest
-original task's labels. A target is labeled as passing when at least one
-historical Pi run for that task has `status=pass`. The 35B label uses
-`qwen3.6-35b-a3b`; the 9B label uses `qwen3.5` 9B tags. `cloud` is an
-available destination label, but this checkout's `results.csv` has no cloud
-rows, so none of the checked-in items mark it as a historical pass.
+`classify_router_items.json` contains 40 distinct items: 11 historical task
+prompts, one paraphrase per original, and 18 new prompts. New prompts inherit
+labels from the closest original task by task requirements. Historical labels
+are based on whether that exact registered model has a passing Pi run for the
+source task. `35B`, `9B`, and `9B-MTP` use `qwen3.6-35b-a3b`, `qwen3.5-9b`,
+and `qwen3.5-9b-mtp` rows respectively. The cloud destination has no historical
+rows, so no item marks it as a historical pass.
 
 The printed baselines are always 35B and a prompt-length rule: choose 9B for
 prompts of at most 350 whitespace-separated words, otherwise choose 35B.
 Wrong-pick wasted time is estimated from the historical mean duration of
-failed runs for the selected model and original task. Per-row latency is the
-classifier call duration. Confidence is summarized with a Brier score when
-the model supplies it. Refusals, invalid labels, and truncation are recorded
-as row failure reasons.
+failed runs for the selected destination's registered model and source task.
+Per-row latency is the classifier call duration. Confidence is summarized
+with a Brier score when the model supplies it. Refusals, invalid labels, and
+truncation are recorded as row failure reasons.
 
 ## Judge cases
 
-The judge first uses existing retained workspaces referenced in results.csv.
-Run coding tasks with `--keep-passing-workspaces` to preserve future passing
-artifacts; this is off by default. Failures remain retained as before. When
-no valid retained workspaces are found, the bench uses the small checked-in
-fixture set in `classify_judge_fixtures.json`, whose pass/fail labels are
-explicitly known. Judge accuracy therefore reports agreement with historical
-grader outcomes for retained runs, or agreement with fixture labels when
-using the fallback.
+The judge first uses retained workspaces referenced in results.csv. It takes
+the answer key from each saved `grader_stdout.txt` verdict and excludes runs
+without a pass/fail grader verdict, including timeouts, crashes, and
+`no_tool_calls` overrides. It reports the count excluded. Judge input contains
+the task artifacts, but omits grader and harness diagnostics, hidden-test
+logs, and bytecode. When no valid retained workspaces are found, the bench
+uses the labeled fixtures in `classify_judge_fixtures.json` and reports that
+source.
 
-Decision-model inputs are trimmed when they exceed known model/context
-limits. Tev1 and Laya use conservative 2,050 and 1,024 token byte budgets;
-other models use context metadata or their configured context length.
+Inputs are trimmed when they exceed known model/context limits. Tev1 and Laya
+use conservative 2,050 and 1,024 token byte budgets; other models use context
+metadata or configured context length. Trimmed judge inputs are counted and
+excluded from agreement accuracy. Model refusals remain recorded.

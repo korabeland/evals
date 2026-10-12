@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTER_ITEMS = Path(__file__).with_name("classify_router_items.json")
 JUDGE_FIXTURES = Path(__file__).with_name("classify_judge_fixtures.json")
 POST_TIMEOUT_S = 120.0
-CHOICES = {"35B": "Large 35B coding model", "9B": "Small 9B coding model", "cloud": "Cloud reference model"}
+CHOICES = {"35B": "Large 35B coding model", "9B": "Small 9B coding model",
+           "9B-MTP": "Small 9B MTP coding model", "cloud": "Cloud reference model"}
 
 # Ollama documents decision models as using POST /v1/systemone with `state`
 # and typed `questions`; a choice answer returns `choice`, `probabilities`,
@@ -75,7 +76,8 @@ def _chat_prompt(state: str, mode: str) -> str:
     if mode == "router":
         return (
             "Choose the one best destination for this coding task. Reply only as JSON: "
-            '{"choice":"35B|9B|cloud","confidence":0.0}. Confidence must be from 0 to 1. '
+            + json.dumps({"choice": "|".join(CHOICES), "confidence": 0.0})
+            + ". Confidence must be from 0 to 1. "
             "Do not solve the task.\n\nTASK:\n" + state
         )
     return (
@@ -106,7 +108,7 @@ def _parse_chat(text: str, mode: str) -> tuple[str | None, float | None]:
 def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool):
     upstream, headers = route
     limit = _input_limit(entry, metadata, is_decision)
-    state, truncated = _trim_state(state, limit)
+    state, input_trimmed = _trim_state(state, limit)
     started = time.monotonic()
     if is_decision:
         payload = {
@@ -132,7 +134,7 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
             answer.get("noul", 0), 1 - answer.get("noul", 0)
         )
         refused = False
-        truncated = truncated or response.get("done_reason") in {"length", "max_tokens"}
+        output_truncated = response.get("done_reason") in {"length", "max_tokens"}
     else:
         response = ollamaapi.post_json(upstream + "/api/chat", {
             "model": entry.tag,
@@ -143,42 +145,78 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
         text = response.get("message", {}).get("content", "")
         prediction, confidence = _parse_chat(text, mode)
         refused = bool(_REFUSAL.search(text))
-        truncated = truncated or response.get("done_reason") in {"length", "max_tokens"}
+        output_truncated = response.get("done_reason") in {"length", "max_tokens"}
     latency = time.monotonic() - started
-    return prediction, confidence, latency, refused, truncated
+    return prediction, confidence, latency, refused, output_truncated, input_trimmed
 
 
 def _router_items() -> list[dict]:
     return json.loads(ROUTER_ITEMS.read_text(encoding="utf-8"))
 
 
-def _judge_cases(results_path) -> list[dict]:
-    """Read valid kept run workspaces; use fixture cases when none survive."""
+def _judge_cases(results_path) -> tuple[list[dict], int]:
+    """Read kept workspaces with saved grader verdicts, or use fixtures."""
     cases = []
+    excluded = 0
     task_roots = {p.name: p for p in (Path(__file__).resolve().parents[1] / "tasks").glob("*/*")}
     for row in resultslog.read(results_path):
-        path = Path((row.get("notes") or "").split(";", 1)[0])
         if row.get("task_pack") not in {"coding-python", "coding-python-ladder"}:
             continue
-        if row.get("status") not in {"pass", "fail"} or not path.is_dir():
+        notes_path = (row.get("notes") or "").split(";", 1)[0].strip()
+        if not notes_path or not Path(notes_path).is_absolute():
+            excluded += 1
             continue
-        task_dir = task_roots.get(row["task"])
+        path = Path(notes_path)
+        if not path.name.startswith("evalrun-") or not path.is_dir():
+            excluded += 1
+            continue
+        if row.get("failure_reason") == "no_tool_calls":
+            excluded += 1
+            continue
+        grader_output = path / "grader_stdout.txt"
+        verdict = None
+        if grader_output.is_file():
+            for line in reversed(grader_output.read_text(errors="replace").splitlines()):
+                try:
+                    parsed = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict) and parsed.get("status") in {"pass", "fail"}:
+                    verdict = parsed["status"]
+                    break
+        if verdict is None:
+            excluded += 1
+            continue
+        task_dir = task_roots.get(row.get("task"))
         if task_dir is None:
+            excluded += 1
             continue
-        artifacts = sorted(p for p in path.rglob("*") if p.is_file()
-                           and p.name not in {"transcript.jsonl", "settings.json"})
+
+        diagnostic_names = {
+            "transcript.jsonl", "settings.json", "grader_stdout.txt", "grader_stderr.txt",
+            "hidden_tests.log", "harness_stdout.txt", "harness_stdout_tail.txt",
+            "harness_stderr.txt", "mutation_logs",
+        }
+        artifacts = sorted(
+            p for p in path.rglob("*")
+            if p.is_file()
+            and not any(part in diagnostic_names for part in p.relative_to(path).parts)
+            and p.suffix not in {".pyc", ".pyo"}
+            and "__pycache__" not in p.relative_to(path).parts
+        )
         if not artifacts:
+            excluded += 1
             continue
         rendered = "\n\n".join(
-            f"FILE {p.relative_to(path)}\n{p.read_text(errors='replace')[:12000]}"
-            for p in artifacts[:8]
+            f"FILE {p.relative_to(path)}\n{p.read_text(errors='replace')}"
+            for p in artifacts
         )
         cases.append({"id": f"kept/{row['task_pack']}/{row['task']}/{row['run_id']}",
                       "task": (task_dir / "prompt.md").read_text(encoding="utf-8"),
-                      "files": rendered, "passed": row["status"] == "pass"})
+                      "files": rendered, "passed": verdict == "pass"})
     if cases:
-        return cases
-    return json.loads(JUDGE_FIXTURES.read_text(encoding="utf-8"))
+        return cases, excluded
+    return json.loads(JUDGE_FIXTURES.read_text(encoding="utf-8")), excluded
 
 
 def _baseline(item: dict) -> str:
@@ -192,7 +230,7 @@ def _record_summary(stats: list[dict], label: str) -> None:
         return
     scored = [s for s in stats if s["correct"] is not None]
     if not scored:
-        print(f"{label}: {len(stats)} items, no confidence-bearing predictions")
+        print(f"{label}: {len(stats)} items, no scorable predictions")
         return
     accuracy = sum(s["correct"] for s in scored) / len(scored)
     calibrated = [s for s in scored if s["confidence"] is not None]
@@ -217,7 +255,11 @@ def run(entry, results_path, mode: str, results_source=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    items = _router_items() if mode == "router" else _judge_cases(results_source or results_path)
+    if mode == "router":
+        items = _router_items()
+        excluded = 0
+    else:
+        items, excluded = _judge_cases(results_source or results_path)
     run_id, commit = resultslog.new_run_id(), resultslog.suite_commit()
     stats = []
     wasted = 0.0
@@ -237,17 +279,19 @@ def run(entry, results_path, mode: str, results_source=None) -> int:
         row["repetition_index"] = index
         item_started = time.monotonic()
         try:
-            prediction, confidence, latency, refused, truncated = _call(
+            prediction, confidence, latency, refused, output_truncated, input_trimmed = _call(
                 entry, route, mode, prompt, metadata, decision
             )
             correct = (prediction in expected) if mode == "router" else prediction in expected
-            failure = "refusal" if refused else "truncated" if truncated else "invalid_response" if prediction is None else ""
-            row["status"] = "pass" if correct and not truncated and not refused else "fail"
+            failure = ("refusal" if refused else "input_trimmed" if input_trimmed else
+                       "truncated" if output_truncated else "invalid_response" if prediction is None else "")
+            row["status"] = "pass" if correct and not output_truncated and not refused else "fail"
             row["failure_reason"] = failure or ("wrong_prediction" if not correct else "")
             row["wall_time_s"] = round(latency, 3)
             row["notes"] = f"prediction={prediction};expected={','.join(sorted(expected))};confidence={confidence}"
-            stats.append({"correct": bool(correct and not refused and not truncated),
-                          "confidence": confidence})
+            stats.append({"correct": (None if input_trimmed else
+                                       bool(correct and not refused and not output_truncated)),
+                          "confidence": confidence, "input_trimmed": input_trimmed})
             if mode == "router" and prediction not in expected:
                 wrong += 1
                 reference = item.get("reference_seconds", {}).get(prediction)
@@ -260,11 +304,14 @@ def run(entry, results_path, mode: str, results_source=None) -> int:
             row["failure_reason"] = (str(exc) or type(exc).__name__)[:300]
             row["wall_time_s"] = round(time.monotonic() - item_started, 3)
             row["notes"] = f"expected={','.join(sorted(expected))}"
-            stats.append({"correct": None, "confidence": None})
+            stats.append({"correct": None, "confidence": None, "input_trimmed": False})
         resultslog.append(results_path, row)
         print(f"[{index + 1}/{len(items)}] {item_id}: {row['status']} ({row['failure_reason'] or 'ok'})")
 
     _record_summary(stats, f"{mode} {entry.name}")
+    if mode == "judge":
+        trimmed = sum(s["input_trimmed"] for s in stats)
+        print(f"judge exclusions: runs={excluded}; input-trimmed={trimmed}")
     if mode == "router":
         always = [i for i in items if "35B" in i["passed"]]
         short_rule = [_baseline(i) in i["passed"] for i in items]
@@ -273,7 +320,7 @@ def run(entry, results_path, mode: str, results_source=None) -> int:
         print(f"wrong picks={wrong}; estimated wasted failed-run time={wasted:.1f}s "
               f"({wasted_unknown} wrong picks have no historical timing)")
     elif not any(c["id"].startswith("kept/") for c in items):
-        print("judge source: checked-in fixtures; no kept passing workspaces were found")
+        print(f"judge source: checked-in fixtures; {excluded} run(s) excluded")
     else:
         print("judge source: kept run workspaces")
     return 0

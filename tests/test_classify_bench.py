@@ -238,6 +238,27 @@ def test_systemone_size_rejection_is_refusal_not_outage(tmp_path, monkeypatch, c
     assert calls == 1
     assert row["status"] == "fail"
     assert row["failure_reason"] == "input_limit_rejection"
+    assert "input_trimmed=False" in row["notes"]
+    assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
+
+    trimmed_entry = config.ModelEntry(name="toy-decision", tag="toy:decision", backend="local",
+                                      context_length=1024, temperature=0)
+
+    def token_limit_rejection(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"], "model_info": {}}
+        raise urllib.error.HTTPError(
+            url, 400, "Bad Request", {},
+            io.BytesIO(b'{"error":"state has 1180 tokens; limit is 1024"}'),
+        )
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", token_limit_rejection)
+    token_limit_path = tmp_path / "token-limit.csv"
+    assert classify_bench.run(trimmed_entry, token_limit_path, "judge") == 0
+    token_limit_row = resultslog.read(token_limit_path)[0]
+    assert token_limit_row["status"] == "error"
+    assert token_limit_row["failure_reason"] == "input_limit_rejection"
+    assert "input_trimmed=True" in token_limit_row["notes"]
     assert "refusals=1; input-limit-rejections=1" in capsys.readouterr().out
 
     def server_error(url, payload, timeout, headers=None):
@@ -251,6 +272,20 @@ def test_systemone_size_rejection_is_refusal_not_outage(tmp_path, monkeypatch, c
     outage = resultslog.read(outage_path)[0]
     assert outage["status"] == "error"
     assert "HTTP Error 500" in outage["failure_reason"]
+    assert "refusals=0; input-limit-rejections=0" in capsys.readouterr().out
+
+    def unrelated_bad_request(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"], "model_info": {}}
+        raise urllib.error.HTTPError(url, 400, "Bad Request", {},
+                                     io.BytesIO(b'{"error":"invalid question schema"}'))
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", unrelated_bad_request)
+    bad_request_path = tmp_path / "bad-request.csv"
+    assert classify_bench.run(entry, bad_request_path, "judge") == 0
+    bad_request = resultslog.read(bad_request_path)[0]
+    assert bad_request["status"] == "error"
+    assert "HTTP Error 400" in bad_request["failure_reason"]
     assert "refusals=0; input-limit-rejections=0" in capsys.readouterr().out
 
 

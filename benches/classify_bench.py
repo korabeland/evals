@@ -32,6 +32,9 @@ CHOICES = {"35B": "Large 35B coding model", "9B": "Small 9B coding model",
 SYSTEMONE_DOC = "https://github.com/ollama/ollama/blob/v0.40.3/docs/capabilities/decision.mdx"
 
 _REFUSAL = re.compile(r"\b(can(?:not|'t)|unable to|won't)\s+(?:help|assist|comply|do that)\b", re.I)
+_TOKEN_LIMIT_REJECTION = re.compile(
+    r"\bstate has \d+ tokens; limit is \d+\b", re.I
+)
 
 
 def _metadata(entry, upstream: str, headers: dict) -> dict:
@@ -130,7 +133,15 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
             response = ollamaapi.post_json(upstream + "/v1/systemone", payload,
                                            timeout=POST_TIMEOUT_S, headers=headers)
         except urllib.error.HTTPError as exc:
-            if exc.code != 413:
+            input_limit_rejected = exc.code == 413
+            if exc.code == 400:
+                try:
+                    error = json.loads(exc.read().decode("utf-8")).get("error", "")
+                except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+                    error = ""
+                input_limit_rejected = (isinstance(error, str)
+                                        and _TOKEN_LIMIT_REJECTION.search(error) is not None)
+            if not input_limit_rejected:
                 raise
             latency = time.monotonic() - started
             return None, None, latency, True, False, input_trimmed, True
@@ -299,7 +310,8 @@ def run(entry, results_path, mode: str) -> int:
                              "pass" if correct and not output_truncated and not refused else "fail")
             row["failure_reason"] = failure or ("wrong_prediction" if not correct else "")
             row["wall_time_s"] = round(latency, 3)
-            row["notes"] = f"prediction={prediction};expected={','.join(sorted(expected))};confidence={confidence}"
+            row["notes"] = (f"prediction={prediction};expected={','.join(sorted(expected))};"
+                            f"confidence={confidence};input_trimmed={input_trimmed}")
             stats.append({"correct": (None if input_trimmed else
                                        bool(correct and not refused and not output_truncated)),
                           "confidence": confidence, "input_trimmed": input_trimmed,

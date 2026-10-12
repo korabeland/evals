@@ -64,6 +64,23 @@ sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
 context_length = 64000
 thinking = "on"
 
+["qwen3.5-4b"]           # MLX nvfp4, 4.5B, separate 64k eval copy (FROM qwen3.5:4b-nvfp4) — boolean thinking
+tag = "qwen3.5:4b-nvfp4-64k"
+backend = "local"
+temperature = 0.6
+sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
+context_length = 64000
+thinking = "on"
+
+["gemma4-e4b"]           # GGUF Q4_K_M, 8.0B with embeddings (E4B effective) — boolean thinking
+tag = "gemma4:e4b"
+backend = "local"
+# Gemma 4 sampling as shipped in the Ollama model's own parameters (temperature 1, top_p 0.95, top_k 64)
+temperature = 1.0
+sampling = { top_p = 0.95, top_k = 64 }
+context_length = 64000
+thinking = "on"
+
 ["ornith-1.5-9b"]        # GGUF Q4_K_M, 9.0B — boolean thinking
 tag = "ornith-1.5:9b"
 backend = "local"

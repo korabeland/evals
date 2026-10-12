@@ -173,9 +173,15 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
         prediction = answer.get("choice") if mode == "router" else (
             "pass" if answer.get("noul", 0) >= 0.5 else "fail"
         )
-        confidence = answer.get("confidence") if mode == "router" else max(
-            answer.get("noul", 0), 1 - answer.get("noul", 0)
-        )
+        if mode == "router":
+            probabilities = answer.get("probabilities")
+            confidence = (probabilities.get(prediction)
+                          if isinstance(prediction, str) and isinstance(probabilities, dict)
+                          else None)
+            if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+                confidence = None
+        else:
+            confidence = max(answer.get("noul", 0), 1 - answer.get("noul", 0))
         refused = False
         output_truncated = response.get("done_reason") in {"length", "max_tokens"}
     else:

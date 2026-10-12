@@ -37,7 +37,11 @@ def test_classify_modes_and_model_kinds(tmp_path, monkeypatch, mode, decision):
                 item = next((item for item in classify_bench._router_items()
                              if item["prompt"] in payload["state"]), None)
                 prediction = next(iter(item["passed"]), "35B") if item else "35B"
-                return {"answers": {"label": {"choice": prediction, "confidence": 0.8}}}
+                probabilities = {choice: (0.7 if choice == prediction else 0.1)
+                                 for choice in classify_bench.CHOICES}
+                return {"answers": {"label": {
+                    "choice": prediction, "probabilities": probabilities, "confidence": 0.322,
+                }}}
             passed = ("FILE output.txt\nREADY\n" in payload["state"] and
                       "FILE output.txt\nready\n" not in payload["state"])
             return {"answers": {"label": {"noul": 0.9 if passed else 0.1}}}
@@ -68,6 +72,32 @@ def test_classify_modes_and_model_kinds(tmp_path, monkeypatch, mode, decision):
     else:
         assert any(url.endswith("/api/chat") for url, _ in calls)
         assert not any(url.endswith("/v1/systemone") for url, _ in calls)
+
+
+def test_router_brier_uses_selected_choice_probability(tmp_path, monkeypatch, capsys):
+    entry = make_entry("tev1-4b")
+    monkeypatch.setattr(classify_bench, "execution_route",
+                        lambda _entry: ("http://ollama.test", {}))
+    monkeypatch.setattr(classify_bench, "_router_items", lambda: [{
+        "id": "probability", "prompt": "choose a destination", "passed": ["9B-MTP"],
+        "reference_seconds": {},
+    }])
+
+    def choice_response(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["decision"]}
+        return {"answers": {"label": {
+            "choice": "9B-MTP",
+            "probabilities": {"35B": 0.1, "9B": 0.1, "9B-MTP": 0.7, "cloud": 0.1},
+            "confidence": 0.322,
+        }}}
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", choice_response)
+    results_path = tmp_path / "router-calibration.csv"
+    assert classify_bench.run(entry, results_path, "router") == 0
+    row = resultslog.read(results_path)[0]
+    assert "confidence=0.7" in row["notes"]
+    assert "confidence Brier=0.090 (1 items)" in capsys.readouterr().out
 
 
 def test_router_dataset_has_variants_and_inherited_labels():

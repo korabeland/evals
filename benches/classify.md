@@ -6,8 +6,10 @@ Run `python3 cli.py bench classify --model NAME --mode router` or use
 
 `/api/show` metadata determines whether a local model has the `decision`
 capability. Decision models use `POST /v1/systemone` with typed questions;
-chat models use `/api/chat` and a fixed JSON-label prompt. The decision API
-shape and response fields follow Ollama's documentation at
+chat models use `/api/chat` and a fixed JSON-label prompt with thinking disabled
+so the 128-token answer budget remains available for the label. Their result
+rows record `thinking=off`. The decision API shape and response fields follow
+Ollama's documentation at
 https://github.com/ollama/ollama/blob/v0.40.3/docs/capabilities/decision.mdx.
 The bench does not load models during metadata discovery.
 

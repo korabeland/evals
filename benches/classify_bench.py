@@ -157,6 +157,9 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
             "model": entry.tag,
             "messages": [{"role": "user", "content": _chat_prompt(state, mode)}],
             "stream": False,
+            # Thinking models would spend the whole 128-token budget reasoning and
+            # return empty content cut off as "length".
+            "think": False,
             "options": {"temperature": 0, "num_predict": 128},
         }
     try:
@@ -320,6 +323,8 @@ def run(entry, results_path, mode: str) -> int:
         row = base_row(entry, run_id, commit, task=f"classify-{mode}",
                        condition=f"item={item_id}", route=route[0], temperature=0)
         row["repetition_index"] = index
+        if not decision:
+            row["thinking"] = "off"  # the chat request sends think=false
         item_started = time.monotonic()
         try:
             (prediction, confidence, latency, refused, output_truncated,

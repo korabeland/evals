@@ -17,7 +17,7 @@ import report
 import publish_results
 import resultslog
 import runner
-from benches import speed_bench, tool_bench
+from benches import classify_bench, speed_bench, tool_bench
 from config import HARNESSES, ConfigError, load_models
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -97,6 +97,8 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Run only ladder T1 tasks with a separate agent limit (default: 600 seconds).")
     run_parser.add_argument("--long-time-limit", type=positive_seconds, metavar="SECONDS",
                             help="Agent limit for --long-time-pass; positive integer seconds (default: 600).")
+    run_parser.add_argument("--keep-passing-workspaces", action="store_true",
+                            help="Keep passing task workspaces for later judge benchmarks (uses extra disk).")
 
     bench_parser = subparsers.add_parser(
         "bench",
@@ -132,6 +134,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Model registry name from models.toml.",
     )
 
+    classify_parser = bench_subparsers.add_parser(
+        "classify", help="Router replay or judge agreement benchmark."
+    )
+    classify_parser.add_argument("--model", required=True, metavar="NAME",
+                                 help="Model registry name from models.toml.")
+    classify_parser.add_argument("--mode", required=True, choices=["router", "judge"],
+                                 help="Evaluate model routing or pass/fail judging.")
+
     report_parser = subparsers.add_parser(
         "report", help="Print a comparison table from the results log."
     )
@@ -165,6 +175,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         reps=args.reps,
         long_time_pass=args.long_time_pass,
         long_time_limit=args.long_time_limit,
+        keep_passing_workspaces=args.keep_passing_workspaces,
     )
 
 
@@ -196,6 +207,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
                 )
                 return 1
         return speed_bench.run(entry, resultslog.DEFAULT_PATH, **kwargs)
+
+    if args.bench_kind == "classify":
+        return classify_bench.run(entry, resultslog.DEFAULT_PATH, args.mode)
 
     return tool_bench.run(entry, resultslog.DEFAULT_PATH)
 

@@ -502,6 +502,7 @@ def run(
     agent_cap_s: float | None = None,
     long_time_pass: bool = False,
     long_time_limit: int | None = None,
+    keep_passing_workspaces: bool = False,
 ) -> int:
     """Run the requested matrix slice. Called by cli.py's run subcommand.
 
@@ -724,7 +725,9 @@ def run(
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason
-                kept = workspace.cleanup(ws, verdict.status == "pass")
+                kept = workspace.cleanup(
+                    ws, verdict.status == "pass", keep_passed=keep_passing_workspaces
+                )
                 notes_parts = []
                 if kept is not None:
                     notes_parts.append(str(kept))

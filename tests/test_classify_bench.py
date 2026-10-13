@@ -42,8 +42,9 @@ def test_classify_modes_and_model_kinds(tmp_path, monkeypatch, mode, decision):
                 return {"answers": {"label": {
                     "choice": prediction, "probabilities": probabilities, "confidence": 0.322,
                 }}}
-            passed = ("FILE output.txt\nREADY\n" in payload["state"] and
-                      "FILE output.txt\nready\n" not in payload["state"])
+            output_files = payload["state"].split("\n\nOUTPUT FILES:\n", 1)[-1]
+            passed = ("FILE output.txt\nREADY\n" in output_files and
+                      "FILE output.txt\nready\n" not in output_files)
             return {"answers": {"label": {"noul": 0.9 if passed else 0.1}}}
         assert url.endswith("/api/chat")
         state = payload["messages"][0]["content"]
@@ -52,8 +53,9 @@ def test_classify_modes_and_model_kinds(tmp_path, monkeypatch, mode, decision):
                          if item["prompt"] in state), None)
             prediction = next(iter(item["passed"]), "35B") if item else "35B"
         else:
-            passed = ("FILE output.txt\nREADY\n" in state and
-                      "FILE output.txt\nready\n" not in state)
+            output_files = state.split("\n\nOUTPUT FILES:\n", 1)[-1]
+            passed = ("FILE output.txt\nREADY\n" in output_files and
+                      "FILE output.txt\nready\n" not in output_files)
             prediction = "pass" if passed else "fail"
         content = json.dumps({"choice": prediction, "confidence": 0.8})
         return {"message": {"content": content}, "done_reason": "stop"}
@@ -64,7 +66,10 @@ def test_classify_modes_and_model_kinds(tmp_path, monkeypatch, mode, decision):
     assert len(rows) == (40 if mode == "router" else 4)
     assert all(row["wall_time_s"] is not None for row in rows)
     assert any(row["status"] == "pass" for row in rows)
-    assert any(row["status"] == "fail" for row in rows)
+    if mode == "router":
+        assert any(row["status"] == "fail" for row in rows)
+    else:
+        assert all(row["status"] == "pass" for row in rows)
     assert any(url.endswith("/api/show") for url, _ in calls)
     if decision:
         assert any(url.endswith("/v1/systemone") for url, _ in calls)

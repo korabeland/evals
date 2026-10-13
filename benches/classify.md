@@ -41,8 +41,13 @@ the set with an explicit empty-output description. When no valid retained
 workspaces are found, the bench uses the labeled fixtures in
 `classify_judge_fixtures.json` and reports that source.
 
+To retain passing workspaces during a coding run, add
+`--keep-passing-workspaces` to `python3 cli.py run`. The workspace lifecycle
+and retention behavior are described in the [ladder guide](../docs/ladder-build.md).
+
 Inputs are trimmed when they exceed known model/context limits. Tev1 and Laya
 use conservative 2,050 and 1,024 token byte budgets; other models use context
 metadata or configured context length. Trimmed judge inputs are counted and
 excluded from saved report accuracy. Refusals are counted, and System One's
-documented HTTP 413 input-size rejections are reported separately from outages.
+HTTP 413 responses and recognized HTTP 400 token-limit rejections are reported
+separately from outages.

@@ -421,3 +421,40 @@ def test_cli_accepts_classify_mode():
     )
     assert args.bench_kind == "classify"
     assert args.mode == "router"
+
+
+def _thinking_model_post(url, payload, timeout, headers=None):
+    """Fake a thinking model: with thinking on, 128 tokens are spent before any answer."""
+    if url.endswith("/api/show"):
+        return {"capabilities": ["completion"], "model_info": {"llama.context_length": 4096}}
+    assert url.endswith("/api/chat")
+    if payload.get("think") is False:
+        return {"message": {"content": '{"choice":"35B","confidence":0.9}'}, "done_reason": "stop"}
+    return {"message": {"content": "", "thinking": "hmm " * 100}, "done_reason": "length"}
+
+
+def test_chat_models_are_asked_not_to_think(tmp_path, monkeypatch):
+    entry = make_entry("toy-chat")
+    results_path = tmp_path / "results.csv"
+    monkeypatch.setattr(classify_bench, "execution_route", lambda _entry: ("http://ollama.test", {}))
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", _thinking_model_post)
+    assert classify_bench.run(entry, results_path, "router") == 0
+    rows = resultslog.read(results_path)
+    assert not any(row["failure_reason"] == "truncated" for row in rows)
+    assert any(row["status"] == "pass" for row in rows)
+    assert all(row["thinking"] == "off" for row in rows)
+
+
+def test_real_truncation_still_recorded(tmp_path, monkeypatch):
+    entry = make_entry("toy-chat")
+    results_path = tmp_path / "results.csv"
+    monkeypatch.setattr(classify_bench, "execution_route", lambda _entry: ("http://ollama.test", {}))
+
+    def post(url, payload, timeout, headers=None):
+        if url.endswith("/api/show"):
+            return {"capabilities": ["completion"], "model_info": {"llama.context_length": 4096}}
+        return {"message": {"content": '{"choice": "35B", "conf'}, "done_reason": "length"}
+
+    monkeypatch.setattr(classify_bench.ollamaapi, "post_json", post)
+    assert classify_bench.run(entry, results_path, "router") == 0
+    assert all(row["failure_reason"] == "truncated" for row in resultslog.read(results_path))

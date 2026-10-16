@@ -303,15 +303,20 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
         conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
-        proxy._register_upstream(conn)
-        gen = proxy.metrics.current_generation()
+        gen = self._request_generation
+        if not proxy._register_upstream(conn, gen):
+            self.close_connection = True
+            return
         start = time.monotonic()
         upstream_error = None
         response_recorded = False
         try:
             try:
-                conn.request("POST", proxy.path_prefix + "/api/chat", json.dumps(native),
-                             {"Content-Type": "application/json", **proxy.extra_headers})
+                if not proxy._send_upstream_request(
+                        conn, gen, "POST", proxy.path_prefix + "/api/chat", json.dumps(native),
+                        {"Content-Type": "application/json", **proxy.extra_headers}):
+                    self.close_connection = True
+                    return
                 resp = conn.getresponse()
                 conn._active_response = resp
             except (OSError, http.client.HTTPException) as exc:
@@ -413,6 +418,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _forward(self):
         proxy = self.server.proxy
+        self._request_generation = proxy.metrics.current_generation()
         path = urllib.parse.urlsplit(self.path).path
 
         # ---- request side -------------------------------------------------
@@ -510,7 +516,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # at its timeout while Ollama keeps streaming through this laggard
         # thread), the recorded generation won't match and add_call/add_error
         # drop the stale sums instead of bleeding them into the next cell.
-        gen = proxy.metrics.current_generation()
+        gen = self._request_generation
         start = time.monotonic()  # wall clock: request-sent -> body streamed
         resp = None
         for attempt in (1, 2):
@@ -519,10 +525,17 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 conn = proxy._connection_class(
                     proxy.upstream_host, proxy.upstream_port)
                 self._upstream_conn = conn
-            proxy._register_upstream(conn)
+            if not proxy._register_upstream(conn, gen):
+                self.close_connection = True
+                self._upstream_conn = None
+                return
             try:
-                conn.request(self.command, proxy.path_prefix + self.path,
-                             body=body or None, headers=up_headers)
+                if not proxy._send_upstream_request(
+                        conn, gen, self.command, proxy.path_prefix + self.path,
+                        body=body or None, headers=up_headers):
+                    self.close_connection = True
+                    self._upstream_conn = None
+                    return
                 resp = conn.getresponse()
                 conn._active_response = resp
                 break
@@ -731,12 +744,24 @@ class LoggingProxy:
         self.metrics = RunMetrics()
         self._active_lock = threading.Lock()
         self._active_upstreams = set()
+        self._cancelled_generation = None
         self._server = None
         self._thread = None
 
-    def _register_upstream(self, connection):
+    def _register_upstream(self, connection, generation):
         with self._active_lock:
+            if generation == self._cancelled_generation:
+                connection._cancelled = True
+                return False
             self._active_upstreams.add(connection)
+            return True
+
+    def _send_upstream_request(self, connection, generation, *args, **kwargs):
+        with self._active_lock:
+            if generation == self._cancelled_generation or _cancelled(connection):
+                return False
+            connection.request(*args, **kwargs)
+            return True
 
     def _unregister_upstream(self, connection):
         with self._active_lock:
@@ -745,8 +770,11 @@ class LoggingProxy:
     def cancel_in_flight(self):
         """Cancel every model request still serving the current task."""
         with self._active_lock:
+            self._cancelled_generation = self.metrics.current_generation()
             connections = tuple(self._active_upstreams)
             self._active_upstreams.clear()
+            for connection in connections:
+                connection._cancelled = True
         for connection in connections:
             _abort_connection(connection)
 

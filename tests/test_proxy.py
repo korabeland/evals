@@ -235,6 +235,7 @@ def test_task_disconnect_cancels_generation_and_next_request_runs():
             sent = json.loads(upstream_requests[0]["body"])
             assert sent["options"]["num_predict"] == 16
 
+            proxy.metrics.reset()
             request["stream"] = False
             status, body = call(proxy, path="/v1/chat/completions",
                                 body=json.dumps(request).encode())
@@ -274,6 +275,54 @@ def test_cancel_during_response_headers_does_not_retry_or_record_outage():
             release.set()
             assert not thread.is_alive()
             assert len(received) == 1
+            assert proxy.metrics.snapshot()["upstream_error"] is None
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("phase", ["registered", "before_register"])
+def test_cancel_rejects_late_upstream_dispatch(native, phase):
+    registered = threading.Event()
+    release = threading.Event()
+    result = {}
+
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Length", "2")
+        handler.end_headers()
+        handler.wfile.write(b"{}")
+
+    with stub_upstream(responder) as (port, received):
+        with proxy_for(port) as proxy:
+            if native:
+                proxy.request_settings = {"max_tokens": 16}
+            register = proxy._register_upstream
+
+            def delayed_register(connection, generation):
+                if phase == "registered":
+                    accepted = register(connection, generation)
+                    registered.set()
+                    release.wait(timeout=5)
+                    return accepted
+                registered.set()
+                release.wait(timeout=5)
+                return register(connection, generation)
+
+            proxy._register_upstream = delayed_register
+
+            def request():
+                try:
+                    result["response"] = call(proxy, path="/v1/chat/completions")
+                except (OSError, http.client.HTTPException) as exc:
+                    result["error"] = exc
+
+            thread = threading.Thread(target=request)
+            thread.start()
+            assert registered.wait(timeout=5)
+            proxy.cancel_in_flight()
+            release.set()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+            assert received == []
             assert proxy.metrics.snapshot()["upstream_error"] is None
 
 

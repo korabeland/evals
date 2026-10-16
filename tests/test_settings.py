@@ -7,6 +7,18 @@ from request_settings import native_request
 from test_proxy import stub_upstream,call,free_port
 
 
+def test_native_request_only_caps_output_token_fields():
+    request = {'model': 'm', 'messages': [], 'max_completion_tokens': 80,
+               'top_p': 0.9, 'top_k': 40, 'stop': ['new'], 'seed': 2,
+               'options': {'num_predict': 100, 'top_p': 0.3, 'top_k': 10,
+                           'stop': ['old'], 'seed': 1}}
+
+    result = native_request(request, {'max_tokens': 64})
+
+    assert result['options'] == {'num_predict': 64, 'top_p': 0.9, 'top_k': 40,
+                                 'stop': ['new'], 'seed': 2}
+
+
 @pytest.mark.parametrize('path', ['/v1/messages?beta=true', '/v1/chat/completions?trace=1'])
 def test_query_parameters_do_not_bypass_native_settings(path):
     from test_proxy import content_length_responder

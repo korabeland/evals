@@ -44,11 +44,14 @@ def native_request(obj, settings):
     for source, target in (("temperature", "temperature"), ("context_length", "num_ctx")):
         if settings.get(source) is not None:
             options[target] = settings[source]
-    for source, target in (("max_tokens", "num_predict"), ("max_completion_tokens", "num_predict"), ("top_p", "top_p"), ("top_k", "top_k"), ("stop", "stop"), ("seed", "seed")):
+    for source in ("max_tokens", "max_completion_tokens"):
         if source in obj:
             requested = obj[source]
-            current = options.get(target)
-            options[target] = min(requested, current) if current is not None else requested
+            current = options.get("num_predict")
+            options["num_predict"] = min(requested, current) if current is not None else requested
+    for key in ("top_p", "top_k", "stop", "seed"):
+        if key in obj:
+            options[key] = obj[key]
     cap = settings.get("max_tokens")
     if cap is not None:
         options["num_predict"] = min(cap, options.get("num_predict", cap))

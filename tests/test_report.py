@@ -391,12 +391,15 @@ T0_SCHEDULE = {"create_file": 60, "edit_code": 180, "implement_function": 180,
 
 
 def _measured_row(**overrides):
+    overrides = dict(overrides)
+    max_tokens = overrides.pop("max_tokens", None)
     row = _row(
         task_pack_version="2", harness_version="1.0", model_digest="digest-a",
         condition="protocol=3", temperature=0.2, thinking="off", context_length=4096,
         sampling_params=json.dumps({
             "protocol": 3, "route": "http://local", "agent_timeouts": T0_SCHEDULE,
-            "effective": {"temperature": 0.2, "thinking": False, "context_length": 4096},
+        "effective": {"temperature": 0.2, "thinking": False, "context_length": 4096,
+                      "max_tokens": 8192},
         }),
     )
     row.update(overrides)
@@ -405,6 +408,8 @@ def _measured_row(**overrides):
         for key in ("temperature", "thinking", "context_length"):
             if key in overrides and overrides[key] is not None:
                 parameters["effective"][key] = overrides[key]
+        if max_tokens is not None:
+            parameters["effective"]["max_tokens"] = max_tokens
         row["sampling_params"] = json.dumps(parameters)
     return row
 
@@ -413,7 +418,7 @@ def test_measurements_separate_settings_versions_digests_routes_and_timeouts(tmp
     log = tmp_path / "rows.csv"
     baseline = _measured_row()
     variants = [
-        {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192},
+        {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192}, {"max_tokens": 4096},
         {"harness_version": "2.0"}, {"model_digest": "digest-b"},
         {"sampling_params": json.dumps({"protocol": 3, "route": "http://other", "agent_timeouts": {"create_file": 60}})},
         {"sampling_params": json.dumps({"protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 90}})},
@@ -421,10 +426,11 @@ def test_measurements_separate_settings_versions_digests_routes_and_timeouts(tmp
     for row in [baseline, *[_measured_row(**variant, status="fail") for variant in variants]]:
         resultslog.append(log, row)
     payload = json.loads(_run_report(log, fmt="json"))
-    assert len(payload["cells"]) == 8
+    assert len(payload["cells"]) == 9
     assert all(cell["valid_runs"] == 1 for cell in payload["cells"])
     assert payload["cells"][0]["pass_rate"] == 1
     assert payload["cells"][0]["measurement"]["temperature"] == 0.2
+    assert payload["cells"][0]["measurement"]["max_tokens"] == 8192
 
 
 def test_error_replacement_requires_same_measurement(tmp_path):
@@ -433,6 +439,7 @@ def test_error_replacement_requires_same_measurement(tmp_path):
     resultslog.append(log, failed)
     for changes in [
         {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192},
+        {"max_tokens": 4096},
         {"harness_version": "2.0"}, {"model_digest": "digest-b"},
         {"sampling_params": json.dumps({"protocol": 3, "route": "http://other", "agent_timeouts": {"create_file": 60}})},
         {"sampling_params": json.dumps({"protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 90}})},

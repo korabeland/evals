@@ -65,17 +65,24 @@ def _abort_connection(connection):
         upstream_socket = (getattr(stream, "_sock", None)
                            or getattr(getattr(stream, "raw", None), "_sock", None)
                            or upstream_socket)
+    connection._cancelled = True
     if upstream_socket is not None:
         try:
-            # Abortive close sends RST immediately, even when Ollama's
-            # response bytes are still queued in the local receive buffer.
             upstream_socket.setsockopt(
                 socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         except OSError:
             pass
-    connection.close()
+        try:
+            upstream_socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
     if response is not None:
         response.close()
+    connection.close()
+
+
+def _cancelled(connection):
+    return getattr(connection, "_cancelled", False)
 
 
 class RunMetrics:
@@ -308,7 +315,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 resp = conn.getresponse()
                 conn._active_response = resp
             except (OSError, http.client.HTTPException) as exc:
-                proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
+                if not _cancelled(conn):
+                    proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
                 self._send_502()
                 return
             if resp.status != 200:
@@ -387,7 +395,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                                    time.monotonic() - start, first, generation=gen)
             self.wfile.write(b"0\r\n\r\n")
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-            proxy.metrics.add_error(generation=gen, reason=upstream_error)
+            if not _cancelled(conn):
+                proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
         finally:
             proxy._unregister_upstream(conn)
@@ -519,6 +528,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 break
             except (OSError, http.client.HTTPException) as exc:
                 proxy._unregister_upstream(conn)
+                if _cancelled(conn):
+                    self.close_connection = True
+                    self._upstream_conn = None
+                    return
                 conn.close()
                 self._upstream_conn = None
                 if attempt == 2:
@@ -610,7 +623,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # already be on the wire, so a 502 is impossible — count the
             # call as errored and drop this connection. The upstream
             # connection is half-read and unusable — discard it too.
-            proxy.metrics.add_error(generation=gen, reason=upstream_error)
+            if not _cancelled(conn):
+                proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
             conn.close()
             self._upstream_conn = None

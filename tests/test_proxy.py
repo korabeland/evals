@@ -231,6 +231,7 @@ def test_task_disconnect_cancels_generation_and_next_request_runs():
             assert not proxy._active_upstreams
 
             assert cancelled.wait(timeout=5), "proxy left the fake Ollama generation running"
+            assert proxy.metrics.snapshot()["upstream_error"] is None
             sent = json.loads(upstream_requests[0]["body"])
             assert sent["options"]["num_predict"] == 16
 
@@ -239,6 +240,69 @@ def test_task_disconnect_cancels_generation_and_next_request_runs():
                                 body=json.dumps(request).encode())
             assert status == 200
             assert json.loads(body)["choices"][0]["message"]["content"] == "ready"
+
+
+def test_cancel_during_response_headers_does_not_retry_or_record_outage():
+    started = threading.Event()
+    release = threading.Event()
+    result = {}
+
+    def responder(handler):
+        started.set()
+        release.wait(timeout=5)
+        try:
+            handler.send_response(200)
+            handler.send_header("Content-Length", "2")
+            handler.end_headers()
+            handler.wfile.write(b"{}")
+        except OSError:
+            pass
+
+    with stub_upstream(responder) as (port, received):
+        with proxy_for(port) as proxy:
+            def request():
+                try:
+                    result["response"] = call(proxy, path="/v1/chat/completions")
+                except (OSError, http.client.HTTPException) as exc:
+                    result["error"] = exc
+
+            thread = threading.Thread(target=request)
+            thread.start()
+            assert started.wait(timeout=5)
+            proxy.cancel_in_flight()
+            thread.join(timeout=5)
+            release.set()
+            assert not thread.is_alive()
+            assert len(received) == 1
+            assert proxy.metrics.snapshot()["upstream_error"] is None
+
+
+def test_cancel_during_passthrough_body_read_is_not_an_outage():
+    cancelled = threading.Event()
+
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        piece = b"x" * 1024
+        try:
+            while True:
+                handler.wfile.write(b"400\r\n" + piece + b"\r\n")
+                handler.wfile.flush()
+                time.sleep(0.02)
+        except OSError:
+            cancelled.set()
+
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            client = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=5)
+            client.request("POST", "/v1/chat/completions", body=b'{"model":"m"}')
+            response = client.getresponse()
+            assert response.status == 200
+            client.close()
+            proxy.cancel_in_flight()
+            assert cancelled.wait(timeout=5)
+            assert proxy.metrics.snapshot()["upstream_error"] is None
 
 
 # ---------------------------------------------------------------------------

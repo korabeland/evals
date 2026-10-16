@@ -80,7 +80,7 @@ def _settings_identity(row):
     parameters = _run_parameters(row)
     effective = parameters.get("effective", row)
     values = []
-    for key in ("temperature", "thinking", "context_length"):
+    for key in ("temperature", "thinking", "context_length", "max_tokens"):
         value = effective.get(key)
         if key == "thinking":
             value = "on" if value is True else "off" if value is False else value
@@ -162,7 +162,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         if row.get("status") == "fail":
             failures[row.get("failure_reason") or "unspecified"] += 1
     measurement = {key: rows_in_cell[0].get(key) for key in ("model_digest", "harness_version")}
-    measurement.update(zip(("temperature", "thinking", "context_length"), _settings_identity(rows_in_cell[0])))
+    measurement.update(zip(("temperature", "thinking", "context_length", "max_tokens"), _settings_identity(rows_in_cell[0])))
     measurement["sampling"] = parameters.get("effective", {}).get("sampling")
     measurement.update(route=parameters.get("route"), agent_timeouts=parameters.get("agent_timeouts"))
     return {

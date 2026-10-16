@@ -408,7 +408,10 @@ def _runtime_settings(entry, upstream):
     Model metadata and resident defaults are fetched afresh, never inferred
     from yesterday's results or from the requested registry values.
     """
-    settings = {"context_length": None, "temperature": entry.temperature, "thinking": entry.thinking}
+    settings = {"context_length": None, "temperature": entry.temperature,
+                "thinking": entry.thinking}
+    if entry.max_tokens is not None:
+        settings["max_tokens"] = entry.max_tokens
     defaults = {}
     notes = []
     if entry.backend == "local":
@@ -636,7 +639,8 @@ def run(
                     effective_settings["context_length"] = defaults.get("context_length")
                 row["sampling_params"] = json.dumps({
                     "protocol": 3, "route": upstream, "agent_timeouts": agent_timeouts,
-                    "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
+                    "requested": {"context_length": entry.context_length, "max_tokens": entry.max_tokens,
+                                  "temperature": entry.temperature, "thinking": entry.thinking},
                     "effective": effective_settings,
                     "pass": "long-time-t1" if long_time_pass else "standard",
                     "sampling_source": ("registry" if entry.temperature is not None or entry.sampling else
@@ -681,6 +685,8 @@ def run(
                     outcome, detail = _run_harness(
                         argv, env, ws, agent_timeouts[task_obj.id],
                         getattr(adapter, "model_failure_exit_codes", ()))
+                    if outcome == "timeout":
+                        proxy.cancel_in_flight()
                     elapsed = time.monotonic() - started
                 finally:
                     peak_mb = poller.stop() if poller else None
@@ -698,7 +704,8 @@ def run(
                 if "context_length" in defaults:
                     row["context_length"] = defaults["context_length"] if snap.get("calls") else None
                 (ws / "settings.json").write_text(json.dumps({
-                    "requested": {"context_length": entry.context_length, "temperature": entry.temperature, "thinking": entry.thinking},
+                    "requested": {"context_length": entry.context_length, "max_tokens": entry.max_tokens,
+                                  "temperature": entry.temperature, "thinking": entry.thinking},
                     "sent": settings, "applied": sorted(proxy.applied_settings),
                     "engine_defaults": defaults, "condition": row["condition"],
                     "agent_timeout_s": agent_timeouts[task_obj.id],

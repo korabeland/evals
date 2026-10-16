@@ -187,6 +187,60 @@ def test_v1_sse_stream():
             assert snap["completion_tokens"] == 9
 
 
+def test_task_disconnect_cancels_generation_and_next_request_runs():
+    cancelled = threading.Event()
+
+    def responder(handler):
+        if len(upstream_requests) == 1:
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/x-ndjson")
+            handler.send_header("Transfer-Encoding", "chunked")
+            handler.end_headers()
+            piece = b'{"message":{"thinking":"still generating"},"done":false}\n'
+            try:
+                while True:
+                    handler.wfile.write(f"{len(piece):X}\r\n".encode())
+                    handler.wfile.write(piece + b"\r\n")
+                    handler.wfile.flush()
+                    time.sleep(0.02)
+            except OSError:
+                cancelled.set()
+                return
+
+        body = json.dumps({"message": {"content": "ready"}, "done": True,
+                           "prompt_eval_count": 1, "eval_count": 1}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    with stub_upstream(responder) as (port, upstream_requests):
+        with proxy_for(port) as proxy:
+            proxy.request_settings = {"max_tokens": 16}
+            request = {"model": "m", "messages": [{"role": "user", "content": "task"}],
+                       "stream": False, "max_tokens": 64000}
+            client = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=5)
+            client.request("POST", "/v1/chat/completions", body=json.dumps(request),
+                           headers={"Content-Type": "application/json"})
+            response = client.getresponse()
+            assert response.status == 200
+            assert len(proxy._active_upstreams) == 1
+            client.close()  # the task timeout kills the harness and closes its socket
+            proxy.cancel_in_flight()
+            assert not proxy._active_upstreams
+
+            assert cancelled.wait(timeout=5), "proxy left the fake Ollama generation running"
+            sent = json.loads(upstream_requests[0]["body"])
+            assert sent["options"]["num_predict"] == 16
+
+            request["stream"] = False
+            status, body = call(proxy, path="/v1/chat/completions",
+                                body=json.dumps(request).encode())
+            assert status == 200
+            assert json.loads(body)["choices"][0]["message"]["content"] == "ready"
+
+
 # ---------------------------------------------------------------------------
 # 3. Two sequential calls sum; reset() zeroes; snapshot() is a real copy
 # ---------------------------------------------------------------------------

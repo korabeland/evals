@@ -38,6 +38,7 @@ class ModelEntry:
     # Local/free runs do not use a price table; paid routes are disabled.
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
+    max_tokens: int | None = None
 
     @property
     def backend_type(self) -> str:
@@ -101,6 +102,9 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
         context = fields.get("context_length")
         if context is not None and (type(context) is not int or context <= 0):
             raise ConfigError(f"{path}: entry {name!r}: context_length must be a positive integer")
+        max_tokens = fields.get("max_tokens")
+        if max_tokens is not None and (type(max_tokens) is not int or max_tokens <= 0):
+            raise ConfigError(f"{path}: entry {name!r}: max_tokens must be a positive integer")
         temperature = fields.get("temperature")
         if temperature is not None and (type(temperature) not in (int, float) or not math.isfinite(temperature) or not 0 <= temperature <= 2):
             raise ConfigError(f"{path}: entry {name!r}: temperature must be finite and between 0 and 2")
@@ -123,6 +127,7 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             tag=tag,
             backend=backend,
             context_length=fields.get("context_length"),
+            max_tokens=max_tokens,
             temperature=fields.get("temperature"),
             thinking=fields.get("thinking"),
             sampling=sampling,

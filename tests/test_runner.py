@@ -120,17 +120,24 @@ class StubMetrics:
 class StubProxy:
     """Same constructor/start/stop surface as LoggingProxy, zero networking."""
 
+    instances = []
+
     def __init__(self, upstream_base_url, port, extra_headers=None):
         self.metrics = StubMetrics()
         self.port = port
         self.started = False
         self.stopped = False
+        self.cancelled = 0
+        self.instances.append(self)
 
     def start(self):
         self.started = True
 
     def stop(self):
         self.stopped = True
+
+    def cancel_in_flight(self):
+        self.cancelled += 1
 
 
 @pytest.fixture
@@ -139,6 +146,7 @@ def rig(tmp_path, monkeypatch):
     upstream (so digest/memory side-channels fail fast and blank), tracked
     workspaces, and an injectable fake-adapter registry."""
     adapters = {}
+    StubProxy.instances.clear()
     monkeypatch.setattr(runner, "get_adapter", lambda name: adapters[name])
     monkeypatch.setattr(runner, "LoggingProxy", StubProxy)
     # Preflight validation reads config.HARNESSES; the fake harness names
@@ -398,6 +406,7 @@ def test_harness_timeout_is_model_failure_and_kills_process_group(rig, monkeypat
     # The sweep continued past the hang.
     assert rows[1]["harness"] == "fake-pass"
     assert rows[1]["status"] == "pass"
+    assert sum(proxy.cancelled for proxy in StubProxy.instances) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -914,7 +923,8 @@ def test_runner_records_effective_timeout_schedule_and_route(rig):
     metadata = json.loads(row["sampling_params"])
     assert metadata["route"] == "http://127.0.0.1:9"
     assert metadata["agent_timeouts"] == {"toy": 60}
-    assert metadata["requested"] == {"context_length": 8192, "temperature": 0.2, "thinking": None}
+    assert metadata["requested"] == {"context_length": 8192, "max_tokens": None,
+                                     "temperature": 0.2, "thinking": None}
 
 
 @pytest.mark.parametrize("outcome", ["timeout", "crash", "ok"])

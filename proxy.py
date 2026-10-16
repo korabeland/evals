@@ -28,6 +28,8 @@ from request_settings import (native_request, openai_response, anthropic_request
 import errno
 import http.client
 import json
+import socket
+import struct
 import threading
 import time
 import urllib.parse
@@ -51,6 +53,29 @@ _HOP_BY_HOP = frozenset({
     "upgrade",
     "host",
 })
+
+
+def _abort_connection(connection):
+    if connection is None:
+        return
+    upstream_socket = getattr(connection, "sock", None)
+    response = getattr(connection, "_active_response", None)
+    if response is not None:
+        stream = getattr(response, "fp", None)
+        upstream_socket = (getattr(stream, "_sock", None)
+                           or getattr(getattr(stream, "raw", None), "_sock", None)
+                           or upstream_socket)
+    if upstream_socket is not None:
+        try:
+            # Abortive close sends RST immediately, even when Ollama's
+            # response bytes are still queued in the local receive buffer.
+            upstream_socket.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        except OSError:
+            pass
+    connection.close()
+    if response is not None:
+        response.close()
 
 
 class RunMetrics:
@@ -271,6 +296,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
         conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
+        proxy._register_upstream(conn)
         gen = proxy.metrics.current_generation()
         start = time.monotonic()
         upstream_error = None
@@ -280,6 +306,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 conn.request("POST", proxy.path_prefix + "/api/chat", json.dumps(native),
                              {"Content-Type": "application/json", **proxy.extra_headers})
                 resp = conn.getresponse()
+                conn._active_response = resp
             except (OSError, http.client.HTTPException) as exc:
                 proxy.metrics.add_error(generation=gen, reason=f"upstream connection failed: {exc}")
                 self._send_502()
@@ -363,6 +390,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
         finally:
+            proxy._unregister_upstream(conn)
             conn.close()
 
     # Chunked transfer-encoding only exists in HTTP/1.1. Under the default
@@ -408,6 +436,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 if proxy.request_settings.get("thinking") is not None:
                     obj["think"] = proxy.request_settings["thinking"]
                     applied.add("thinking")
+                cap = proxy.request_settings.get("max_tokens")
+                if cap is not None:
+                    obj["options"]["num_predict"] = min(
+                        cap, obj["options"].get("num_predict", cap))
+                    applied.add("max_tokens")
             elif path.endswith("/chat/completions"):
                 if proxy.request_settings.get("temperature") is not None:
                     obj["temperature"] = proxy.request_settings["temperature"]
@@ -416,6 +449,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     level = proxy.request_settings["thinking"]
                     obj["reasoning"] = ({"enabled": False} if proxy.reasoning_provider == "openrouter" else {"effort": "none"}) if level in ("off", "none", False) else {"effort": "medium" if level is True else level}
                     applied.add("thinking")
+                cap = proxy.request_settings.get("max_tokens")
+                if cap is not None:
+                    token_field = "max_completion_tokens" if "max_completion_tokens" in obj else "max_tokens"
+                    obj[token_field] = min(cap, obj.get(token_field, cap))
+                    applied.add("max_tokens")
             elif path.endswith("/messages"):
                 if proxy.request_settings.get("temperature") is not None:
                     obj["temperature"] = proxy.request_settings["temperature"]
@@ -430,6 +468,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         obj.pop("thinking", None)
                         obj.setdefault("output_config", {})["effort"] = level
                     applied.add("thinking")
+                cap = proxy.request_settings.get("max_tokens")
+                if cap is not None:
+                    obj["max_tokens"] = min(cap, obj.get("max_tokens", cap))
+                    applied.add("max_tokens")
             body = json.dumps(obj).encode()
         body = _ensure_v1_usage(path, self.command, body)
 
@@ -468,12 +510,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 conn = proxy._connection_class(
                     proxy.upstream_host, proxy.upstream_port)
                 self._upstream_conn = conn
+            proxy._register_upstream(conn)
             try:
                 conn.request(self.command, proxy.path_prefix + self.path,
                              body=body or None, headers=up_headers)
                 resp = conn.getresponse()
+                conn._active_response = resp
                 break
             except (OSError, http.client.HTTPException) as exc:
+                proxy._unregister_upstream(conn)
                 conn.close()
                 self._upstream_conn = None
                 if attempt == 2:
@@ -506,6 +551,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 self.end_headers()
             except OSError:
                 self.close_connection = True  # client gone; nothing recorded
+            proxy._unregister_upstream(conn)
             return
 
         # http.client has ALREADY de-chunked resp for us, so we must not echo
@@ -568,6 +614,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             conn.close()
             self._upstream_conn = None
+            proxy._unregister_upstream(conn)
             return
         # Body fully read to EOF — the upstream connection is clean and
         # stays cached on this handler for the client's next request.
@@ -592,6 +639,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except OSError:
             self.close_connection = True  # client gone; call already recorded
+        proxy._unregister_upstream(conn)
 
     # Same forwarding path for every method a harness could plausibly use.
     do_GET = _forward
@@ -667,8 +715,26 @@ class LoggingProxy:
         self.reasoning_provider = "ollama"
         self.port = port
         self.metrics = RunMetrics()
+        self._active_lock = threading.Lock()
+        self._active_upstreams = set()
         self._server = None
         self._thread = None
+
+    def _register_upstream(self, connection):
+        with self._active_lock:
+            self._active_upstreams.add(connection)
+
+    def _unregister_upstream(self, connection):
+        with self._active_lock:
+            self._active_upstreams.discard(connection)
+
+    def cancel_in_flight(self):
+        """Cancel every model request still serving the current task."""
+        with self._active_lock:
+            connections = tuple(self._active_upstreams)
+            self._active_upstreams.clear()
+        for connection in connections:
+            _abort_connection(connection)
 
     def start(self):
         if self._server is not None:

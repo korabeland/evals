@@ -207,11 +207,11 @@ def test_seconds_per_pass_charges_failed_attempts():
 def test_mlx_context_records_verified_default_instead_of_requested_value(monkeypatch, tmp_path):
     import runner
     from config import ModelEntry
-    entry=ModelEntry('daily','daily','local',context_length=64000,temperature=0.7,thinking='on')
+    entry=ModelEntry('daily','daily','local',context_length=64000,temperature=0.7,thinking='on',max_tokens=1024)
     monkeypatch.setattr(runner.ollamaapi,'post_json',lambda *args,**kwargs:{'details':{'format':'safetensors'},'parameters':'num_ctx 64000\n','thinking':{'values':[False,True]}})
     monkeypatch.setattr(runner.ollamaapi,'fetch_json',lambda *args,**kwargs:{'models':[{'name':'daily:latest','context_length':64000}]})
     settings,defaults,notes=runner._runtime_settings(entry,'http://unused')
-    assert settings=={'context_length':64000,'temperature':0.7,'thinking':True,'sampling':{'temperature':0.7}}
+    assert settings=={'context_length':64000,'max_tokens':1024,'temperature':0.7,'thinking':True,'sampling':{'temperature':0.7}}
     assert defaults=={'context_length':64000}
     assert notes==['context_override=not-applied:mlx-ignores-num_ctx,default=64000']
     sent=native_request({'model':'daily','messages':[]},settings)

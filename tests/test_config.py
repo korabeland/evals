@@ -49,6 +49,12 @@ upstream = "https://ollama.com"
     assert cloud.thinking is None
 
 
+def test_35b_reply_cap_matches_recorded_completion_range():
+    models = load_models(runner.MODELS_TOML)
+
+    assert models["qwen3.6-35b-a3b"].max_tokens == 16384
+
+
 def test_load_models_rejects_host_alias(tmp_path):
     models_toml = tmp_path / "models.toml"
     models_toml.write_text('[cloud]\ntag="m"\nbackend="ollama-cloud"\nhost="https://ollama.com"\n')

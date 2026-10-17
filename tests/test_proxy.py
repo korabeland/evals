@@ -326,6 +326,44 @@ def test_cancel_rejects_late_upstream_dispatch(native, phase):
             assert proxy.metrics.snapshot()["upstream_error"] is None
 
 
+def test_cancel_does_not_wait_for_blocked_upstream_send():
+    sending = threading.Event()
+    release = threading.Event()
+
+    class UpstreamSocket:
+        def setsockopt(self, *args):
+            pass
+
+        def shutdown(self, how):
+            pass
+
+    class BlockedConnection:
+        sock = None
+
+        def connect(self):
+            self.sock = UpstreamSocket()
+
+        def request(self, *args, **kwargs):
+            sending.set()
+            release.wait(timeout=5)
+
+    proxy = LoggingProxy("http://127.0.0.1:1", free_port())
+    connection = BlockedConnection()
+    generation = proxy.metrics.current_generation()
+    assert proxy._register_upstream(connection, generation)
+
+    sender = threading.Thread(target=proxy._send_upstream_request,
+                              args=(connection, generation, "POST", "/", b"body"))
+    sender.start()
+    assert sending.wait(timeout=5)
+    proxy.cancel_in_flight()
+    assert connection._cancelled
+    assert not proxy._active_upstreams
+    release.set()
+    sender.join(timeout=5)
+    assert not sender.is_alive()
+
+
 def test_cancel_during_passthrough_body_read_is_not_an_outage():
     cancelled = threading.Event()
 

@@ -78,7 +78,6 @@ def _abort_connection(connection):
             pass
     if response is not None:
         response.close()
-    connection.close()
 
 
 def _cancelled(connection):
@@ -757,11 +756,14 @@ class LoggingProxy:
             return True
 
     def _send_upstream_request(self, connection, generation, *args, **kwargs):
+        if connection.sock is None:
+            connection.connect()
         with self._active_lock:
             if generation == self._cancelled_generation or _cancelled(connection):
+                _abort_connection(connection)
                 return False
-            connection.request(*args, **kwargs)
-            return True
+        connection.request(*args, **kwargs)
+        return True
 
     def _unregister_upstream(self, connection):
         with self._active_lock:

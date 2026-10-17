@@ -356,12 +356,27 @@ def test_cancel_does_not_wait_for_blocked_upstream_send():
                               args=(connection, generation, "POST", "/", b"body"))
     sender.start()
     assert sending.wait(timeout=5)
-    proxy.cancel_in_flight()
-    assert connection._cancelled
-    assert not proxy._active_upstreams
-    release.set()
-    sender.join(timeout=5)
+    cancellation_finished = threading.Event()
+
+    def cancel():
+        try:
+            proxy.cancel_in_flight()
+        finally:
+            cancellation_finished.set()
+
+    canceller = threading.Thread(target=cancel)
+    canceller.start()
+    try:
+        assert cancellation_finished.wait(timeout=1), "cancellation waited for the blocked send"
+        assert sending.is_set()
+        assert connection._cancelled
+        assert not proxy._active_upstreams
+    finally:
+        release.set()
+        sender.join(timeout=5)
+        canceller.join(timeout=5)
     assert not sender.is_alive()
+    assert not canceller.is_alive()
 
 
 def test_cancel_during_passthrough_body_read_is_not_an_outage():

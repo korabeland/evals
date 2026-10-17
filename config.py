@@ -95,33 +95,56 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             raise ConfigError(
                 f"{path}: entry {name!r} is missing required field {e.args[0]!r}"
             ) from e
-        if not isinstance(tag, str) or not tag or backend not in {"local", "ollama-cloud", "openrouter", "metered"}:
+        if (
+            not isinstance(tag, str)
+            or not tag
+            or backend not in {"local", "ollama-cloud", "openrouter", "metered"}
+        ):
             raise ConfigError(f"{path}: entry {name!r} has invalid tag or backend")
         if type(fields.get("free_tier", False)) is not bool:
             raise ConfigError(f"{path}: entry {name!r}: free_tier must be a boolean")
         context = fields.get("context_length")
         if context is not None and (type(context) is not int or context <= 0):
-            raise ConfigError(f"{path}: entry {name!r}: context_length must be a positive integer")
+            raise ConfigError(
+                f"{path}: entry {name!r}: context_length must be a positive integer"
+            )
         max_tokens = fields.get("max_tokens")
         if max_tokens is not None and (type(max_tokens) is not int or max_tokens <= 0):
-            raise ConfigError(f"{path}: entry {name!r}: max_tokens must be a positive integer")
+            raise ConfigError(
+                f"{path}: entry {name!r}: max_tokens must be a positive integer"
+            )
         temperature = fields.get("temperature")
-        if temperature is not None and (type(temperature) not in (int, float) or not math.isfinite(temperature) or not 0 <= temperature <= 2):
-            raise ConfigError(f"{path}: entry {name!r}: temperature must be finite and between 0 and 2")
+        if temperature is not None and (
+            type(temperature) not in (int, float)
+            or not math.isfinite(temperature)
+            or not 0 <= temperature <= 2
+        ):
+            raise ConfigError(
+                f"{path}: entry {name!r}: temperature must be finite and between 0 and 2"
+            )
         sampling = fields.get("sampling", {})
         if not isinstance(sampling, dict) or any(
             key not in {"top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"}
-            or type(value) not in (int, float) or not math.isfinite(value)
+            or type(value) not in (int, float)
+            or not math.isfinite(value)
             for key, value in sampling.items()
         ):
             raise ConfigError(f"{path}: entry {name!r}: invalid sampling parameters")
-        if fields.get("thinking") is not None and not isinstance(fields["thinking"], str):
+        if fields.get("thinking") is not None and not isinstance(
+            fields["thinking"], str
+        ):
             raise ConfigError(f"{path}: entry {name!r}: thinking must be a string")
         if "host" in fields:
-            raise ConfigError(f"{path}: entry {name!r}: host is unsupported; use upstream")
+            raise ConfigError(
+                f"{path}: entry {name!r}: host is unsupported; use upstream"
+            )
         for field_name in ("upstream", "api_key_env"):
-            if fields.get(field_name) is not None and (not isinstance(fields[field_name], str) or not fields[field_name]):
-                raise ConfigError(f"{path}: entry {name!r}: {field_name} must be a nonempty string")
+            if fields.get(field_name) is not None and (
+                not isinstance(fields[field_name], str) or not fields[field_name]
+            ):
+                raise ConfigError(
+                    f"{path}: entry {name!r}: {field_name} must be a nonempty string"
+                )
         models[name] = ModelEntry(
             name=name,
             tag=tag,
@@ -144,7 +167,9 @@ def validate_execution(entry: ModelEntry) -> None:
     if entry.backend == "metered":
         raise ConfigError(f"model {entry.name!r}: paid metered routes are disabled")
     if entry.backend != "local" and not entry.free_tier:
-        raise ConfigError(f"model {entry.name!r}: cloud runs require free_tier=true; no paid routes enabled")
+        raise ConfigError(
+            f"model {entry.name!r}: cloud runs require free_tier=true; no paid routes enabled"
+        )
     if entry.backend == "openrouter" and not entry.tag.endswith(":free"):
         raise ConfigError(f"model {entry.name!r}: OpenRouter model must end in :free")
 

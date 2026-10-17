@@ -64,8 +64,11 @@ def _digest_map(upstream: str, headers: dict | None = None) -> dict[str, str]:
     must never fail the sweep, because cloud-only sweeps have no local Ollama.
     """
     try:
-        data = ollamaapi.fetch_json(upstream + "/api/tags", timeout=API_TIMEOUT_S,
-                                   **({"headers": headers} if headers else {}))
+        data = ollamaapi.fetch_json(
+            upstream + "/api/tags",
+            timeout=API_TIMEOUT_S,
+            **({"headers": headers} if headers else {}),
+        )
         return {
             m["name"]: m.get("digest", "")
             for m in data.get("models", [])
@@ -82,7 +85,9 @@ def _lookup_digest(digests: dict[str, str], tag: str) -> str:
     return digests.get(tag + ":latest", "")
 
 
-def _memory_preflight(upstream: str, local_tags: list[str], headers: dict | None = None) -> None:
+def _memory_preflight(
+    upstream: str, local_tags: list[str], headers: dict | None = None
+) -> None:
     """Warn when an eval model won't fit alongside already-resident models.
 
     This is a 48 GB unified-memory Mac and other projects keep models pinned
@@ -99,27 +104,39 @@ def _memory_preflight(upstream: str, local_tags: list[str], headers: dict | None
     any lookup failure means no warning, never a failed sweep.
     """
     try:
-        mem_total = int(subprocess.run(
-            ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True,
-            timeout=5).stdout.strip())
+        mem_total = int(
+            subprocess.run(
+                ["sysctl", "-n", "hw.memsize"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).stdout.strip()
+        )
         budget = mem_total * 0.75
         resident = {
             m["name"]: int(m.get("size_vram") or 0)
             for m in ollamaapi.fetch_json(
-                upstream + "/api/ps", timeout=API_TIMEOUT_S,
-                **({"headers": headers} if headers else {})).get("models", [])
+                upstream + "/api/ps",
+                timeout=API_TIMEOUT_S,
+                **({"headers": headers} if headers else {}),
+            ).get("models", [])
         }
         sizes = {
             m["name"]: int(m.get("size") or 0)
             for m in ollamaapi.fetch_json(
-                upstream + "/api/tags", timeout=API_TIMEOUT_S,
-                **({"headers": headers} if headers else {})).get("models", [])
+                upstream + "/api/tags",
+                timeout=API_TIMEOUT_S,
+                **({"headers": headers} if headers else {}),
+            ).get("models", [])
         }
         for tag in local_tags:
             need = sizes.get(tag) or sizes.get(tag + ":latest") or 0
             # Residents that are NOT this model keep occupying the budget.
-            others = sum(v for name, v in resident.items()
-                         if not ollamaapi.tag_matches(name, tag))
+            others = sum(
+                v
+                for name, v in resident.items()
+                if not ollamaapi.tag_matches(name, tag)
+            )
             if need and others and need + others > budget:
                 print(
                     f"warning: {tag} (~{need / 1024**3:.1f} GB) + resident "
@@ -131,7 +148,8 @@ def _memory_preflight(upstream: str, local_tags: list[str], headers: dict | None
                     f"~/.hermes/scripts/model_release.py release --requester "
                     f"evals` (enforcers stand down for the TTL, re-pin after; "
                     f"`clear` ends it early).",
-                    file=sys.stderr)
+                    file=sys.stderr,
+                )
     except Exception:
         pass
 
@@ -146,7 +164,13 @@ class _MemoryPoller:
     measure.
     """
 
-    def __init__(self, upstream: str, model_tag: str, interval_s: float, headers: dict | None = None):
+    def __init__(
+        self,
+        upstream: str,
+        model_tag: str,
+        interval_s: float,
+        headers: dict | None = None,
+    ):
         self._upstream = upstream
         self._headers = headers
         self._model_tag = model_tag
@@ -176,8 +200,9 @@ class _MemoryPoller:
     def _poll_once(self) -> None:
         try:
             data = ollamaapi.fetch_json(
-                self._upstream + "/api/ps", timeout=API_TIMEOUT_S,
-                **({"headers": self._headers} if self._headers else {})
+                self._upstream + "/api/ps",
+                timeout=API_TIMEOUT_S,
+                **({"headers": self._headers} if self._headers else {}),
             )
         except Exception:
             return  # unreachable is not an error; just no reading this tick
@@ -186,8 +211,9 @@ class _MemoryPoller:
             self._peak_bytes = max(self._peak_bytes or 0, size)
 
 
-def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
-                 model_failure_exit_codes=()) -> tuple[str, str]:
+def _run_harness(
+    argv: list[str], env: dict, ws: Path, timeout_s: float, model_failure_exit_codes=()
+) -> tuple[str, str]:
     """Run the harness subprocess in the workspace. Returns (outcome, detail).
 
     Explicit adapter model-failure exit codes are scored failures; other
@@ -238,7 +264,9 @@ def _run_harness(argv: list[str], env: dict, ws: Path, timeout_s: float,
 # The finished messages, tool calls/results, errors and the final result event
 # carry the same information, so only these partial-event types are dropped.
 PARTIAL_EVENT_TYPES = frozenset({"message_update", "tool_execution_update"})
-TRANSCRIPT_TAIL_BYTES = 64 * 1024  # raw tail kept so a mid-stream crash stays diagnosable
+TRANSCRIPT_TAIL_BYTES = (
+    64 * 1024
+)  # raw tail kept so a mid-stream crash stays diagnosable
 
 
 def _trim_transcript(ws: Path) -> None:
@@ -260,7 +288,10 @@ def _trim_transcript(ws: Path) -> None:
                         event = json.loads(line)
                     except ValueError:
                         event = None
-                    if isinstance(event, dict) and event.get("type") in PARTIAL_EVENT_TYPES:
+                    if (
+                        isinstance(event, dict)
+                        and event.get("type") in PARTIAL_EVENT_TYPES
+                    ):
                         dropped += 1
                         continue
                 dst.write(line)
@@ -295,7 +326,8 @@ def _pi_used_tools(ws: Path) -> bool | None:
                 return True
             message = event.get("message", {})
             if message.get("role") == "assistant" and any(
-                part.get("type") == "toolCall" for part in message.get("content", [])
+                part.get("type") == "toolCall"
+                for part in message.get("content", [])
                 if isinstance(part, dict)
             ):
                 return True
@@ -365,8 +397,14 @@ def _compute_cost(entry, prompt_tokens, completion_tokens):
         return None
     if not prompt_tokens and not completion_tokens:
         return None
-    return round(((prompt_tokens or 0) * entry.input_price_per_mtok
-                  + (completion_tokens or 0) * entry.output_price_per_mtok) / 1e6, 6)
+    return round(
+        (
+            (prompt_tokens or 0) * entry.input_price_per_mtok
+            + (completion_tokens or 0) * entry.output_price_per_mtok
+        )
+        / 1e6,
+        6,
+    )
 
 
 def _load_pack_tasks(pack_info, task_filter: str | None):
@@ -408,8 +446,11 @@ def _runtime_settings(entry, upstream):
     Model metadata and resident defaults are fetched afresh, never inferred
     from yesterday's results or from the requested registry values.
     """
-    settings = {"context_length": None, "temperature": entry.temperature,
-                "thinking": entry.thinking}
+    settings = {
+        "context_length": None,
+        "temperature": entry.temperature,
+        "thinking": entry.thinking,
+    }
     if entry.max_tokens is not None:
         settings["max_tokens"] = entry.max_tokens
     defaults = {}
@@ -428,11 +469,19 @@ def _runtime_settings(entry, upstream):
             return settings, defaults, notes
     try:
         headers = _request_headers(entry)
-        info = ollamaapi.post_json(upstream + "/api/show", {"model": entry.tag}, API_TIMEOUT_S,
-                                  **({"headers": headers} if headers else {}))
+        info = ollamaapi.post_json(
+            upstream + "/api/show",
+            {"model": entry.tag},
+            API_TIMEOUT_S,
+            **({"headers": headers} if headers else {}),
+        )
     except Exception as exc:
-        if entry.thinking is not None or (entry.backend == "local" and entry.context_length is not None):
-            raise RuntimeError(f"{entry.tag}: requested settings cannot be confirmed: model capabilities unavailable") from exc
+        if entry.thinking is not None or (
+            entry.backend == "local" and entry.context_length is not None
+        ):
+            raise RuntimeError(
+                f"{entry.tag}: requested settings cannot be confirmed: model capabilities unavailable"
+            ) from exc
         notes.append("model-capabilities=unavailable")
         return settings, defaults, notes
     if entry.backend == "local":
@@ -440,10 +489,17 @@ def _runtime_settings(entry, upstream):
         for line in (info.get("parameters") or "").splitlines():
             parts = line.split()
             if len(parts) == 2 and parts[0] in {
-                "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty"
+                "temperature",
+                "top_k",
+                "top_p",
+                "min_p",
+                "presence_penalty",
+                "repeat_penalty",
             }:
                 try:
-                    sampling[parts[0]] = int(parts[1]) if parts[0] == "top_k" else float(parts[1])
+                    sampling[parts[0]] = (
+                        int(parts[1]) if parts[0] == "top_k" else float(parts[1])
+                    )
                 except ValueError:
                     continue
         sampling.update(entry.sampling)
@@ -456,27 +512,44 @@ def _runtime_settings(entry, upstream):
     if entry.backend == "local" and is_mlx:
         effective = None
         try:
-            resident = ollamaapi.fetch_json(upstream + "/api/ps", API_TIMEOUT_S,
-                                           **({"headers": headers} if headers else {}))
-            effective = next((m.get("context_length") for m in resident.get("models", [])
-                              if ollamaapi.tag_matches(m.get("name", ""), entry.tag, exact=True)), None)
+            resident = ollamaapi.fetch_json(
+                upstream + "/api/ps",
+                API_TIMEOUT_S,
+                **({"headers": headers} if headers else {}),
+            )
+            effective = next(
+                (
+                    m.get("context_length")
+                    for m in resident.get("models", [])
+                    if ollamaapi.tag_matches(m.get("name", ""), entry.tag, exact=True)
+                ),
+                None,
+            )
         except Exception:
             pass
         if effective is None:
-            match = re.search(r"^num_ctx\s+(\d+)\s*$", info.get("parameters") or "", re.MULTILINE)
+            match = re.search(
+                r"^num_ctx\s+(\d+)\s*$", info.get("parameters") or "", re.MULTILINE
+            )
             effective = int(match.group(1)) if match else None
             notes.append("context_enforcement=unconfirmed:model-parameter")
         if effective is not None:
             defaults["context_length"] = effective
         if entry.context_length is not None:
             if effective != entry.context_length:
-                raise RuntimeError(f"{entry.tag}: MLX context {effective or 'unknown'} does not match requested {entry.context_length}")
+                raise RuntimeError(
+                    f"{entry.tag}: MLX context {effective or 'unknown'} does not match requested {entry.context_length}"
+                )
             settings["context_length"] = entry.context_length
-            notes.append(f"context_override=not-applied:mlx-ignores-num_ctx,default={effective or 'unknown'}")
+            notes.append(
+                f"context_override=not-applied:mlx-ignores-num_ctx,default={effective or 'unknown'}"
+            )
     elif entry.backend == "local" and info.get("details", {}).get("format") == "gguf":
         settings["context_length"] = entry.context_length
     elif entry.backend == "local" and entry.context_length is not None:
-        raise RuntimeError(f"{entry.tag}: requested context cannot be confirmed: unknown engine")
+        raise RuntimeError(
+            f"{entry.tag}: requested context cannot be confirmed: unknown engine"
+        )
     values = (info.get("thinking") or {}).get("values")
     if values is None:
         values = [False, True] if "thinking" in (info.get("capabilities") or []) else []
@@ -484,11 +557,15 @@ def _runtime_settings(entry, upstream):
         if entry.thinking in ("off", "none"):
             settings["thinking"] = False if False in values else None
         elif True in values and all(type(v) is bool for v in values):
-            settings["thinking"] = True if entry.thinking in ("on", "low", "medium", "high") else None
+            settings["thinking"] = (
+                True if entry.thinking in ("on", "low", "medium", "high") else None
+            )
         elif entry.thinking not in values:
             settings["thinking"] = None
         if settings["thinking"] is None:
-            raise RuntimeError(f"{entry.tag}: unsupported thinking setting {entry.thinking!r}")
+            raise RuntimeError(
+                f"{entry.tag}: unsupported thinking setting {entry.thinking!r}"
+            )
     return settings, defaults, notes
 
 
@@ -525,7 +602,9 @@ def run(
     try:
         if long_time_limit is not None:
             if type(long_time_limit) is not int or long_time_limit <= 0:
-                raise config.ConfigError("--long-time-limit must be a positive integer number of seconds")
+                raise config.ConfigError(
+                    "--long-time-limit must be a positive integer number of seconds"
+                )
             if not long_time_pass:
                 raise config.ConfigError("--long-time-limit requires --long-time-pass")
         else:
@@ -552,17 +631,25 @@ def run(
         pack_info = packs[pack]
         tasks = _load_pack_tasks(pack_info, task)
         if long_time_pass:
-            if pack != "coding-python-ladder" or (task is not None and any(
-                    not t.id.startswith("t1_") for t in tasks)):
+            if pack != "coding-python-ladder" or (
+                task is not None and any(not t.id.startswith("t1_") for t in tasks)
+            ):
                 raise config.ConfigError("--long-time-pass requires ladder T1 tasks")
             tasks = [t for t in tasks if t.id.startswith("t1_")]
             if not tasks:
                 raise config.ConfigError("long-time pass found no T1 tasks")
             if agent_cap_s is not None:
-                raise config.ConfigError("long-time pass cannot be combined with agent_cap_s")
+                raise config.ConfigError(
+                    "long-time pass cannot be combined with agent_cap_s"
+                )
         agent_timeouts = {
-            t.id: (long_time_limit if long_time_pass and t.id.startswith("t1_") else
-                   min(t.agent_timeout_s, agent_cap_s) if agent_cap_s else t.agent_timeout_s)
+            t.id: (
+                long_time_limit
+                if long_time_pass and t.id.startswith("t1_")
+                else min(t.agent_timeout_s, agent_cap_s)
+                if agent_cap_s
+                else t.agent_timeout_s
+            )
             for t in _load_pack_tasks(pack_info, None)
         }
     except config.ConfigError as e:
@@ -576,7 +663,9 @@ def run(
         if key_env and not os.environ.get(key_env):
             print(f"skip {name}: missing {key_env}", flush=True)
             continue
-        if entry.backend != "local" and any(t.id.startswith(("t3_", "t4_")) for t in tasks):
+        if entry.backend != "local" and any(
+            t.id.startswith(("t3_", "t4_")) for t in tasks
+        ):
             print(f"skip {name}: private T3/T4 tasks are local only", flush=True)
             continue
         eligible.append(name)
@@ -589,7 +678,9 @@ def run(
     for name in models:
         entry = registry[name]
         if entry.backend == "local":
-            _memory_preflight(entry.upstream or PROXY_UPSTREAM, [entry.tag], _request_headers(entry))
+            _memory_preflight(
+                entry.upstream or PROXY_UPSTREAM, [entry.tag], _request_headers(entry)
+            )
 
     cells = [
         (m, h, t, r)
@@ -619,9 +710,15 @@ def run(
             }
             ws = None
             try:
-                upstream = entry.upstream or ("https://openrouter.ai/api" if entry.backend == "openrouter" else PROXY_UPSTREAM)
+                upstream = entry.upstream or (
+                    "https://openrouter.ai/api"
+                    if entry.backend == "openrouter"
+                    else PROXY_UPSTREAM
+                )
                 headers = _request_headers(entry)
-                row["model_digest"] = _lookup_digest(_digest_map(upstream, headers), entry.tag)
+                row["model_digest"] = _lookup_digest(
+                    _digest_map(upstream, headers), entry.tag
+                )
                 # Recreate the proxy between cells, never redirect a live request.
                 proxy.stop()
                 proxy = LoggingProxy(upstream, PROXY_PORT, extra_headers=headers)
@@ -629,32 +726,54 @@ def run(
                 settings, defaults, setting_notes = _runtime_settings(entry, upstream)
                 proxy.request_settings = settings
                 proxy.applied_settings = set()
-                proxy.unsupported_settings = ({"context_length"} if any(
-                    note.startswith("context_override=not-applied") for note in setting_notes
-                ) else set())
+                proxy.unsupported_settings = (
+                    {"context_length"}
+                    if any(
+                        note.startswith("context_override=not-applied")
+                        for note in setting_notes
+                    )
+                    else set()
+                )
                 proxy.native_settings = entry.backend == "local"
                 proxy.reasoning_provider = entry.backend
                 effective_settings = {**settings, **defaults}
                 if "context_length" in proxy.unsupported_settings:
-                    effective_settings["context_length"] = defaults.get("context_length")
-                row["sampling_params"] = json.dumps({
-                    "protocol": 3, "route": upstream, "agent_timeouts": agent_timeouts,
-                    "requested": {"context_length": entry.context_length, "max_tokens": entry.max_tokens,
-                                  "temperature": entry.temperature, "thinking": entry.thinking},
-                    "effective": effective_settings,
-                    "pass": "long-time-t1" if long_time_pass else "standard",
-                    "sampling_source": ("registry" if entry.temperature is not None or entry.sampling else
-                                        "unavailable" if "model-capabilities=unavailable" in setting_notes else
-                                        "ollama-model-parameters"),
-                    "unsupported": sorted(proxy.unsupported_settings),
-                }, sort_keys=True)
+                    effective_settings["context_length"] = defaults.get(
+                        "context_length"
+                    )
+                row["sampling_params"] = json.dumps(
+                    {
+                        "protocol": 3,
+                        "route": upstream,
+                        "agent_timeouts": agent_timeouts,
+                        "requested": {
+                            "context_length": entry.context_length,
+                            "max_tokens": entry.max_tokens,
+                            "temperature": entry.temperature,
+                            "thinking": entry.thinking,
+                        },
+                        "effective": effective_settings,
+                        "pass": "long-time-t1" if long_time_pass else "standard",
+                        "sampling_source": (
+                            "registry"
+                            if entry.temperature is not None or entry.sampling
+                            else "unavailable"
+                            if "model-capabilities=unavailable" in setting_notes
+                            else "ollama-model-parameters"
+                        ),
+                        "unsupported": sorted(proxy.unsupported_settings),
+                    },
+                    sort_keys=True,
+                )
 
                 adapter = get_adapter(harness_name)
                 row["harness_version"] = adapter.version()
                 condition = getattr(adapter, "condition", None)
                 row["condition"] = condition(entry) if condition else "protocol=3"
                 if long_time_pass:
-                    row["condition"] += f";pass=long-time-t1;agent-limit={long_time_limit}"
+                    row["condition"] += (
+                        f";pass=long-time-t1;agent-limit={long_time_limit}"
+                    )
                 if setting_notes:
                     row["condition"] += ";" + ";".join(setting_notes)
 
@@ -672,7 +791,9 @@ def run(
                     interpreter = grading.pytest_interpreter()
                     if interpreter is None:
                         raise RuntimeError("pytest_missing: no verified interpreter")
-                    env["PATH"] = str(Path(interpreter).parent) + os.pathsep + env.get("PATH", "")
+                    env["PATH"] = (
+                        str(Path(interpreter).parent) + os.pathsep + env.get("PATH", "")
+                    )
 
                 poller = None
                 if entry.backend == "local":
@@ -683,8 +804,12 @@ def run(
                 try:
                     started = time.monotonic()
                     outcome, detail = _run_harness(
-                        argv, env, ws, agent_timeouts[task_obj.id],
-                        getattr(adapter, "model_failure_exit_codes", ()))
+                        argv,
+                        env,
+                        ws,
+                        agent_timeouts[task_obj.id],
+                        getattr(adapter, "model_failure_exit_codes", ()),
+                    )
                     if outcome == "timeout":
                         proxy.cancel_in_flight()
                     elapsed = time.monotonic() - started
@@ -699,24 +824,47 @@ def run(
                 for key in proxy.applied_settings:
                     value = proxy.request_settings[key]
                     if key in resultslog.COLUMNS:
-                        row[key] = ("on" if value is True else "off" if value is False else value)
+                        row[key] = (
+                            "on"
+                            if value is True
+                            else "off"
+                            if value is False
+                            else value
+                        )
                 # Sending num_ctx does not prove MLX accepted it.
                 if "context_length" in defaults:
-                    row["context_length"] = defaults["context_length"] if snap.get("calls") else None
-                (ws / "settings.json").write_text(json.dumps({
-                    "requested": {"context_length": entry.context_length, "max_tokens": entry.max_tokens,
-                                  "temperature": entry.temperature, "thinking": entry.thinking},
-                    "sent": settings, "applied": sorted(proxy.applied_settings),
-                    "engine_defaults": defaults, "condition": row["condition"],
-                    "agent_timeout_s": agent_timeouts[task_obj.id],
-                }, indent=2))
+                    row["context_length"] = (
+                        defaults["context_length"] if snap.get("calls") else None
+                    )
+                (ws / "settings.json").write_text(
+                    json.dumps(
+                        {
+                            "requested": {
+                                "context_length": entry.context_length,
+                                "max_tokens": entry.max_tokens,
+                                "temperature": entry.temperature,
+                                "thinking": entry.thinking,
+                            },
+                            "sent": settings,
+                            "applied": sorted(proxy.applied_settings),
+                            "engine_defaults": defaults,
+                            "condition": row["condition"],
+                            "agent_timeout_s": agent_timeouts[task_obj.id],
+                        },
+                        indent=2,
+                    )
+                )
                 if peak_mb is not None:
                     row["peak_memory_mb"] = peak_mb
                 row["cost_usd"] = _compute_cost(
-                    entry, row.get("prompt_tokens"), row.get("completion_tokens"))
+                    entry, row.get("prompt_tokens"), row.get("completion_tokens")
+                )
 
-                if (snap.get("upstream_error") and not snap.get("calls")
-                        and not snap.get("model_responses")):
+                if (
+                    snap.get("upstream_error")
+                    and not snap.get("calls")
+                    and not snap.get("model_responses")
+                ):
                     verdict = Verdict("error", snap["upstream_error"])
                 elif outcome == "timeout":
                     verdict = Verdict("fail", "timeout")
@@ -726,8 +874,12 @@ def run(
                     verdict = Verdict("error", detail)
                 else:
                     verdict = grading.grade(task_obj, ws)
-                    if (verdict.status != "error" and verdict.failure_reason != "timeout"
-                            and harness_name == "pi" and _pi_used_tools(ws) is False):
+                    if (
+                        verdict.status != "error"
+                        and verdict.failure_reason != "timeout"
+                        and harness_name == "pi"
+                        and _pi_used_tools(ws) is False
+                    ):
                         verdict = Verdict("fail", "no_tool_calls")
 
                 row["status"] = verdict.status

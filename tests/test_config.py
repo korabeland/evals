@@ -57,7 +57,9 @@ def test_35b_reply_cap_matches_recorded_completion_range():
 
 def test_load_models_rejects_host_alias(tmp_path):
     models_toml = tmp_path / "models.toml"
-    models_toml.write_text('[cloud]\ntag="m"\nbackend="ollama-cloud"\nhost="https://ollama.com"\n')
+    models_toml.write_text(
+        '[cloud]\ntag="m"\nbackend="ollama-cloud"\nhost="https://ollama.com"\n'
+    )
 
     with pytest.raises(ConfigError, match="host is unsupported; use upstream"):
         load_models(models_toml)
@@ -66,7 +68,9 @@ def test_load_models_rejects_host_alias(tmp_path):
 @pytest.mark.parametrize("value", [0, -1, 1.5, True])
 def test_load_models_rejects_invalid_max_tokens(tmp_path, value):
     models_toml = tmp_path / "models.toml"
-    models_toml.write_text(f'[local]\ntag="m"\nbackend="local"\nmax_tokens={str(value).lower()}\n')
+    models_toml.write_text(
+        f'[local]\ntag="m"\nbackend="local"\nmax_tokens={str(value).lower()}\n'
+    )
     with pytest.raises(ConfigError, match="max_tokens must be a positive integer"):
         load_models(models_toml)
 

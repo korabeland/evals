@@ -19,6 +19,7 @@
 #                   The suite does not buy credits or create credentials.
 #   context_length  optional positive context limit, sent as native num_ctx.
 #                   See docs/ladder-build.md for engine checks and enforcement limits.
+#   max_tokens      optional positive output-token ceiling per model request.
 #   temperature     optional sampling override (0 to 2). For local models,
 #                   omission uses installed model parameters, then engine defaults.
 #   sampling        optional top_k/top_p/min_p/presence_penalty/repeat_penalty
@@ -54,6 +55,7 @@ backend = "local"
 temperature = 0.6
 sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
 context_length = 64000
+max_tokens = 49152
 thinking = "on"
 
 ["qwen3.5-9b"]           # MLX nvfp4, separate 64k eval copy of pinned qwen3.5-9b:latest

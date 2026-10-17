@@ -15,6 +15,7 @@ def test_load_models_happy_path(tmp_path):
 tag = "qwen3.6-35b-a3b"
 backend = "local"
 context_length = 32768
+max_tokens = 1024
 temperature = 0.7
 thinking = "medium"
 
@@ -33,6 +34,7 @@ upstream = "https://ollama.com"
     assert local.tag == "qwen3.6-35b-a3b"
     assert local.backend == "local"
     assert local.context_length == 32768
+    assert local.max_tokens == 1024
     assert local.temperature == 0.7
     assert local.thinking == "medium"
     assert local.upstream is None
@@ -47,11 +49,29 @@ upstream = "https://ollama.com"
     assert cloud.thinking is None
 
 
+def test_35b_reply_cap_matches_recorded_completion_range():
+    models = load_models(runner.MODELS_TOML)
+
+    assert models["qwen3.6-35b-a3b"].max_tokens == 49152
+
+
 def test_load_models_rejects_host_alias(tmp_path):
     models_toml = tmp_path / "models.toml"
-    models_toml.write_text('[cloud]\ntag="m"\nbackend="ollama-cloud"\nhost="https://ollama.com"\n')
+    models_toml.write_text(
+        '[cloud]\ntag="m"\nbackend="ollama-cloud"\nhost="https://ollama.com"\n'
+    )
 
     with pytest.raises(ConfigError, match="host is unsupported; use upstream"):
+        load_models(models_toml)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, True])
+def test_load_models_rejects_invalid_max_tokens(tmp_path, value):
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        f'[local]\ntag="m"\nbackend="local"\nmax_tokens={str(value).lower()}\n'
+    )
+    with pytest.raises(ConfigError, match="max_tokens must be a positive integer"):
         load_models(models_toml)
 
 

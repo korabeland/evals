@@ -47,27 +47,73 @@ def test_four_cells_correct_fractions_and_f2_ordering(tmp_path):
     log_path = tmp_path / "results.csv"
 
     # model-a / pi: 2/2 pass, mean tok/s 50 -> ranks first (100%, higher tok/s)
-    resultslog.append(log_path, _row(model_tag="model-a", harness="pi", status="pass", decode_tokens_per_sec=55.0))
-    resultslog.append(log_path, _row(model_tag="model-a", harness="pi", status="pass", decode_tokens_per_sec=45.0))
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-a", harness="pi", status="pass", decode_tokens_per_sec=55.0
+        ),
+    )
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-a", harness="pi", status="pass", decode_tokens_per_sec=45.0
+        ),
+    )
 
     # model-b / pi: 2/2 pass, mean tok/s 40 -> ties on pass rate, loses tiebreak
-    resultslog.append(log_path, _row(model_tag="model-b", harness="pi", status="pass", decode_tokens_per_sec=42.0))
-    resultslog.append(log_path, _row(model_tag="model-b", harness="pi", status="pass", decode_tokens_per_sec=38.0))
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-b", harness="pi", status="pass", decode_tokens_per_sec=42.0
+        ),
+    )
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-b", harness="pi", status="pass", decode_tokens_per_sec=38.0
+        ),
+    )
 
     # model-a / qwen: 1/2 pass -> 50%
-    resultslog.append(log_path, _row(model_tag="model-a", harness="qwen", status="pass"))
-    resultslog.append(log_path, _row(model_tag="model-a", harness="qwen", status="fail", failure_reason="wrong_answer"))
+    resultslog.append(
+        log_path, _row(model_tag="model-a", harness="qwen", status="pass")
+    )
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-a",
+            harness="qwen",
+            status="fail",
+            failure_reason="wrong_answer",
+        ),
+    )
 
     # model-b / qwen: 0/2 pass -> 0%
-    resultslog.append(log_path, _row(model_tag="model-b", harness="qwen", status="fail", failure_reason="wrong_answer"))
-    resultslog.append(log_path, _row(model_tag="model-b", harness="qwen", status="fail", failure_reason="wrong_answer"))
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-b",
+            harness="qwen",
+            status="fail",
+            failure_reason="wrong_answer",
+        ),
+    )
+    resultslog.append(
+        log_path,
+        _row(
+            model_tag="model-b",
+            harness="qwen",
+            status="fail",
+            failure_reason="wrong_answer",
+        ),
+    )
 
     output = _run_report(log_path)
-    lines = [l for l in output.splitlines() if l.strip()]
+    lines = [line for line in output.splitlines() if line.strip()]
 
     def line_index(model_tag, harness):
-        for i, l in enumerate(lines):
-            if l.startswith(f"{model_tag:<22} {harness:<10}"):
+        for i, line in enumerate(lines):
+            if line.startswith(f"{model_tag:<22} {harness:<10}"):
                 return i
         raise AssertionError(f"no line for {model_tag}/{harness} in:\n{output}")
 
@@ -110,10 +156,10 @@ def test_ae2_local_and_cloud_cells_blank_where_na(tmp_path):
     )
 
     output = _run_report(log_path)
-    lines = [l for l in output.splitlines() if l.strip()]
+    lines = [line for line in output.splitlines() if line.strip()]
 
-    local_line = next(l for l in lines if l.startswith("local-model"))
-    cloud_line = next(l for l in lines if l.startswith("cloud-model"))
+    local_line = next(line for line in lines if line.startswith("local-model"))
+    cloud_line = next(line for line in lines if line.startswith("cloud-model"))
 
     assert "local" in local_line.split()  # local marker present
     assert "8192" in local_line
@@ -127,9 +173,15 @@ def test_ae2_local_and_cloud_cells_blank_where_na(tmp_path):
 def test_ae3_three_weeks_one_view_since_excludes_oldest(tmp_path):
     log_path = tmp_path / "results.csv"
 
-    resultslog.append(log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z"))
-    resultslog.append(log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z"))
-    resultslog.append(log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z"))
+    resultslog.append(
+        log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z")
+    )
+    resultslog.append(
+        log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z")
+    )
+    resultslog.append(
+        log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z")
+    )
 
     all_output = _run_report(log_path)
     assert "week1-model" in all_output
@@ -145,9 +197,15 @@ def test_ae3_three_weeks_one_view_since_excludes_oldest(tmp_path):
 def test_until_excludes_newest(tmp_path):
     log_path = tmp_path / "results.csv"
 
-    resultslog.append(log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z"))
-    resultslog.append(log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z"))
-    resultslog.append(log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z"))
+    resultslog.append(
+        log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z")
+    )
+    resultslog.append(
+        log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z")
+    )
+    resultslog.append(
+        log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z")
+    )
 
     filtered_output = _run_report(log_path, until="2026-06-15")
     assert "week1-model" in filtered_output
@@ -163,9 +221,15 @@ def test_until_excludes_newest(tmp_path):
 def test_since_and_until_combined_keep_only_the_window(tmp_path):
     log_path = tmp_path / "results.csv"
 
-    resultslog.append(log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z"))
-    resultslog.append(log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z"))
-    resultslog.append(log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z"))
+    resultslog.append(
+        log_path, _row(model_tag="week1-model", timestamp="2026-06-01T00:00:00Z")
+    )
+    resultslog.append(
+        log_path, _row(model_tag="week2-model", timestamp="2026-06-10T00:00:00Z")
+    )
+    resultslog.append(
+        log_path, _row(model_tag="week3-model", timestamp="2026-07-01T00:00:00Z")
+    )
 
     windowed = _run_report(log_path, since="2026-06-05", until="2026-06-15")
     assert "week1-model" not in windowed
@@ -177,7 +241,10 @@ def test_error_rows_excluded_from_denominator_and_surfaced_in_notice(tmp_path):
     log_path = tmp_path / "results.csv"
 
     resultslog.append(log_path, _row(model_tag="model-a", harness="pi", status="pass"))
-    resultslog.append(log_path, _row(model_tag="model-a", harness="pi", status="error", task="edit_code"))
+    resultslog.append(
+        log_path,
+        _row(model_tag="model-a", harness="pi", status="error", task="edit_code"),
+    )
 
     output = _run_report(log_path)
 
@@ -204,9 +271,19 @@ def test_close_call_notice_satisfied_after_five_reps(tmp_path):
 
     for task in T0_SCHEDULE:
         for i, status in enumerate(["pass"] * 4 + ["fail"]):
-            resultslog.append(log_path, _measured_row(model_tag="model-a", task=task, repetition_index=i, status=status))
+            resultslog.append(
+                log_path,
+                _measured_row(
+                    model_tag="model-a", task=task, repetition_index=i, status=status
+                ),
+            )
         for i in range(5):
-            resultslog.append(log_path, _measured_row(model_tag="model-b", task=task, repetition_index=i, status="pass"))
+            resultslog.append(
+                log_path,
+                _measured_row(
+                    model_tag="model-b", task=task, repetition_index=i, status="pass"
+                ),
+            )
 
     output = _run_report(log_path)
     assert "close call" not in output
@@ -216,9 +293,15 @@ def test_close_call_notice_absent_beyond_20_points(tmp_path):
     log_path = tmp_path / "results.csv"
 
     for i, status in enumerate(["pass"] * 2 + ["fail"] * 3):
-        resultslog.append(log_path, _row(model_tag="model-a", harness="pi", repetition_index=i, status=status))
+        resultslog.append(
+            log_path,
+            _row(model_tag="model-a", harness="pi", repetition_index=i, status=status),
+        )
     for i in range(5):
-        resultslog.append(log_path, _row(model_tag="model-b", harness="pi", repetition_index=i, status="pass"))
+        resultslog.append(
+            log_path,
+            _row(model_tag="model-b", harness="pi", repetition_index=i, status="pass"),
+        )
 
     output = _run_report(log_path)
     assert "close call" not in output
@@ -246,9 +329,15 @@ def _mixed_log_with_direct_rows(log_path):
     it wrongly competed, it would sit 20 points behind the top cell and
     trigger the close-call notice."""
     for i in range(5):
-        resultslog.append(log_path, _row(model_tag="model-a", harness="pi", repetition_index=i, status="pass"))
+        resultslog.append(
+            log_path,
+            _row(model_tag="model-a", harness="pi", repetition_index=i, status="pass"),
+        )
     for i, status in enumerate(["pass", "pass", "fail", "fail", "fail"]):
-        resultslog.append(log_path, _row(model_tag="model-b", harness="pi", repetition_index=i, status=status))
+        resultslog.append(
+            log_path,
+            _row(model_tag="model-b", harness="pi", repetition_index=i, status=status),
+        )
     for i, status in enumerate(["pass"] * 4 + ["fail"]):
         resultslog.append(
             log_path,
@@ -272,19 +361,21 @@ def test_direct_rows_excluded_from_main_table_shown_in_benches_section(tmp_path)
     lines = output.splitlines()
 
     bench_header_idx = next(
-        i for i, l in enumerate(lines) if l.startswith("direct benches")
+        i for i, line in enumerate(lines) if line.startswith("direct benches")
     )
     main_lines = lines[:bench_header_idx]
     bench_lines = lines[bench_header_idx:]
 
     # The main table has the two harness cells and no direct row.
-    assert any(l.startswith("model-a") and " pi " in l for l in main_lines)
-    assert any(l.startswith("model-b") and " pi " in l for l in main_lines)
-    assert not any(" direct " in l for l in main_lines)
+    assert any(line.startswith("model-a") and " pi " in line for line in main_lines)
+    assert any(line.startswith("model-b") and " pi " in line for line in main_lines)
+    assert not any(" direct " in line for line in main_lines)
 
     # The benches section carries the direct cell, clearly labeled.
-    assert any(l.startswith("model-a") and " direct " in l for l in bench_lines)
-    assert any("4/5 (80%)" in l for l in bench_lines)
+    assert any(
+        line.startswith("model-a") and " direct " in line for line in bench_lines
+    )
+    assert any("4/5 (80%)" in line for line in bench_lines)
 
 
 def test_direct_rows_do_not_trigger_close_call(tmp_path):
@@ -345,9 +436,19 @@ def test_json_format_close_call_satisfied_after_five_reps(tmp_path):
     log_path = tmp_path / "results.csv"
     for task in T0_SCHEDULE:
         for i, status in enumerate(["pass"] * 4 + ["fail"]):
-            resultslog.append(log_path, _measured_row(model_tag="model-a", task=task, repetition_index=i, status=status))
+            resultslog.append(
+                log_path,
+                _measured_row(
+                    model_tag="model-a", task=task, repetition_index=i, status=status
+                ),
+            )
         for i in range(5):
-            resultslog.append(log_path, _measured_row(model_tag="model-b", task=task, repetition_index=i, status="pass"))
+            resultslog.append(
+                log_path,
+                _measured_row(
+                    model_tag="model-b", task=task, repetition_index=i, status="pass"
+                ),
+            )
 
     payload = json.loads(_run_report(log_path, fmt="json"))
     assert payload["close_call"] is None
@@ -386,18 +487,39 @@ def test_replaced_error_no_longer_requests_rerun(tmp_path):
     assert len(resultslog.read(log_path)) == 2
 
 
-T0_SCHEDULE = {"create_file": 60, "edit_code": 180, "implement_function": 180,
-               "multi_step": 240, "write_tests": 360}
+T0_SCHEDULE = {
+    "create_file": 60,
+    "edit_code": 180,
+    "implement_function": 180,
+    "multi_step": 240,
+    "write_tests": 360,
+}
 
 
 def _measured_row(**overrides):
+    overrides = dict(overrides)
+    max_tokens = overrides.pop("max_tokens", None)
     row = _row(
-        task_pack_version="2", harness_version="1.0", model_digest="digest-a",
-        condition="protocol=3", temperature=0.2, thinking="off", context_length=4096,
-        sampling_params=json.dumps({
-            "protocol": 3, "route": "http://local", "agent_timeouts": T0_SCHEDULE,
-            "effective": {"temperature": 0.2, "thinking": False, "context_length": 4096},
-        }),
+        task_pack_version="2",
+        harness_version="1.0",
+        model_digest="digest-a",
+        condition="protocol=3",
+        temperature=0.2,
+        thinking="off",
+        context_length=4096,
+        sampling_params=json.dumps(
+            {
+                "protocol": 3,
+                "route": "http://local",
+                "agent_timeouts": T0_SCHEDULE,
+                "effective": {
+                    "temperature": 0.2,
+                    "thinking": False,
+                    "context_length": 4096,
+                    "max_tokens": 8192,
+                },
+            }
+        ),
     )
     row.update(overrides)
     if "sampling_params" not in overrides:
@@ -405,6 +527,8 @@ def _measured_row(**overrides):
         for key in ("temperature", "thinking", "context_length"):
             if key in overrides and overrides[key] is not None:
                 parameters["effective"][key] = overrides[key]
+        if max_tokens is not None:
+            parameters["effective"]["max_tokens"] = max_tokens
         row["sampling_params"] = json.dumps(parameters)
     return row
 
@@ -413,18 +537,42 @@ def test_measurements_separate_settings_versions_digests_routes_and_timeouts(tmp
     log = tmp_path / "rows.csv"
     baseline = _measured_row()
     variants = [
-        {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192},
-        {"harness_version": "2.0"}, {"model_digest": "digest-b"},
-        {"sampling_params": json.dumps({"protocol": 3, "route": "http://other", "agent_timeouts": {"create_file": 60}})},
-        {"sampling_params": json.dumps({"protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 90}})},
+        {"temperature": 0.7},
+        {"thinking": "on"},
+        {"context_length": 8192},
+        {"max_tokens": 4096},
+        {"harness_version": "2.0"},
+        {"model_digest": "digest-b"},
+        {
+            "sampling_params": json.dumps(
+                {
+                    "protocol": 3,
+                    "route": "http://other",
+                    "agent_timeouts": {"create_file": 60},
+                }
+            )
+        },
+        {
+            "sampling_params": json.dumps(
+                {
+                    "protocol": 3,
+                    "route": "http://local",
+                    "agent_timeouts": {"create_file": 90},
+                }
+            )
+        },
     ]
-    for row in [baseline, *[_measured_row(**variant, status="fail") for variant in variants]]:
+    for row in [
+        baseline,
+        *[_measured_row(**variant, status="fail") for variant in variants],
+    ]:
         resultslog.append(log, row)
     payload = json.loads(_run_report(log, fmt="json"))
-    assert len(payload["cells"]) == 8
+    assert len(payload["cells"]) == 9
     assert all(cell["valid_runs"] == 1 for cell in payload["cells"])
     assert payload["cells"][0]["pass_rate"] == 1
     assert payload["cells"][0]["measurement"]["temperature"] == 0.2
+    assert payload["cells"][0]["measurement"]["max_tokens"] == 8192
 
 
 def test_error_replacement_requires_same_measurement(tmp_path):
@@ -432,21 +580,51 @@ def test_error_replacement_requires_same_measurement(tmp_path):
     failed = _measured_row(status="error", timestamp="2026-10-01T00:00:00Z")
     resultslog.append(log, failed)
     for changes in [
-        {"temperature": 0.7}, {"thinking": "on"}, {"context_length": 8192},
-        {"harness_version": "2.0"}, {"model_digest": "digest-b"},
-        {"sampling_params": json.dumps({"protocol": 3, "route": "http://other", "agent_timeouts": {"create_file": 60}})},
-        {"sampling_params": json.dumps({"protocol": 3, "route": "http://local", "agent_timeouts": {"create_file": 90}})},
+        {"temperature": 0.7},
+        {"thinking": "on"},
+        {"context_length": 8192},
+        {"max_tokens": 4096},
+        {"harness_version": "2.0"},
+        {"model_digest": "digest-b"},
+        {
+            "sampling_params": json.dumps(
+                {
+                    "protocol": 3,
+                    "route": "http://other",
+                    "agent_timeouts": {"create_file": 60},
+                }
+            )
+        },
+        {
+            "sampling_params": json.dumps(
+                {
+                    "protocol": 3,
+                    "route": "http://local",
+                    "agent_timeouts": {"create_file": 90},
+                }
+            )
+        },
     ]:
-        resultslog.append(log, _measured_row(**changes, status="pass", timestamp="2026-10-02T00:00:00Z"))
+        resultslog.append(
+            log,
+            _measured_row(**changes, status="pass", timestamp="2026-10-02T00:00:00Z"),
+        )
     assert json.loads(_run_report(log, fmt="json"))["error_notice"] is not None
-    resultslog.append(log, {**failed, "status": "pass", "timestamp": "2026-10-03T00:00:00Z"})
+    resultslog.append(
+        log, {**failed, "status": "pass", "timestamp": "2026-10-03T00:00:00Z"}
+    )
     assert json.loads(_run_report(log, fmt="json"))["error_notice"] is None
 
 
 def test_adapter_conditions_do_not_block_comparable_cross_harness_notice(tmp_path):
     log = tmp_path / "rows.csv"
     resultslog.append(log, _measured_row(condition="pi-settings=flags;protocol=3"))
-    resultslog.append(log, _measured_row(harness="opencode", harness_version="5.0", condition="protocol=3"))
+    resultslog.append(
+        log,
+        _measured_row(
+            harness="opencode", harness_version="5.0", condition="protocol=3"
+        ),
+    )
     payload = json.loads(_run_report(log, fmt="json"))
     assert len(payload["cells"]) == 2
     assert "model-a/pi" in payload["close_call"]
@@ -458,94 +636,175 @@ def test_error_only_task_keeps_five_repetition_advice_unsatisfied(tmp_path):
     for harness in ["pi", "opencode"]:
         for task in ["create_file", "edit_code", "implement_function", "multi_step"]:
             for rep in range(5):
-                resultslog.append(log, _measured_row(harness=harness, task=task, repetition_index=rep))
-        resultslog.append(log, _measured_row(
-            harness=harness, task="write_tests", status="error",
-            temperature=None, thinking=None, context_length=None,
-        ))
+                resultslog.append(
+                    log, _measured_row(harness=harness, task=task, repetition_index=rep)
+                )
+        resultslog.append(
+            log,
+            _measured_row(
+                harness=harness,
+                task="write_tests",
+                status="error",
+                temperature=None,
+                thinking=None,
+                context_length=None,
+            ),
+        )
     payload = json.loads(_run_report(log, fmt="json"))
     assert len(payload["cells"]) == 2
-    assert all(cell["valid_runs"] == 20 and cell["errors"] == 1 for cell in payload["cells"])
+    assert all(
+        cell["valid_runs"] == 20 and cell["errors"] == 1 for cell in payload["cells"]
+    )
     assert payload["close_call"] is not None
 
 
 def test_timeouts_share_resolved_settings_without_claiming_application(tmp_path):
     log = tmp_path / "rows.csv"
-    timeout = _measured_row(status="fail", failure_reason="timeout", wall_time_s=60,
-                            temperature=None, thinking=None, context_length=None)
+    timeout = _measured_row(
+        status="fail",
+        failure_reason="timeout",
+        wall_time_s=60,
+        temperature=None,
+        thinking=None,
+        context_length=None,
+    )
     success = _measured_row(status="pass", wall_time_s=20)
     resultslog.append(log, timeout)
     resultslog.append(log, success)
     rows = resultslog.read(log)
-    assert all(rows[0][key] is None for key in ("temperature", "thinking", "context_length"))
+    assert all(
+        rows[0][key] is None for key in ("temperature", "thinking", "context_length")
+    )
     payload = json.loads(_run_report(log, fmt="json"))
     assert len(payload["cells"]) == 1
     cell = payload["cells"][0]
-    assert (cell["valid_runs"], cell["pass_rate"], cell["seconds_per_passing_run"]) == (2, 0.5, 80)
-    assert {key: cell["measurement"][key] for key in ("temperature", "thinking", "context_length")} == {
-        "temperature": 0.2, "thinking": "off", "context_length": 4096,
+    assert (cell["valid_runs"], cell["pass_rate"], cell["seconds_per_passing_run"]) == (
+        2,
+        0.5,
+        80,
+    )
+    assert {
+        key: cell["measurement"][key]
+        for key in ("temperature", "thinking", "context_length")
+    } == {
+        "temperature": 0.2,
+        "thinking": "off",
+        "context_length": 4096,
     }
 
 
 def test_timeouts_remain_comparable_across_harnesses(tmp_path):
     log = tmp_path / "rows.csv"
-    for harness, condition in [("pi", "pi-settings=pinned;protocol=3"), ("opencode", "protocol=3")]:
-        resultslog.append(log, _measured_row(harness=harness, condition=condition, status="fail",
-                                            failure_reason="timeout", wall_time_s=60,
-                                            temperature=None, thinking=None, context_length=None))
-        resultslog.append(log, _measured_row(harness=harness, condition=condition, wall_time_s=20))
+    for harness, condition in [
+        ("pi", "pi-settings=pinned;protocol=3"),
+        ("opencode", "protocol=3"),
+    ]:
+        resultslog.append(
+            log,
+            _measured_row(
+                harness=harness,
+                condition=condition,
+                status="fail",
+                failure_reason="timeout",
+                wall_time_s=60,
+                temperature=None,
+                thinking=None,
+                context_length=None,
+            ),
+        )
+        resultslog.append(
+            log, _measured_row(harness=harness, condition=condition, wall_time_s=20)
+        )
     payload = json.loads(_run_report(log, fmt="json"))
     assert len(payload["cells"]) == 2
-    assert all(cell["pass_rate"] == 0.5 and cell["seconds_per_passing_run"] == 80 for cell in payload["cells"])
+    assert all(
+        cell["pass_rate"] == 0.5 and cell["seconds_per_passing_run"] == 80
+        for cell in payload["cells"]
+    )
     assert payload["close_call"] is not None
 
 
-@pytest.mark.parametrize('tier', [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("tier", [0, 1, 2, 3, 4])
 def test_every_scheduled_task_in_tier_requires_five_scored_attempts(tmp_path, tier):
-    log = tmp_path / 'rows.csv'
-    pack = 'coding-python' if tier == 0 else 'coding-python-ladder'
-    task_names = list(T0_SCHEDULE) if tier == 0 else [f't{tier}_one', f't{tier}_two', f't{tier}_three']
+    log = tmp_path / "rows.csv"
+    pack = "coding-python" if tier == 0 else "coding-python-ladder"
+    task_names = (
+        list(T0_SCHEDULE)
+        if tier == 0
+        else [f"t{tier}_one", f"t{tier}_two", f"t{tier}_three"]
+    )
     schedule = {task: 60 for task in task_names}
     if tier:
-        schedule[f't{1 if tier != 1 else 2}_other'] = 240
-    metadata = json.loads(_measured_row()['sampling_params'])
-    metadata['agent_timeouts'] = schedule
+        schedule[f"t{1 if tier != 1 else 2}_other"] = 240
+    metadata = json.loads(_measured_row()["sampling_params"])
+    metadata["agent_timeouts"] = schedule
     parameters = json.dumps(metadata)
-    for harness in ['pi', 'opencode']:
+    for harness in ["pi", "opencode"]:
         for rep in range(5):
-            resultslog.append(log, _measured_row(harness=harness, task_pack=pack,
-                                                task=task_names[0], repetition_index=rep,
-                                                sampling_params=parameters))
-    assert json.loads(_run_report(log, fmt='json'))['close_call'] is not None
-    for harness in ['pi', 'opencode']:
+            resultslog.append(
+                log,
+                _measured_row(
+                    harness=harness,
+                    task_pack=pack,
+                    task=task_names[0],
+                    repetition_index=rep,
+                    sampling_params=parameters,
+                ),
+            )
+    assert json.loads(_run_report(log, fmt="json"))["close_call"] is not None
+    for harness in ["pi", "opencode"]:
         for task in task_names[1:]:
             for rep in range(5):
-                resultslog.append(log, _measured_row(harness=harness, task_pack=pack,
-                                                    task=task, repetition_index=rep,
-                                                    sampling_params=parameters))
-    assert json.loads(_run_report(log, fmt='json'))['close_call'] is None
+                resultslog.append(
+                    log,
+                    _measured_row(
+                        harness=harness,
+                        task_pack=pack,
+                        task=task,
+                        repetition_index=rep,
+                        sampling_params=parameters,
+                    ),
+                )
+    assert json.loads(_run_report(log, fmt="json"))["close_call"] is None
 
 
 @pytest.mark.parametrize("version", ["1", "2"])
 def test_historical_incomplete_sweep_still_requires_repetitions(tmp_path, version):
-    log = tmp_path / 'rows.csv'
-    for harness in ['pi', 'opencode']:
+    log = tmp_path / "rows.csv"
+    for harness in ["pi", "opencode"]:
         for rep in range(5):
-            resultslog.append(log, _row(harness=harness, task_pack_version=version, repetition_index=rep))
-    assert json.loads(_run_report(log, fmt='json'))['close_call'] is not None
+            resultslog.append(
+                log,
+                _row(harness=harness, task_pack_version=version, repetition_index=rep),
+            )
+    assert json.loads(_run_report(log, fmt="json"))["close_call"] is not None
 
 
 @pytest.mark.parametrize("version", ["1", "2", "unknown"])
 @pytest.mark.parametrize("missing", [None, "absent", "error-only"])
-def test_known_smoke_versions_count_complete_historical_repetitions(tmp_path, version, missing):
+def test_known_smoke_versions_count_complete_historical_repetitions(
+    tmp_path, version, missing
+):
     log = tmp_path / "rows.csv"
     for harness in ["pi", "opencode"]:
         for task in T0_SCHEDULE:
             if task == "write_tests" and missing == "absent":
                 continue
             for rep in range(5):
-                status = "error" if task == "write_tests" and missing == "error-only" else "pass"
-                resultslog.append(log, _row(harness=harness, task_pack_version=version,
-                                            task=task, repetition_index=rep, status=status))
+                status = (
+                    "error"
+                    if task == "write_tests" and missing == "error-only"
+                    else "pass"
+                )
+                resultslog.append(
+                    log,
+                    _row(
+                        harness=harness,
+                        task_pack_version=version,
+                        task=task,
+                        repetition_index=rep,
+                        status=status,
+                    ),
+                )
     notice = json.loads(_run_report(log, fmt="json"))["close_call"]
     assert (notice is None) == (version != "unknown" and missing is None)

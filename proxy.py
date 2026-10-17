@@ -398,7 +398,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             proxy.metrics.add_call(last.get("prompt_eval_count", 0), last.get("eval_count", 0),
                                    time.monotonic() - start, first, generation=gen)
             self.wfile.write(b"0\r\n\r\n")
-        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        except (OSError, http.client.HTTPException, ValueError, KeyError,
+                TypeError, AttributeError):
             if not _cancelled(conn):
                 proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True

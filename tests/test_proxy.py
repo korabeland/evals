@@ -407,6 +407,57 @@ def test_cancel_during_passthrough_body_read_is_not_an_outage():
             assert proxy.metrics.snapshot()["upstream_error"] is None
 
 
+def test_cancel_during_native_body_read_does_not_escape_handler(monkeypatch):
+    headers_sent = threading.Event()
+    read_started = threading.Event()
+    continue_read = threading.Event()
+    thread_errors = []
+    original_handle_error = ThreadingHTTPServer.handle_error
+
+    def pause_response_read(response, *args, **kwargs):
+        read_started.set()
+        continue_read.wait(timeout=5)
+        raise AttributeError("response stream was closed during read")
+
+    def capture_thread_error(server, request, client_address):
+        thread_errors.append(sys.exc_info()[1])
+        original_handle_error(server, request, client_address)
+
+    monkeypatch.setattr(ThreadingHTTPServer, "handle_error", capture_thread_error)
+    monkeypatch.setattr(http.client.HTTPResponse, "read", pause_response_read)
+
+    def responder(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Length", "2")
+        handler.end_headers()
+        headers_sent.set()
+        try:
+            handler.wfile.write(b"{}")
+        except OSError:
+            pass
+
+    with stub_upstream(responder) as (port, _):
+        with proxy_for(port) as proxy:
+            proxy.request_settings = {"max_tokens": 16}
+            proxy.native_settings = True
+            client = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=5)
+            request = {"model": "m", "messages": [{"role": "user", "content": "task"}],
+                       "stream": False}
+            client.request("POST", "/v1/chat/completions", body=json.dumps(request),
+                           headers={"Content-Type": "application/json"})
+            response = client.getresponse()
+            assert response.status == 200
+            assert headers_sent.wait(timeout=5)
+            assert read_started.wait(timeout=5)
+            proxy.cancel_in_flight()
+            continue_read.set()
+            client.close()
+            deadline = time.monotonic() + 5
+            while not thread_errors and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert thread_errors == []
+
+
 # ---------------------------------------------------------------------------
 # 3. Two sequential calls sum; reset() zeroes; snapshot() is a real copy
 # ---------------------------------------------------------------------------

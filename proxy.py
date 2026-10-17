@@ -611,7 +611,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     chunk = resp.read1(8192)
                     if not chunk and resp.length:
                         raise http.client.IncompleteRead(bytes(tee), resp.length)
-                except (OSError, http.client.HTTPException) as exc:
+                except (OSError, http.client.HTTPException, AttributeError) as exc:
                     upstream_error = f"upstream response failed: {exc}"
                     raise
                 if not chunk:
@@ -630,12 +630,14 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 # be 3 syscalls per token-sized chunk).
                 self.wfile.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
                 self.wfile.flush()
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException, AttributeError) as exc:
             # Upstream died mid-stream (IncompleteRead is an HTTPException,
             # NOT an OSError — verified) or the client hung up. Headers may
             # already be on the wire, so a 502 is impossible — count the
             # call as errored and drop this connection. The upstream
             # connection is half-read and unusable — discard it too.
+            if isinstance(exc, AttributeError) and not _cancelled(conn):
+                raise
             if not _cancelled(conn):
                 proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True

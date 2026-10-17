@@ -52,7 +52,7 @@ upstream = "https://ollama.com"
 def test_35b_reply_cap_matches_recorded_completion_range():
     models = load_models(runner.MODELS_TOML)
 
-    assert models["qwen3.6-35b-a3b"].max_tokens == 16384
+    assert models["qwen3.6-35b-a3b"].max_tokens == 49152
 
 
 def test_load_models_rejects_host_alias(tmp_path):

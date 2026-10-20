@@ -549,9 +549,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         proxy = self.server.proxy
         path = urllib.parse.urlsplit(self.path).path
-        if proxy.evidence_path is None or self.command != "POST" or not path.endswith(
-            ("/chat/completions", "/messages", "/chat", "/generate")
-        ):
+        if proxy.evidence_path is None or self.command != "POST" or path != "/v1/chat/completions":
             return self._forward_request()
         # A client timeout is abandonment, not permission to generate twice.
         # Serialize admission, cancel on disconnect, and fence this entire cell

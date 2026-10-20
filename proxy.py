@@ -562,11 +562,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # Serialize admission, cancel on disconnect, and fence this entire cell
         # after abandonment. Closing TCP cannot prove a remote engine stopped,
         # so no replacement generation is admitted in the same cell.
+        length = int(self.headers.get("Content-Length") or 0)
+        self._request_body = self.rfile.read(length) if length else b""
+        digest = hashlib.sha256(self._request_body).hexdigest()
+        self._evidence_id = proxy.evidence_start(digest, self.headers)
         with proxy._mini_request_lock:
-            length = int(self.headers.get("Content-Length") or 0)
-            self._request_body = self.rfile.read(length) if length else b""
-            digest = hashlib.sha256(self._request_body).hexdigest()
-            self._evidence_id = proxy.evidence_start(digest, self.headers)
             if self._evidence_id == 1:
                 initial = json.loads(self._request_body)
                 (proxy.evidence_path.parent / "mini_initial_messages.json").write_text(
@@ -1056,23 +1056,38 @@ class LoggingProxy:
             request_id = fields.get("request_id")
             if event == "request_end" and request_id not in self._open_evidence_requests:
                 return
-            with self.evidence_path.open("a") as output:
-                output.write(json.dumps({"event": event, "time": time.time(), **fields}) + "\n")
+            self._append_evidence_event(event, fields)
             if event == "request_start":
                 self._open_evidence_requests.add(request_id)
             elif event == "request_end":
                 self._open_evidence_requests.remove(request_id)
 
+    def _append_evidence_event(self, event, fields):
+        with self.evidence_path.open("a") as output:
+            output.write(json.dumps({"event": event, "time": time.time(), **fields}) + "\n")
+
     def evidence_start(self, digest, headers):
-        self._request_count += 1
-        request_id = self._request_count
-        previous = self._request_ids.get(digest)
-        self._request_ids[digest] = request_id
-        self.evidence_event(
-            "request_start", request_id=request_id, retry_of=previous,
-            request_sha256=digest,
-            client_retry=headers.get("x-stainless-retry-count"),
-        )
+        with self._active_lock:
+            cancelled = self._cancelled_generation == self.metrics.current_generation()
+            with self._evidence_lock:
+                self._request_count += 1
+                request_id = self._request_count
+                previous = self._request_ids.get(digest)
+                self._request_ids[digest] = request_id
+                fields = {
+                    "request_id": request_id,
+                    "retry_of": previous,
+                    "request_sha256": digest,
+                    "client_retry": headers.get("x-stainless-retry-count"),
+                }
+                self._append_evidence_event("request_start", fields)
+                self._open_evidence_requests.add(request_id)
+                if cancelled:
+                    self._append_evidence_event(
+                        "request_end",
+                        {"request_id": request_id, "state": "cancelled", "usage": None},
+                    )
+                    self._open_evidence_requests.remove(request_id)
         return request_id
 
     def _register_upstream(self, connection, generation):

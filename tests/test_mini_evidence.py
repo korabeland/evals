@@ -6,6 +6,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -174,34 +175,71 @@ def test_stalled_name_resolution_does_not_hold_evidence_cleanup(
 
         request = threading.Thread(target=send_request)
         request.start()
-        assert resolving.wait(2)
-        cleanup = threading.Thread(target=proxy.finish_mini_evidence)
-        cleanup.start()
+        retry = None
+        cleanup = None
         try:
+            assert resolving.wait(2)
+            retry = http.client.HTTPConnection(
+                "127.0.0.1", int(url.rsplit(":", 1)[1]), timeout=3
+            )
+            retry.request(
+                "POST", "/v1/chat/completions",
+                json.dumps({"model": "fake", "messages": [], "stream": False}),
+                {"x-stainless-retry-count": "1"},
+            )
+            deadline = time.monotonic() + 2
+            while True:
+                starts = [
+                    event for event in records(tmp_path / "mini_requests.jsonl")
+                    if event["event"] == "request_start"
+                ]
+                if len(starts) == 2:
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+
+            cleanup = threading.Thread(target=proxy.finish_mini_evidence)
+            cleanup.start()
             cleanup.join(1)
             cleanup_finished = not cleanup.is_alive()
             resolver_still_blocked = not release_resolver.is_set()
             events_while_blocked = records(tmp_path / "mini_requests.jsonl")
+            blocked_starts = [
+                event for event in events_while_blocked
+                if event["event"] == "request_start"
+            ]
             blocked_ends = [
                 event for event in events_while_blocked
                 if event["event"] == "request_end"
             ]
             assert cleanup_finished
             assert resolver_still_blocked
-            assert len(blocked_ends) == 1
-            assert blocked_ends[0]["state"] == "cancelled"
-            assert blocked_ends[0]["usage"] is None
+            assert len(blocked_starts) == len(blocked_ends) == 2
+            assert blocked_starts[1]["retry_of"] == blocked_starts[0]["request_id"]
+            assert blocked_starts[1]["client_retry"] == "1"
+            assert {event["request_id"] for event in blocked_ends} == {
+                event["request_id"] for event in blocked_starts
+            }
+            assert all(event["state"] == "cancelled" for event in blocked_ends)
+            assert all(event["usage"] is None for event in blocked_ends)
         finally:
             release_resolver.set()
         request.join(2)
-        cleanup.join(2)
+        if cleanup is not None:
+            cleanup.join(2)
         assert not request.is_alive()
+        response = retry.getresponse()
+        assert response.status == 502
+        response.read()
+        retry.close()
         assert state["calls"] == 0
         events = records(tmp_path / "mini_requests.jsonl")
+        starts = [event for event in events if event["event"] == "request_start"]
         ends = [event for event in events if event["event"] == "request_end"]
-        assert len(ends) == 1
-        assert ends[0]["state"] == "cancelled"
-        assert ends[0]["usage"] is None
+        assert len(starts) == len(ends) == 2
+        assert len({event["request_id"] for event in ends}) == 2
+        assert all(event["state"] == "cancelled" for event in ends)
+        assert all(event["usage"] is None for event in ends)
 
 
 def test_agent_deadline_retains_partial_request(tmp_path):

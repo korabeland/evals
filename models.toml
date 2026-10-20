@@ -115,6 +115,13 @@ tag = "gpt-oss:120b-cloud"
 backend = "ollama-cloud"
 temperature = 0.7
 
+# Free-window declaration lapses on 2026-10-22 at 23:59 UTC.
+# Optional settings unset: authoritative model recommendations not confirmed.
+["minimax-m3.1-flash-cloud"]
+tag = "minimax-m3.1-flash:cloud"
+backend = "ollama-cloud"
+free_tier = true
+
 # Decision-capability models for the classify bench (bench classify --mode router|judge).
 # The bench keys its input limit off "tev1" / "laya" in the entry name, so keep those
 # substrings in the keys. No sampling or context fields: these are not chat models.

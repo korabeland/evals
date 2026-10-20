@@ -4,6 +4,62 @@ import runner
 from test_runner import make_pack
 
 
+@pytest.mark.parametrize('pack,harness', [
+    ('coding-python', 'pi'),
+    ('coding-python', 'mini-swe-agent'),
+    ('coding-python', 'opencode'),
+    ('coding-python-ladder', 'pi'),
+    ('coding-python-ladder', 'opencode'),
+])
+def test_minimax_registry_accepts_benchmark_matrix(tmp_path, monkeypatch, pack, harness):
+    """Exercise shipped config and adapter generation, without running a model."""
+    import json
+    import config
+    import socket
+    from harnesses import get_adapter, opencode, pi
+    from test_runner import StubProxy
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError('attempted model metadata request')
+
+    monkeypatch.setattr(socket, 'create_connection', unexpected)
+    monkeypatch.setattr(runner, 'LoggingProxy', StubProxy)
+    monkeypatch.setattr(pi, 'MODELS_JSON', tmp_path / 'pi' / 'models.json')
+    monkeypatch.setattr(opencode, 'RUNTIME', tmp_path / 'opencode')
+
+    name = 'minimax-m3.1-flash-cloud'
+    entry = config.load_models(runner.MODELS_TOML)[name]
+    config.validate_execution(entry)
+    assert entry.tag == 'minimax-m3.1-flash:cloud'
+    assert entry.backend == 'ollama-cloud'
+    settings, defaults, notes = runner._runtime_settings(entry, 'http://unused')
+    assert settings == {'context_length': None, 'temperature': None, 'thinking': None}
+    assert defaults == {} and notes == []
+
+    adapter = get_adapter(harness)
+    url = 'http://127.0.0.1:18435'
+    if harness == 'pi':
+        adapter.prepare(entry, url)
+        provider = json.loads(pi.MODELS_JSON.read_text())['providers']['eval-proxy']
+        assert provider['baseUrl'] == url + '/v1'
+        assert {'id': entry.tag} in provider['models']
+    argv, env = adapter.command('PROMPT', entry, url)
+    if harness == 'opencode':
+        provider = json.loads(env['OPENCODE_CONFIG_CONTENT'])['provider']['eval-proxy']
+        assert entry.tag in provider['models']
+        assert provider['options']['baseURL'] == url + '/v1'
+        assert 'eval-proxy/' + entry.tag in argv
+    else:
+        assert entry.tag in argv
+    if harness == 'mini-swe-agent':
+        assert url in argv
+
+    # Zero repetitions exercises real pack/harness preflight, with no cells launched.
+    result = tmp_path / 'rows.csv'
+    assert runner.run([name], [harness], pack, reps=0, results_path=result) == 0
+    assert not result.exists()
+
+
 def test_missing_key_skips_without_proxy(tmp_path, monkeypatch, capsys):
     models = tmp_path / 'models.toml'
     models.write_text('[free]\ntag="vendor/m:free"\nbackend="openrouter"\nfree_tier=true\n')

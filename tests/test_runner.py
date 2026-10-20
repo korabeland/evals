@@ -211,6 +211,34 @@ def run_rig(rig, harnesses, reps=1, task=None, keep_passing_workspaces=False):
     )
 
 
+def test_submitted_harness_that_stays_alive_remains_timeout(rig, monkeypatch):
+    manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
+    manifest.write_text(manifest.read_text() + "agent_timeout_s = 2\n")
+    script = write_script(rig.tmp_path, "submitted_sleep.py", """
+import json, time
+from pathlib import Path
+Path('output.txt').write_text('READY')
+Path('mini_lifecycle.jsonl').write_text(json.dumps({'event':'submitted','time':time.time()})+'\\n')
+print('Submitted', flush=True)
+time.sleep(60)
+""")
+    rig.adapters["mini-swe-agent"] = fake_adapter(script)
+
+    def retain(self, ws, prompt):
+        (ws / "mini_prompt.txt").write_text(prompt)
+
+    monkeypatch.setattr(StubProxy, "retain_mini_evidence", retain, raising=False)
+    monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda self: None, raising=False)
+    assert run_rig(rig, ["mini-swe-agent"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "fail" and row["failure_reason"] == "timeout"
+    ws = rig.created[0]
+    assert not (ws / "grader_stdout.txt").exists()
+    timing = json.loads((ws / "mini_process.json").read_text())
+    assert timing["submitted"] is not None
+    assert timing["submission_to_exit_s"] > 1
+
+
 def assert_process_gone(pid, timeout=5.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

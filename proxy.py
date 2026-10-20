@@ -31,6 +31,9 @@ from request_settings import (
 )
 
 import errno
+import hashlib
+import select
+from pathlib import Path
 import http.client
 import json
 import socket
@@ -350,9 +353,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
         gen = self._request_generation
+        self._evidence_conn = conn
         if not proxy._register_upstream(conn, gen):
             self.close_connection = True
             return
+        # Stream only the upstream leg to retain partial output; the mini client
+        # still receives its original complete OpenAI response.
+        collect_native = hasattr(self, "_evidence_id") and not native["stream"] and not anthropic
+        if collect_native:
+            native["stream"] = True
         start = time.monotonic()
         upstream_error = None
         response_recorded = False
@@ -390,7 +399,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header(
                 "Content-Type",
-                "text/event-stream" if native["stream"] else "application/json",
+                "text/event-stream" if native["stream"] and not collect_native else "application/json",
             )
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
@@ -414,6 +423,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                                     "native response ended before completion"
                                 )
                             return
+                        self._evidence_chunk(line)
                         item = json.loads(line)
                         if item.get("error"):
                             raise ValueError(item["error"])
@@ -422,12 +432,23 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         raise
                     first = first if first is not None else time.monotonic() - start
                     last = item
-                    if not response_recorded and _model_output_from_obj(item):
+                    if not collect_native and not response_recorded and _model_output_from_obj(item):
                         proxy.metrics.add_model_response(generation=gen)
                         response_recorded = True
                     yield item
 
-            if native["stream"] and anthropic:
+            if collect_native:
+                message = {"role": "assistant", "content": ""}
+                for item in items():
+                    for key in ("content", "thinking"):
+                        message[key] = message.get(key, "") + item.get("message", {}).get(key, "")
+                    if item.get("message", {}).get("tool_calls"):
+                        message.setdefault("tool_calls", []).extend(item["message"]["tool_calls"])
+                last = dict(last, message=message)
+                if _model_output_from_obj(last):
+                    proxy.metrics.add_model_response(generation=gen)
+                send(json.dumps(openai_response(last, obj["model"])).encode())
+            elif native["stream"] and anthropic:
                 for event in anthropic_events(items(), obj["model"]):
                     send(
                         b"event: "
@@ -488,6 +509,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 for k, v in proxy.request_settings.items()
                 if v is not None and k not in proxy.unsupported_settings
             )
+            if hasattr(self, "_evidence_id"):
+                self._evidence_usage = _usage_from_obj(last)
             proxy.metrics.add_call(
                 last.get("prompt_eval_count", 0),
                 last.get("eval_count", 0),
@@ -503,7 +526,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             KeyError,
             TypeError,
             AttributeError,
-        ):
+        ) as exc:
+            if hasattr(self, "_evidence_id") and isinstance(exc, OSError) and upstream_error is None:
+                # A failed client write can beat the disconnect watcher.
+                proxy.cancel_in_flight()
             if not _cancelled(conn):
                 proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
@@ -522,6 +548,84 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _forward(self):
         proxy = self.server.proxy
+        path = urllib.parse.urlsplit(self.path).path
+        if proxy.evidence_path is None or self.command != "POST" or not path.endswith(
+            ("/chat/completions", "/messages", "/chat", "/generate")
+        ):
+            return self._forward_request()
+        # A client timeout is abandonment, not permission to generate twice.
+        # Serialize admission, cancel on disconnect, and fence this entire cell
+        # after abandonment. Closing TCP cannot prove a remote engine stopped,
+        # so no replacement generation is admitted in the same cell.
+        with proxy._mini_request_lock:
+            length = int(self.headers.get("Content-Length") or 0)
+            self._request_body = self.rfile.read(length) if length else b""
+            digest = hashlib.sha256(self._request_body).hexdigest()
+            self._evidence_id = proxy.evidence_start(digest, self.headers)
+            if self._evidence_id == 1:
+                initial = json.loads(self._request_body)
+                (proxy.evidence_path.parent / "mini_initial_messages.json").write_text(
+                    json.dumps(initial.get("messages", []), ensure_ascii=False)
+                )
+            self._evidence_conn = None
+            self._evidence_usage = None
+            self._evidence_bytes = 0
+            self._evidence_sample = bytearray()
+            done = threading.Event()
+
+            def watch_client():
+                while not done.wait(0.02):
+                    try:
+                        readable, _, _ = select.select([self.connection], [], [], 0)
+                        if readable and not self.connection.recv(1, socket.MSG_PEEK):
+                            proxy.evidence_event("client_abandoned", request_id=self._evidence_id)
+                            proxy.cancel_in_flight()
+                            return
+                    except OSError:
+                        proxy.cancel_in_flight()
+                        return
+
+            watcher = threading.Thread(target=watch_client, daemon=True)
+            watcher.start()
+            try:
+                if proxy._cancelled_generation == proxy.metrics.current_generation():
+                    self._send_502()
+                    return
+                self._forward_request()
+            finally:
+                done.set()
+                watcher.join()
+                conn = self._evidence_conn
+                cancelled = _cancelled(conn) if conn is not None else proxy._cancelled_generation == proxy.metrics.current_generation()
+                # Always drop an incomplete request before releasing admission.
+                if self._evidence_usage is None and conn is not None:
+                    _abort_connection(conn)
+                    conn.close()
+                proxy.evidence_event(
+                    "request_end", request_id=self._evidence_id,
+                    state="cancelled" if cancelled else "complete" if self._evidence_usage else "error",
+                    usage=None if cancelled else self._evidence_usage,
+                    response_bytes=self._evidence_bytes,
+                )
+                del self._request_body
+                del self._evidence_id
+
+    def _evidence_chunk(self, chunk):
+        if not hasattr(self, "_evidence_id"):
+            return
+        self._evidence_bytes += len(chunk)
+        remaining = min(4096 - len(self._evidence_sample), self.server.proxy._sample_budget)
+        if remaining > 0:
+            sample = chunk[:remaining]
+            self._evidence_sample.extend(sample)
+            self.server.proxy._sample_budget -= len(sample)
+            self.server.proxy.evidence_event(
+                "response_partial", request_id=self._evidence_id,
+                sample=sample.decode("utf-8", errors="replace"),
+            )
+
+    def _forward_request(self):
+        proxy = self.server.proxy
         self._request_generation = proxy.metrics.current_generation()
         path = urllib.parse.urlsplit(self.path).path
 
@@ -529,7 +633,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # Harness clients send bodies with Content-Length (never chunked),
         # so reading exactly that many bytes is the whole story.
         length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length) if length else b""
+        body = self._request_body if hasattr(self, "_request_body") else (self.rfile.read(length) if length else b"")
         if (
             self.command == "POST"
             and path.endswith("/chat/completions")
@@ -657,11 +761,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         gen = self._request_generation
         start = time.monotonic()  # wall clock: request-sent -> body streamed
         resp = None
-        for attempt in (1, 2):
+        for attempt in ((2,) if hasattr(self, "_evidence_id") else (1, 2)):
             conn = getattr(self, "_upstream_conn", None)
             if conn is None:
                 conn = proxy._connection_class(proxy.upstream_host, proxy.upstream_port)
                 self._upstream_conn = conn
+            self._evidence_conn = conn
             if not proxy._register_upstream(conn, gen):
                 self.close_connection = True
                 self._upstream_conn = None
@@ -772,6 +877,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     # generation calls, so this approximates TTFT.
                     ttfb = time.monotonic() - start
                 tee += chunk
+                self._evidence_chunk(chunk)
                 if (
                     resp.status == 200
                     and model_request
@@ -795,6 +901,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # connection is half-read and unusable — discard it too.
             if isinstance(exc, AttributeError) and not _cancelled(conn):
                 raise
+            if hasattr(self, "_evidence_id") and isinstance(exc, OSError) and upstream_error is None:
+                proxy.cancel_in_flight()
             if not _cancelled(conn):
                 proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
@@ -815,6 +923,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # or /v1/models probe is not a model call and must not dilute the
         # calls/wall-time sums ("record nothing").
         usage = _extract_usage(tee)  # bytearray decodes directly; no copy
+        if hasattr(self, "_evidence_id") and resp.status == 200:
+            self._evidence_usage = usage
         if usage is not None and resp.status == 200:
             proxy.metrics.add_call(usage[0], usage[1], wall, ttfb, generation=gen)
 
@@ -911,6 +1021,40 @@ class LoggingProxy:
         self._cancelled_generation = None
         self._server = None
         self._thread = None
+        self.evidence_path = None
+        self._mini_request_lock = threading.Lock()
+        self._evidence_lock = threading.Lock()
+        self._request_ids = {}
+        self._request_count = 0
+        self._sample_budget = 32768
+
+    def retain_mini_evidence(self, workspace, prompt):
+        """Enable bounded request evidence and abandonment fencing for mini."""
+        self.evidence_path = Path(workspace) / "mini_requests.jsonl"
+        (Path(workspace) / "mini_prompt.txt").write_text(prompt)
+
+    def finish_mini_evidence(self):
+        self.cancel_in_flight()
+        with self._mini_request_lock:
+            pass  # all admitted request records are flushed before grading/cleanup
+
+    def evidence_event(self, event, **fields):
+        if self.evidence_path is None:
+            return
+        with self._evidence_lock, self.evidence_path.open("a") as output:
+            output.write(json.dumps({"event": event, "time": time.time(), **fields}) + "\n")
+
+    def evidence_start(self, digest, headers):
+        self._request_count += 1
+        request_id = self._request_count
+        previous = self._request_ids.get(digest)
+        self._request_ids[digest] = request_id
+        self.evidence_event(
+            "request_start", request_id=request_id, retry_of=previous,
+            request_sha256=digest,
+            client_retry=headers.get("x-stainless-retry-count"),
+        )
+        return request_id
 
     def _register_upstream(self, connection, generation):
         with self._active_lock:

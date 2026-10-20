@@ -10,7 +10,8 @@ import pytest
     ("Submitted", 0), ("LimitsExceeded", 2), ("RepeatedFormatError", 2),
     ("TimeExceeded", 2), ("UnexpectedFailure", 1),
 ])
-def test_mini_entry_distinguishes_explicit_termination(monkeypatch, status, expected):
+def test_mini_entry_distinguishes_explicit_termination(monkeypatch, tmp_path, status, expected):
+    monkeypatch.chdir(tmp_path)
     class Agent:
         def __init__(self, *args, **kwargs):
             pass
@@ -27,5 +28,11 @@ def test_mini_entry_distinguishes_explicit_termination(monkeypatch, status, expe
         setattr(module, attribute, value)
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(sys, "argv", ["mini_entry.py", "m", "http://local", "task"])
+    callbacks = []
+    monkeypatch.setattr("atexit.register", callbacks.append)
     entry = runpy.run_path(str(Path(__file__).resolve().parent.parent / "harnesses" / "mini_entry.py"))
-    assert entry["main"]() == expected
+    try:
+        assert entry["main"]() == expected
+    finally:
+        for callback in callbacks:
+            callback()

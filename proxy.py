@@ -43,6 +43,8 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+_UPSTREAM_CONNECT_TIMEOUT_S = 5
+
 # Hop-by-hop headers describe one TCP connection's transport, not the message,
 # so they must never be copied across the proxy boundary in either direction.
 # Transfer-Encoding / Content-Length are the load-bearing ones (see module
@@ -374,6 +376,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     proxy.path_prefix + "/api/chat",
                     json.dumps(native),
                     {"Content-Type": "application/json", **proxy.extra_headers},
+                    connect_timeout=(
+                        _UPSTREAM_CONNECT_TIMEOUT_S
+                        if hasattr(self, "_evidence_id")
+                        else None
+                    ),
                 ):
                     self.close_connection = True
                     return
@@ -777,6 +784,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     proxy.path_prefix + self.path,
                     body=body or None,
                     headers=up_headers,
+                    connect_timeout=(
+                        _UPSTREAM_CONNECT_TIMEOUT_S
+                        if hasattr(self, "_evidence_id")
+                        else None
+                    ),
                 ):
                     self.close_connection = True
                     self._upstream_conn = None
@@ -1062,9 +1074,31 @@ class LoggingProxy:
             self._active_upstreams.add(connection)
             return True
 
-    def _send_upstream_request(self, connection, generation, *args, **kwargs):
+    def _send_upstream_request(
+        self, connection, generation, *args, connect_timeout=None, **kwargs
+    ):
         if connection.sock is None:
-            connection.connect()
+            if connect_timeout is None:
+                connection.connect()
+            else:
+                timeout = connection.timeout
+                bounded_timeout = connect_timeout
+                if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT and timeout is not None:
+                    bounded_timeout = min(timeout, bounded_timeout)
+                connection.timeout = bounded_timeout
+                try:
+                    connection.connect()
+                finally:
+                    try:
+                        if connection.sock is not None:
+                            socket_timeout = (
+                                socket.getdefaulttimeout()
+                                if timeout is socket._GLOBAL_DEFAULT_TIMEOUT
+                                else timeout
+                            )
+                            connection.sock.settimeout(socket_timeout)
+                    finally:
+                        connection.timeout = timeout
         with self._active_lock:
             if generation == self._cancelled_generation or _cancelled(connection):
                 _abort_connection(connection)

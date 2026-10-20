@@ -139,55 +139,58 @@ def test_abandoned_request_cancels_and_fences_retry(tmp_path, native):
 
 
 @pytest.mark.parametrize("native", [True, False])
-def test_stalled_connect_does_not_hold_evidence_cleanup(tmp_path, monkeypatch, native):
-    with model_server() as (proxy, url, _):
-        started = threading.Event()
-        cleanup_started = threading.Event()
-        release = threading.Event()
-        observed_timeouts = []
-
-        class StalledConnection(http.client.HTTPConnection):
-            def connect(self):
-                observed_timeouts.append(self.timeout)
-                started.set()
-                assert cleanup_started.wait(2)
-                if isinstance(self.timeout, (int, float)):
-                    release.wait(self.timeout)
-                else:
-                    release.wait()
-                raise socket.timeout("controlled stalled connect")
-
-        proxy._connection_class = StalledConnection
+def test_stalled_name_resolution_does_not_hold_evidence_cleanup(
+    tmp_path, monkeypatch, native
+):
+    with model_server() as (proxy, url, state):
         proxy.native_settings = native
+        proxy.upstream_host = "stalled.invalid"
         proxy.retain_mini_evidence(tmp_path, "connect timeout task")
-        monkeypatch.setattr("proxy._UPSTREAM_CONNECT_TIMEOUT_S", 0.1)
+        resolving = threading.Event()
+        release_resolver = threading.Event()
+        real_getaddrinfo = socket.getaddrinfo
+
+        def stalled_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+            if host == "stalled.invalid":
+                resolving.set()
+                assert release_resolver.wait(3)
+                host = "127.0.0.1"
+            return real_getaddrinfo(host, port, family, type, proto, flags)
+
+        monkeypatch.setattr(socket, "getaddrinfo", stalled_getaddrinfo)
 
         def send_request():
             client = http.client.HTTPConnection("127.0.0.1", int(url.rsplit(":", 1)[1]), timeout=3)
-            client.request(
-                "POST", "/v1/chat/completions",
-                json.dumps({"model": "fake", "messages": [], "stream": False}),
-            )
-            client.getresponse()
-            client.close()
+            try:
+                client.request(
+                    "POST", "/v1/chat/completions",
+                    json.dumps({"model": "fake", "messages": [], "stream": False}),
+                )
+                client.getresponse()
+            except (OSError, http.client.HTTPException):
+                pass
+            finally:
+                client.close()
 
         request = threading.Thread(target=send_request)
         request.start()
-        assert started.wait(2)
-        def finish_evidence():
-            cleanup_started.set()
-            proxy.finish_mini_evidence()
-
-        cleanup = threading.Thread(target=finish_evidence)
+        assert resolving.wait(2)
+        cleanup = threading.Thread(target=proxy.finish_mini_evidence)
         cleanup.start()
         cleanup.join(1)
         cleanup_finished = not cleanup.is_alive()
-        release.set()
+        resolver_still_blocked = not release_resolver.is_set()
+        release_resolver.set()
         request.join(2)
         cleanup.join(2)
         assert cleanup_finished
+        assert resolver_still_blocked
         assert not request.is_alive()
-        assert observed_timeouts == [0.1]
+        assert state["calls"] == 0
+        events = records(tmp_path / "mini_requests.jsonl")
+        ends = [event for event in events if event["event"] == "request_end"]
+        assert ends[-1]["state"] == "cancelled"
+        assert ends[-1]["usage"] is None
 
 
 def test_agent_deadline_retains_partial_request(tmp_path):

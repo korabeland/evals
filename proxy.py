@@ -1045,8 +1045,8 @@ class LoggingProxy:
 
     def finish_mini_evidence(self):
         self.cancel_in_flight()
-        with self._mini_request_lock:
-            pass  # all admitted request records are flushed before grading/cleanup
+        if self._mini_request_lock.acquire(timeout=0.25):
+            self._mini_request_lock.release()
 
     def evidence_event(self, event, **fields):
         if self.evidence_path is None:

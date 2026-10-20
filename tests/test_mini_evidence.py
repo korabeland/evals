@@ -177,20 +177,31 @@ def test_stalled_name_resolution_does_not_hold_evidence_cleanup(
         assert resolving.wait(2)
         cleanup = threading.Thread(target=proxy.finish_mini_evidence)
         cleanup.start()
-        cleanup.join(1)
-        cleanup_finished = not cleanup.is_alive()
-        resolver_still_blocked = not release_resolver.is_set()
-        release_resolver.set()
+        try:
+            cleanup.join(1)
+            cleanup_finished = not cleanup.is_alive()
+            resolver_still_blocked = not release_resolver.is_set()
+            events_while_blocked = records(tmp_path / "mini_requests.jsonl")
+            blocked_ends = [
+                event for event in events_while_blocked
+                if event["event"] == "request_end"
+            ]
+            assert cleanup_finished
+            assert resolver_still_blocked
+            assert len(blocked_ends) == 1
+            assert blocked_ends[0]["state"] == "cancelled"
+            assert blocked_ends[0]["usage"] is None
+        finally:
+            release_resolver.set()
         request.join(2)
         cleanup.join(2)
-        assert cleanup_finished
-        assert resolver_still_blocked
         assert not request.is_alive()
         assert state["calls"] == 0
         events = records(tmp_path / "mini_requests.jsonl")
         ends = [event for event in events if event["event"] == "request_end"]
-        assert ends[-1]["state"] == "cancelled"
-        assert ends[-1]["usage"] is None
+        assert len(ends) == 1
+        assert ends[0]["state"] == "cancelled"
+        assert ends[0]["usage"] is None
 
 
 def test_agent_deadline_retains_partial_request(tmp_path):

@@ -1034,6 +1034,7 @@ class LoggingProxy:
         self.evidence_path = None
         self._mini_request_lock = threading.Lock()
         self._evidence_lock = threading.Lock()
+        self._open_evidence_requests = set()
         self._request_ids = {}
         self._request_count = 0
         self._sample_budget = 32768
@@ -1051,8 +1052,16 @@ class LoggingProxy:
     def evidence_event(self, event, **fields):
         if self.evidence_path is None:
             return
-        with self._evidence_lock, self.evidence_path.open("a") as output:
-            output.write(json.dumps({"event": event, "time": time.time(), **fields}) + "\n")
+        with self._evidence_lock:
+            request_id = fields.get("request_id")
+            if event == "request_end" and request_id not in self._open_evidence_requests:
+                return
+            with self.evidence_path.open("a") as output:
+                output.write(json.dumps({"event": event, "time": time.time(), **fields}) + "\n")
+            if event == "request_start":
+                self._open_evidence_requests.add(request_id)
+            elif event == "request_end":
+                self._open_evidence_requests.remove(request_id)
 
     def evidence_start(self, digest, headers):
         self._request_count += 1
@@ -1120,6 +1129,12 @@ class LoggingProxy:
                 connection._cancelled = True
         for connection in connections:
             _abort_connection(connection)
+        with self._evidence_lock:
+            request_ids = tuple(self._open_evidence_requests)
+        for request_id in request_ids:
+            self.evidence_event(
+                "request_end", request_id=request_id, state="cancelled", usage=None
+            )
 
     def start(self):
         if self._server is not None:

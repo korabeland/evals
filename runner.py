@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import os
 import time
 import subprocess
@@ -223,6 +224,29 @@ def _run_harness(
     the workspace so a failing run's post-mortem has the transcript next to
     the half-written artifacts.
     """
+    mini = (ws / "mini_prompt.txt").exists()
+    process_started = time.time()
+
+    def record_exit(proc, outcome):
+        if not mini:
+            return
+        events = []
+        lifecycle = ws / "mini_lifecycle.jsonl"
+        if lifecycle.exists():
+            for line in lifecycle.read_text().splitlines():
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    pass  # a killed writer may leave an incomplete last line
+        submitted = next((e["time"] for e in events if e["event"] == "submitted"), None)
+        ended = time.time()
+        (ws / "mini_process.json").write_text(json.dumps({
+            "pid": proc.pid, "started": process_started, "process_exit": ended,
+            "outcome": outcome, "returncode": proc.returncode,
+            "submitted": submitted,
+            "submission_to_exit_s": ended - submitted if submitted is not None else None,
+        }, indent=2))
+
     stdout_path = ws / "harness_stdout.txt"
     stderr_path = ws / "harness_stderr.txt"
     with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
@@ -240,7 +264,14 @@ def _run_harness(
         try:
             proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
+            if mini and hasattr(signal, "SIGUSR1") and (ws / "mini_lifecycle.jsonl").exists():
+                try:
+                    os.kill(proc.pid, signal.SIGUSR1)
+                    time.sleep(0.05)  # let the diagnostic signal flush before SIGKILL
+                except ProcessLookupError:
+                    pass
             grading.kill_process_group(proc)
+            record_exit(proc, "timeout")
             return "timeout", ""
         except KeyboardInterrupt:
             # The 2am scenario: the harness runs in its own session
@@ -252,7 +283,9 @@ def _run_harness(
             # proxy); the loop's `except Exception` deliberately lets
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
+            record_exit(proc, "interrupted")
             raise
+    record_exit(proc, "ok" if not proc.returncode else "nonzero_exit")
     if not proc.returncode:
         return "ok", ""
     detail = f"exit code {proc.returncode}: {stderr_path.read_text(errors='replace')[-250:].strip()}"
@@ -786,6 +819,8 @@ def run(
 
                 ws = workspace.create(task_obj)
                 proxy.metrics.reset()
+                if harness_name == "mini-swe-agent":
+                    proxy.retain_mini_evidence(ws, task_obj.prompt_text)
                 argv, env = adapter.command(task_obj.prompt_text, entry, proxy_url)
                 if task_obj.id == "write_tests":
                     interpreter = grading.pytest_interpreter()
@@ -812,6 +847,8 @@ def run(
                     )
                     if outcome == "timeout":
                         proxy.cancel_in_flight()
+                    if harness_name == "mini-swe-agent":
+                        proxy.finish_mini_evidence()
                     elapsed = time.monotonic() - started
                 finally:
                     peak_mb = poller.stop() if poller else None

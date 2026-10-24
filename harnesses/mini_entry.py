@@ -2,6 +2,8 @@
 import atexit
 import faulthandler
 import json
+import math
+import os
 import signal
 import sys
 import threading
@@ -11,6 +13,13 @@ from pathlib import Path
 
 def main():
     tag, proxy, prompt = sys.argv[1:]
+    timeout_text = os.environ.get("EVAL_MINI_REQUEST_TIMEOUT_S", "120")
+    try:
+        request_timeout_s = int(timeout_text)
+    except ValueError:
+        request_timeout_s = float(timeout_text)
+    if not math.isfinite(request_timeout_s) or request_timeout_s <= 0:
+        raise ValueError("EVAL_MINI_REQUEST_TIMEOUT_S must be a positive number")
     workspace = Path.cwd()
     (workspace / "mini_prompt.txt").write_text(prompt)
 
@@ -52,7 +61,7 @@ def main():
 
     model = LitellmTextbasedModel(
         model_name="openai/" + tag,
-        model_kwargs={"api_base": proxy.rstrip("/") + "/v1", "api_key": "ollama", "timeout": 120},
+        model_kwargs={"api_base": proxy.rstrip("/") + "/v1", "api_key": "ollama", "timeout": request_timeout_s},
         cost_tracking="ignore_errors", action_regex=r"```bash\s*\n(.*?)\n```",
     )
     agent = RecordedAgent(

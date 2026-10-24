@@ -32,4 +32,4 @@ def test_thinking_option_accepts_only_on_or_off(capsys):
             ["run", "--model", "m", "--harness", "pi", "--pack", "p", "--thinking", "medium"]
         )
     assert exc.value.code == 2
-    assert "choose from on, off" in capsys.readouterr().err
+    assert "choose from 'on', 'off'" in capsys.readouterr().err

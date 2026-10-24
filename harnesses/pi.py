@@ -26,17 +26,17 @@ MODELS_JSON = AGENT_DIR / "models.json"
 
 # Tags already ensured this process — repeat cells for the same tag skip the
 # models.json rewrite.
-_ensured: set[tuple[str, str, str]] = set()
+_ensured: set[tuple[str, str, str, int | None]] = set()
 
 
 def prepare(entry, proxy_url: str) -> None:
     """The optional adapter prepare hook (see harnesses/__init__ contract):
     make sure the eval-proxy provider entry exists and lists this tag before
     Pi's first run of a sweep. Deduped per tag via _ensured."""
-    key = (entry.tag, proxy_url, str(MODELS_JSON))
+    key = (entry.tag, proxy_url, str(MODELS_JSON), entry.max_tokens)
     if key in _ensured:
         return
-    ensure_provider_entry(MODELS_JSON, proxy_url, entry.tag)
+    ensure_provider_entry(MODELS_JSON, proxy_url, entry.tag, entry.max_tokens)
     _ensured.add(key)
 
 
@@ -66,15 +66,19 @@ def version() -> str:
     return run_version_command([BINARY, "--version"])
 
 
-def ensure_provider_entry(models_json_path: str | Path, proxy_url: str, model_tag: str) -> None:
+def ensure_provider_entry(
+    models_json_path: str | Path,
+    proxy_url: str,
+    model_tag: str,
+    max_tokens: int | None = None,
+) -> None:
     """Additively merge the eval-proxy provider into a Pi models.json.
 
     Rules for the isolated provider file:
       - Only providers["eval-proxy"] is ever written; every other provider
         key passes through the json round-trip untouched.
       - model_tag is appended to the eval-proxy models list if absent;
-        existing ids are kept, so repeated sweeps across models accumulate
-        rather than clobber.
+        existing ids are kept and their maxTokens metadata is refreshed.
       - A missing file is created as {"providers": {"eval-proxy": ...}}.
       - Idempotent: calling twice with the same args writes the same bytes.
 
@@ -96,8 +100,17 @@ def ensure_provider_entry(models_json_path: str | Path, proxy_url: str, model_ta
     models = existing.get("models") if isinstance(existing, dict) else None
     if not isinstance(models, list):
         models = []
-    if not any(isinstance(m, dict) and m.get("id") == model_tag for m in models):
-        models.append({"id": model_tag})
+    model = next(
+        (m for m in models if isinstance(m, dict) and m.get("id") == model_tag),
+        None,
+    )
+    if model is None:
+        model = {"id": model_tag}
+        models.append(model)
+    if max_tokens is None:
+        model.pop("maxTokens", None)
+    else:
+        model["maxTokens"] = max_tokens
 
     providers[PROVIDER_NAME] = {
         "baseUrl": proxy_url.rstrip("/") + "/v1",
@@ -116,6 +129,6 @@ def ensure_provider_entry(models_json_path: str | Path, proxy_url: str, model_ta
 
 def condition(entry):
     argv, _ = command("", entry, "")
-    settings = {"flags": argv[5:-2]}
+    settings = {"flags": argv[5:-2], "max_tokens": entry.max_tokens}
     digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:16]
-    return f"pi-settings={digest};protocol=3"
+    return f"pi-settings={digest};protocol=4"

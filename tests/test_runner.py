@@ -632,6 +632,20 @@ def test_ensure_provider_entry_creates_missing_file(tmp_path):
     assert data["providers"]["eval-proxy"]["models"] == [{"id": "toy-model:latest"}]
 
 
+def test_ensure_provider_entry_sets_updates_and_removes_reply_cap(tmp_path):
+    mj = tmp_path / "models.json"
+    pi.ensure_provider_entry(mj, PROXY_URL, "capped", 49152)
+    pi.ensure_provider_entry(mj, PROXY_URL, "uncapped")
+    models = json.loads(mj.read_text())["providers"]["eval-proxy"]["models"]
+    assert models == [{"id": "capped", "maxTokens": 49152}, {"id": "uncapped"}]
+
+    # Refresh metadata for an ID Pi already knows, then clear stale metadata.
+    pi.ensure_provider_entry(mj, PROXY_URL, "capped", 32768)
+    pi.ensure_provider_entry(mj, PROXY_URL, "capped")
+    models = json.loads(mj.read_text())["providers"]["eval-proxy"]["models"]
+    assert models == [{"id": "capped"}, {"id": "uncapped"}]
+
+
 # ---------------------------------------------------------------------------
 # The duck-typed prepare hook
 # ---------------------------------------------------------------------------
@@ -661,14 +675,36 @@ def test_pi_prepare_dedups_per_tag(tmp_path, monkeypatch):
     monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "models.json")
     monkeypatch.setattr(pi, "_ensured", set())
     monkeypatch.setattr(
-        pi, "ensure_provider_entry", lambda path, url, tag: calls.append(tag)
+        pi,
+        "ensure_provider_entry",
+        lambda path, url, tag, max_tokens: calls.append((tag, max_tokens)),
     )
-    entry = config.ModelEntry(name="m", tag="m:latest", backend="local")
+    entry = config.ModelEntry(
+        name="m", tag="m:latest", backend="local", max_tokens=49152
+    )
 
     pi.prepare(entry, PROXY_URL)
     pi.prepare(entry, PROXY_URL)  # repeat cell for the same tag — skipped
 
-    assert calls == ["m:latest"]
+    assert calls == [("m:latest", 49152)]
+
+
+def test_pi_prepare_regenerates_when_cap_changes(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "models.json")
+    monkeypatch.setattr(pi, "_ensured", set())
+    monkeypatch.setattr(
+        pi, "ensure_provider_entry",
+        lambda path, url, tag, max_tokens: calls.append(max_tokens),
+    )
+    entry = config.ModelEntry(
+        name="m", tag="m:latest", backend="local", max_tokens=49152
+    )
+    pi.prepare(entry, PROXY_URL)
+    pi.prepare(entry, PROXY_URL)
+    entry.max_tokens = 32768
+    pi.prepare(entry, PROXY_URL)
+    assert calls == [49152, 32768]
 
 
 # ---------------------------------------------------------------------------

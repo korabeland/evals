@@ -7,6 +7,11 @@ to live smoke runs, per the plan.
 from __future__ import annotations
 
 import os
+import json
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -60,6 +65,77 @@ def test_pi_command_argv_and_env(monkeypatch):
     assert env["EVAL_SUITE_MARKER"] == "keep-me"
     assert env["PI_CODING_AGENT_DIR"] == str(pi.MODELS_JSON.parent)
     assert env["PI_TELEMETRY"] == "0"
+
+
+def test_pi_condition_marks_cap_and_new_protocol():
+    uncapped = make_entry("m")
+    capped = ModelEntry(name="m", tag="m", backend="local", max_tokens=49152)
+    assert pi.condition(uncapped).endswith("protocol=4")
+    assert pi.condition(uncapped) != pi.condition(capped)
+
+
+def test_pi_reply_cap_reaches_fake_native_server(tmp_path, monkeypatch):
+    """Exercise installed Pi through the real proxy, with no Ollama process."""
+    if not shutil.which(pi.BINARY):
+        pytest.skip("installed Pi binary is unavailable")
+
+    captured = []
+
+    class Engine(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            captured.append(
+                json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            )
+            body = json.dumps(
+                {
+                    "model": "fake",
+                    "created_at": "2026-10-24T00:00:00Z",
+                    "message": {"role": "assistant", "content": "OK"},
+                    "done": True,
+                    "done_reason": "stop",
+                    "prompt_eval_count": 10,
+                    "eval_count": 1,
+                    "total_duration": 1000000,
+                    "eval_duration": 1000000,
+                }
+            ).encode() + b"\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    from proxy import LoggingProxy
+
+    engine = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+    engine_thread = threading.Thread(target=engine.serve_forever, daemon=True)
+    engine_thread.start()
+    proxy = LoggingProxy(f"http://127.0.0.1:{engine.server_port}", 0)
+    proxy.request_settings = {"max_tokens": 49152}
+    proxy.native_settings = True
+    proxy.start()
+    monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "agent" / "models.json")
+    monkeypatch.setattr(pi, "_ensured", set())
+    entry = ModelEntry(name="capped", tag="capped", backend="local", max_tokens=49152)
+    try:
+        url = f"http://127.0.0.1:{proxy._server.server_address[1]}"
+        pi.prepare(entry, url)
+        argv, env = pi.command("Reply OK.", entry, url)
+        env["PI_OFFLINE"] = "1"
+        result = subprocess.run(
+            argv, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30
+        )
+        assert result.returncode == 0, result.stderr
+        assert captured
+        assert captured[0]["options"]["num_predict"] == 49152
+    finally:
+        proxy.stop()
+        engine.shutdown()
+        engine.server_close()
+        engine_thread.join(2)
 
 
 # ---------------------------------------------------------------------------

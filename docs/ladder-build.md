@@ -53,4 +53,8 @@ For example, give Ornith 1200 seconds per T1 task:
 
 Rows record the actual limit in sampling_params.agent_timeouts and condition's agent-limit entry. Reports keep different limits separate.
 
+For a temporary T1/T2 deadline experiment, use `--t1-agent-timeout-s SECONDS` and `--t2-agent-timeout-s SECONDS`. These change only the runner's agent deadline; task files and grader limits remain unchanged. They require the ladder pack and may raise or lower the task's normal agent limit. With `--long-time-pass`, the T1 override takes precedence over `--long-time-limit`; T2 overrides are refused because that pass selects T1 only.
+
+For mini-swe-agent, `--mini-request-timeout-s SECONDS` changes the per-request timeout, which defaults to 120 seconds. It is refused when another harness is selected. `--thinking on|off` applies through the model capability resolver for that invocation; unsupported settings are reported as cell errors. Result conditions and sampling metadata record the effective request timeout and each supplied override.
+
 Each report failure summary appears directly beneath its measurement row. That row identifies the pack, tier, condition, timeout schedule and sampling settings. For the distinction between no_tool_calls and artifact failures, see the [grading contract](brainstorms/2026-07-16-local-model-eval-suite-requirements.md#grading-mechanism).

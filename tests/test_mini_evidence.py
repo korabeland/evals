@@ -332,6 +332,27 @@ def test_real_mini_120_second_client_timeout_never_overlaps(tmp_path):
     assert all(e["usage"] is None for e in events if e["event"] == "request_end")
 
 
+@pytest.mark.skipif(not MINI_PY.exists(), reason="optional mini environment is not installed")
+def test_real_mini_configured_client_timeout_abandons_delayed_response(tmp_path):
+    """The configured LiteLLM timeout applies to a slow fake server request."""
+    with model_server(stall=True) as (proxy, url, state):
+        proxy.retain_mini_evidence(tmp_path, "slow task")
+        argv = [str(MINI_PY), str(ROOT / "harnesses/mini_entry.py"), "fake", url, "slow task"]
+        env = mini_env(tmp_path)
+        env["EVAL_MINI_REQUEST_TIMEOUT_S"] = "1"
+        outcome, _ = runner._run_harness(argv, env, tmp_path, 5)
+        proxy.finish_mini_evidence()
+        assert outcome == "timeout"
+        assert state["cancelled"].wait(2)
+        assert state["calls"] == 1
+        assert state["max_active"] == 1
+        assert state["active"] == 0
+    events = records(tmp_path / "mini_requests.jsonl")
+    start = next(e for e in events if e["event"] == "request_start")
+    abandoned = next(e for e in events if e["event"] == "client_abandoned")
+    assert 0.9 <= abandoned["time"] - start["time"] <= 1.5
+
+
 def test_retention_is_bounded_without_truncating_complete_response(tmp_path):
     content = "x" * 50000
     with model_server(content=content) as (proxy, url, state):

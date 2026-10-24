@@ -97,6 +97,14 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Run only ladder T1 tasks with a separate agent limit (default: 600 seconds).")
     run_parser.add_argument("--long-time-limit", type=positive_seconds, metavar="SECONDS",
                             help="Agent limit for --long-time-pass; positive integer seconds (default: 600).")
+    run_parser.add_argument("--mini-request-timeout-s", type=positive_seconds,
+                            metavar="SECONDS", help="Per-request timeout for mini-swe-agent (default: 120).")
+    run_parser.add_argument("--t1-agent-timeout-s", type=positive_seconds,
+                            metavar="SECONDS", help="Override the agent execution deadline for ladder T1 tasks.")
+    run_parser.add_argument("--t2-agent-timeout-s", type=positive_seconds,
+                            metavar="SECONDS", help="Override the agent execution deadline for ladder T2 tasks.")
+    run_parser.add_argument("--thinking", choices=["on", "off"],
+                            help="Override model thinking for this invocation, if supported.")
     run_parser.add_argument("--keep-passing-workspaces", action="store_true",
                             help="Keep passing task workspaces for later judge benchmarks (uses extra disk).")
 
@@ -175,6 +183,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         reps=args.reps,
         long_time_pass=args.long_time_pass,
         long_time_limit=args.long_time_limit,
+        mini_request_timeout_s=args.mini_request_timeout_s,
+        t1_agent_timeout_s=args.t1_agent_timeout_s,
+        t2_agent_timeout_s=args.t2_agent_timeout_s,
+        thinking_override=args.thinking,
         keep_passing_workspaces=args.keep_passing_workspaces,
     )
 

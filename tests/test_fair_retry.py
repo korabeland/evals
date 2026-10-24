@@ -112,15 +112,21 @@ def test_long_time_pass_records_limits_and_separates_report(rig, monkeypatch):
     assert runner.run(['toy-model'], ['fake'], 'coding-python-ladder', long_time_pass=True, **kwargs) == 0
     assert runner.run(['toy-model'], ['fake'], 'coding-python-ladder', long_time_pass=True,
                       long_time_limit=1200, **kwargs) == 0
-    assert limits == [240, 600, 1200]
+    assert runner.run(['toy-model'], ['fake'], 'coding-python-ladder', long_time_pass=True,
+                      long_time_limit=600, t1_agent_timeout_s=720, **kwargs) == 0
+    assert limits == [240, 600, 1200, 720]
     rows = resultslog.read(rig.results_path)
-    assert [r['task'] for r in rows] == ['t1_fake', 't1_fake', 't1_fake']
-    for row, limit in zip(rows[1:], (600, 1200)):
+    assert [r['task'] for r in rows] == ['t1_fake', 't1_fake', 't1_fake', 't1_fake']
+    for row, limit in zip(rows[1:3], (600, 1200)):
         metadata = json.loads(row['sampling_params'])
         assert metadata['pass'] == 'long-time-t1'
         assert metadata['agent_timeouts'] == {'toy': 600, 't1_fake': limit, 't2_fake': 240}
         assert f';pass=long-time-t1;agent-limit={limit}' in row['condition']
-    assert len(report._aggregate(rows)['cells']) == 3
+    final_metadata = json.loads(rows[3]['sampling_params'])
+    assert final_metadata['agent_timeouts']['t1_fake'] == 720
+    assert final_metadata['overrides'] == {'t1_agent_timeout_s': 720}
+    assert ';pass=long-time-t1;agent-limit=720;t1-agent-timeout=720' in rows[3]['condition']
+    assert len(report._aggregate(rows)['cells']) == 4
 
 
 @pytest.mark.parametrize('extra,expected', [([], None), (['--long-time-limit', '1200'], 1200)])

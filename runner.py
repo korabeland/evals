@@ -775,6 +775,42 @@ def run(
             }
             ws = None
             try:
+                adapter = get_adapter(harness_name)
+                condition = getattr(adapter, "condition", None)
+                row["harness_version"] = adapter.version()
+                row["condition"] = condition(runtime_entry) if condition else "protocol=3"
+                if long_time_pass:
+                    effective_long_time_limit = t1_agent_timeout_s or long_time_limit
+                    row["condition"] += (
+                        f";pass=long-time-t1;agent-limit={effective_long_time_limit}"
+                    )
+                if request_timeout is not None:
+                    row["condition"] += f";mini-request-timeout={request_timeout}"
+                if t1_agent_timeout_s is not None:
+                    row["condition"] += f";t1-agent-timeout={t1_agent_timeout_s}"
+                if t2_agent_timeout_s is not None:
+                    row["condition"] += f";t2-agent-timeout={t2_agent_timeout_s}"
+                if thinking_override is not None:
+                    row["condition"] += f";thinking={thinking_override}"
+                sampling_metadata = {
+                    "protocol": 3,
+                    "agent_timeouts": agent_timeouts,
+                    "mini_request_timeout_s": request_timeout,
+                    "overrides": {
+                        **({"mini_request_timeout_s": mini_request_timeout_s} if mini_request_timeout_s is not None else {}),
+                        **({"t1_agent_timeout_s": t1_agent_timeout_s} if t1_agent_timeout_s is not None else {}),
+                        **({"t2_agent_timeout_s": t2_agent_timeout_s} if t2_agent_timeout_s is not None else {}),
+                        **({"thinking": thinking_override} if thinking_override is not None else {}),
+                    },
+                    "requested": {
+                        "context_length": entry.context_length,
+                        "max_tokens": entry.max_tokens,
+                        "temperature": entry.temperature,
+                        "thinking": runtime_entry.thinking,
+                    },
+                    "pass": "long-time-t1" if long_time_pass else "standard",
+                }
+                row["sampling_params"] = json.dumps(sampling_metadata, sort_keys=True)
                 upstream = entry.upstream or (
                     "https://openrouter.ai/api"
                     if entry.backend == "openrouter"
@@ -806,55 +842,19 @@ def run(
                     effective_settings["context_length"] = defaults.get(
                         "context_length"
                     )
-                row["sampling_params"] = json.dumps(
-                    {
-                        "protocol": 3,
-                        "route": upstream,
-                        "agent_timeouts": agent_timeouts,
-                        "mini_request_timeout_s": request_timeout,
-                        "overrides": {
-                            **({"mini_request_timeout_s": mini_request_timeout_s} if mini_request_timeout_s is not None else {}),
-                            **({"t1_agent_timeout_s": t1_agent_timeout_s} if t1_agent_timeout_s is not None else {}),
-                            **({"t2_agent_timeout_s": t2_agent_timeout_s} if t2_agent_timeout_s is not None else {}),
-                            **({"thinking": thinking_override} if thinking_override is not None else {}),
-                        },
-                        "requested": {
-                            "context_length": entry.context_length,
-                            "max_tokens": entry.max_tokens,
-                            "temperature": entry.temperature,
-                            "thinking": runtime_entry.thinking,
-                        },
-                        "effective": effective_settings,
-                        "pass": "long-time-t1" if long_time_pass else "standard",
-                        "sampling_source": (
-                            "registry"
-                            if entry.temperature is not None or entry.sampling
-                            else "unavailable"
-                            if "model-capabilities=unavailable" in setting_notes
-                            else "ollama-model-parameters"
-                        ),
-                        "unsupported": sorted(proxy.unsupported_settings),
-                    },
-                    sort_keys=True,
+                sampling_metadata.update(
+                    route=upstream,
+                    effective=effective_settings,
+                    sampling_source=(
+                        "registry"
+                        if entry.temperature is not None or entry.sampling
+                        else "unavailable"
+                        if "model-capabilities=unavailable" in setting_notes
+                        else "ollama-model-parameters"
+                    ),
+                    unsupported=sorted(proxy.unsupported_settings),
                 )
-
-                adapter = get_adapter(harness_name)
-                row["harness_version"] = adapter.version()
-                condition = getattr(adapter, "condition", None)
-                row["condition"] = condition(runtime_entry) if condition else "protocol=3"
-                if long_time_pass:
-                    effective_long_time_limit = t1_agent_timeout_s or long_time_limit
-                    row["condition"] += (
-                        f";pass=long-time-t1;agent-limit={effective_long_time_limit}"
-                    )
-                if request_timeout is not None:
-                    row["condition"] += f";mini-request-timeout={request_timeout}"
-                if t1_agent_timeout_s is not None:
-                    row["condition"] += f";t1-agent-timeout={t1_agent_timeout_s}"
-                if t2_agent_timeout_s is not None:
-                    row["condition"] += f";t2-agent-timeout={t2_agent_timeout_s}"
-                if thinking_override is not None:
-                    row["condition"] += f";thinking={thinking_override}"
+                row["sampling_params"] = json.dumps(sampling_metadata, sort_keys=True)
                 if setting_notes:
                     row["condition"] += ";" + ";".join(setting_notes)
 

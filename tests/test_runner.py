@@ -1192,6 +1192,67 @@ def test_tier_timeout_and_thinking_overrides_are_recorded(rig, monkeypatch):
         assert "thinking=off" in row["condition"]
 
 
+def test_requested_conditions_survive_runtime_settings_failure(rig, monkeypatch):
+    import shutil
+
+    pack_dir = rig.tasks_dir / "toy_pack"
+    ladder_dir = rig.tasks_dir / "coding_python_ladder"
+    pack_dir.rename(ladder_dir)
+    (ladder_dir / "pack.toml").write_text('id = "coding-python-ladder"\nversion = "1"\n')
+    task_dir = ladder_dir / "toy_task"
+    task_dir.rename(ladder_dir / "t1_toy")
+    t1_dir = ladder_dir / "t1_toy"
+    (t1_dir / "task.toml").write_text(
+        (t1_dir / "task.toml").read_text().replace('id = "toy"', 'id = "t1_toy"')
+    )
+    shutil.copytree(t1_dir, ladder_dir / "t2_toy")
+    (ladder_dir / "t2_toy" / "task.toml").write_text(
+        (ladder_dir / "t2_toy" / "task.toml")
+        .read_text()
+        .replace('id = "t1_toy"', 'id = "t2_toy"')
+    )
+    rig.adapters["mini-swe-agent"] = fake_adapter(rig.tmp_path / "unused.py")
+    monkeypatch.setattr(
+        StubProxy,
+        "retain_mini_evidence",
+        lambda self, ws, prompt: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        runner,
+        "_runtime_settings",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("capabilities unavailable")),
+    )
+    assert runner.run(
+        ["toy-model"],
+        ["mini-swe-agent"],
+        "coding-python-ladder",
+        models_toml=rig.models_toml,
+        tasks_dir=rig.tasks_dir,
+        results_path=rig.results_path,
+        mini_request_timeout_s=360,
+        t1_agent_timeout_s=720,
+        t2_agent_timeout_s=1080,
+        thinking_override="off",
+    ) == 0
+    rows = resultslog.read(rig.results_path)
+    assert len(rows) == 2
+    for row in rows:
+        metadata = json.loads(row["sampling_params"])
+        assert metadata["mini_request_timeout_s"] == 360
+        assert metadata["overrides"] == {
+            "mini_request_timeout_s": 360,
+            "t1_agent_timeout_s": 720,
+            "t2_agent_timeout_s": 1080,
+            "thinking": "off",
+        }
+        assert "mini-request-timeout=360" in row["condition"]
+        assert "t1-agent-timeout=720" in row["condition"]
+        assert "t2-agent-timeout=1080" in row["condition"]
+        assert "thinking=off" in row["condition"]
+        assert row["status"] == "error"
+
+
 @pytest.mark.parametrize(
     "requested_timeout,effective_timeout,recorded_override",
     [(None, 120, {}), (5, 5, {"mini_request_timeout_s": 5})],

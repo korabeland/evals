@@ -100,3 +100,13 @@ def test_mini_request_timeout_reaches_delayed_http_request(monkeypatch, tmp_path
             callback()
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("timeout", ["1.5", "1e2"])
+def test_mini_request_timeout_rejects_non_integer_values(monkeypatch, tmp_path, timeout):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EVAL_MINI_REQUEST_TIMEOUT_S", timeout)
+    monkeypatch.setattr(sys, "argv", ["mini_entry.py", "m", "http://local", "task"])
+    entry = runpy.run_path(str(Path(__file__).resolve().parent.parent / "harnesses" / "mini_entry.py"))
+    with pytest.raises(ValueError):
+        entry["main"]()

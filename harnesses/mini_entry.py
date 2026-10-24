@@ -2,7 +2,6 @@
 import atexit
 import faulthandler
 import json
-import math
 import os
 import signal
 import sys
@@ -14,12 +13,9 @@ from pathlib import Path
 def main():
     tag, proxy, prompt = sys.argv[1:]
     timeout_text = os.environ.get("EVAL_MINI_REQUEST_TIMEOUT_S", "120")
-    try:
-        request_timeout_s = int(timeout_text)
-    except ValueError:
-        request_timeout_s = float(timeout_text)
-    if not math.isfinite(request_timeout_s) or request_timeout_s <= 0:
-        raise ValueError("EVAL_MINI_REQUEST_TIMEOUT_S must be a positive number")
+    request_timeout_s = int(timeout_text)
+    if request_timeout_s <= 0:
+        raise ValueError("EVAL_MINI_REQUEST_TIMEOUT_S must be a positive integer")
     workspace = Path.cwd()
     (workspace / "mini_prompt.txt").write_text(prompt)
 

@@ -156,6 +156,7 @@ def test_css_background_does_not_count_as_canvas_drawing(tmp_path):
 
 def test_canvas_inline_background_survives_repeated_samples(tmp_path):
     workspace = tmp_path / "inline-background"
+    workspace.mkdir()
     (workspace / "index.html").write_text(
         '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head>'
         '<body><canvas style="background-color:black" width="800" height="600"></canvas>'
@@ -263,10 +264,9 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
                 os.killpg(worker.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            if grade_thread.is_alive():
-                grade_thread.join(timeout_s + 2)
             worker.wait()
             grader_support._wait_for_processes(all_descendants)
+        grade_thread.join(timeout_s + 7)
         marker_server.shutdown()
         marker_server.server_close()
         marker_thread.join(timeout=2)

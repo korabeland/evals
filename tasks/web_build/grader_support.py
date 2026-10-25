@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import socketserver
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +17,72 @@ from playwright.sync_api import sync_playwright
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, _format, *_args):
         pass
+
+
+class _BlockRemoteProxy:
+    def __init__(self):
+        owner = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.settimeout(1)
+                stream = self.request.makefile("rb")
+                try:
+                    first = stream.readline(8192).decode("latin1").strip()
+                    method, target, *_ = first.split(" ", 2)
+                    headers = {}
+                    while True:
+                        line = stream.readline(8192)
+                        if not line or line in (b"\r\n", b"\n"):
+                            break
+                        key, _, value = line.decode("latin1").partition(":")
+                        headers[key.lower()] = value.strip()
+                    if method.upper() == "CONNECT":
+                        host = urlsplit("//" + target).hostname or target.split(":", 1)[0]
+                        owner.remote_websockets.append(f"wss://{host}")
+                        owner.websocket_event.set()
+                    else:
+                        parsed = urlsplit(target)
+                        is_websocket = parsed.scheme in {"ws", "wss"} or headers.get("upgrade", "").lower() == "websocket"
+                        if is_websocket:
+                            host = parsed.hostname or headers.get("host", "").split(":", 1)[0]
+                            path = parsed.path or "/"
+                            owner.remote_websockets.append(f"{parsed.scheme or 'ws'}://{host}{path}")
+                            owner.websocket_event.set()
+                        else:
+                            owner.remote_requests.append(target)
+                    self.request.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    stream.close()
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.server.timeout = 1
+        self.remote_requests: list[str] = []
+        self.remote_websockets: list[str] = []
+        self.websocket_event = threading.Event()
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def config(self):
+        port = self.server.server_address[1]
+        return {"server": f"http://127.0.0.1:{port}", "bypass": "127.0.0.1,localhost,::1"}
+
+    def start(self):
+        self.thread.start()
+
+    def wait_for_websocket(self, timeout: float):
+        self.websocket_event.wait(timeout)
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
 
 
 def _browser(playwright):
@@ -34,6 +102,8 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{server.server_port}/index.html"
+    proxy = _BlockRemoteProxy()
+    proxy.start()
     errors: list[str] = []
     remote_requests: list[str] = []
     remote_websockets: list[str] = []
@@ -48,14 +118,29 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
             context = browser.new_context(
                 viewport={"width": 800, "height": 600},
                 service_workers="block",
+                proxy=proxy.config,
             )
             context.set_default_timeout(5000)
             context.set_default_navigation_timeout(7000)
             page = context.new_page()
+            page.clock.install(time="2020-01-01T00:00:00")
+            pause_time = page.evaluate("() => new Date(Date.now() + 1000).toISOString()")
+            page.clock.pause_at(pause_time)
             if require_input:
-                page.clock.install(time="2020-01-01T00:00:00")
-            page.on("console", lambda message: errors.append("console.error") if message.type == "error" else None)
-            page.on("pageerror", lambda _error: errors.append("page.exception"))
+                context.add_init_script("""let seed=123456789; Math.random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}""")
+            control_page = context.new_page() if require_input else None
+            workers_created = []
+            page.on("worker", lambda _worker: workers_created.append(True))
+            if control_page:
+                control_page.on("worker", lambda _worker: workers_created.append(True))
+
+            def observe(candidate_page):
+                candidate_page.on("console", lambda message: errors.append("console.error") if message.type == "error" else None)
+                candidate_page.on("pageerror", lambda _error: errors.append("page.exception"))
+
+            observe(page)
+            if control_page:
+                observe(control_page)
 
             def local_only(route):
                 request_url = route.request.url
@@ -83,19 +168,20 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
                 page.goto(url, wait_until="load", timeout=7000)
             except PlaywrightError:
                 errors.append("page.load")
-            if require_input:
-                page.clock.run_for(700)
-                page.clock.pause_at("2020-01-01T00:00:01")
-            else:
-                page.wait_for_timeout(700)
-            before = page.evaluate(_PIXEL_SAMPLE)
+            if control_page:
+                try:
+                    control_page.goto(url, wait_until="load", timeout=7000)
+                except PlaywrightError:
+                    errors.append("page.load")
+            _advance_clock(page, 700, errors)
+            before = _sample(page)
             variance = before.get("variance", 0) if before else 0
-            if not before or not before.get("ok") or variance < 20 or before.get("visible", 0) < 20 or before.get("displayed", 0) < 20:
+            if not before or not before.get("ok") or variance < 20 or len(_foreground_mask(before)) < 20 or _displayed_content(before) < 20:
                 errors.append("blank_canvas")
 
             if require_animation:
-                page.wait_for_timeout(240)
-                animated = page.evaluate(_PIXEL_SAMPLE)
+                _advance_clock(page, 240, errors)
+                animated = _sample(page)
                 animation_changed = _changed_fraction(before, animated)
                 if animation_changed < 0.05:
                     errors.append("animation_not_observed")
@@ -107,22 +193,23 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
                 except PlaywrightError:
                     box = None
                 if box:
-                    page.clock.run_for(16)
-                    idle = page.evaluate(_PIXEL_SAMPLE)
+                    control_before = _sample(control_page)
                     x = box["x"] + box["width"] / 2
                     y = box["y"] + box["height"] / 2
                     page.mouse.move(x, y)
                     page.mouse.down()
                     page.mouse.move(x + box["width"] * 0.24, y + box["height"] * 0.15, steps=3)
                     page.mouse.up()
-                    page.clock.run_for(16)
-                    after = page.evaluate(_PIXEL_SAMPLE)
-                    input_changed = _changed_fraction(idle, after)
-                    natural_change = _changed_fraction(before, idle)
-                    if input_changed < max(0.05, natural_change * 1.5 + 0.01):
+                    _advance_clock(page, 320, errors)
+                    after = _sample(page)
+                    control_after = _sample(control_page)
+                    input_changed = _input_response_fraction(before, after, control_before, control_after)
+                    if input_changed < 0.05:
                         errors.append("no_input_response")
                 else:
                     errors.append("no_canvas")
+            if workers_created:
+                proxy.wait_for_websocket(0.5)
     except PlaywrightError as error:
         return {"status": "error", "failure_reason": "browser_grader_crash", "details": str(error)[-2000:]}
     finally:
@@ -139,6 +226,10 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+        proxy.close()
+
+    remote_requests.extend(proxy.remote_requests)
+    remote_websockets.extend(proxy.remote_websockets)
 
     failures = list(dict.fromkeys(errors))
     if remote_requests:
@@ -157,12 +248,32 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
     }
 
 
-_PIXEL_SAMPLE = """() => {
+def _advance_clock(page, duration: int, errors: list[str]):
+    try:
+        page.clock.run_for(duration)
+    except PlaywrightError:
+        if "page.exception" not in errors:
+            errors.append("page.exception")
+
+
+def _sample(page):
+    screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
+    return page.evaluate(_PIXEL_SAMPLE, screenshot)
+
+
+_PIXEL_SAMPLE = """async screenshot => {
   const canvas = document.querySelector('canvas');
   if (!canvas || !canvas.width || !canvas.height) return {ok:false,pixels:[]};
+  const screenshotImage = new Image();
+  screenshotImage.src = `data:image/png;base64,${screenshot}`;
+  await screenshotImage.decode();
+  const rendered = document.createElement('canvas');
+  rendered.width = screenshotImage.width; rendered.height = screenshotImage.height;
+  const renderedContext = rendered.getContext('2d', {willReadFrequently:true});
+  renderedContext.drawImage(screenshotImage, 0, 0);
+  const screenPixels = renderedContext.getImageData(0,0,rendered.width,rendered.height).data;
   const rect = canvas.getBoundingClientRect();
-  const left = Math.max(0, rect.left), top = Math.max(0, rect.top);
-  const right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom);
+  const scaleX = screenshotImage.width / innerWidth, scaleY = screenshotImage.height / innerHeight;
   let opacity = 1, visibleStyle = true;
   for (let node = canvas; node && node.nodeType === 1; node = node.parentElement) {
     const style = getComputedStyle(node);
@@ -170,36 +281,28 @@ _PIXEL_SAMPLE = """() => {
     const filterOpacities = [...style.filter.matchAll(/opacity\\(([^)]+)\\)/g)].map(match => parseFloat(match[1]));
     if (style.display === 'none' || style.visibility !== 'visible' || style.contentVisibility === 'hidden' || filterOpacities.some(value => value <= 0.05)) visibleStyle = false;
   }
-  const covered = (x, y) => {
-    const node = document.elementFromPoint(x, y);
-    return node === canvas || canvas.contains(node);
-  };
   let ctx;
   try { ctx = canvas.getContext('2d', {willReadFrequently:true}); } catch (_) {}
   if (!ctx) return {ok:false,pixels:[]};
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const pixels = [];
-  let total = 0, totalSq = 0, count = 0, visible = 0, displayed = 0;
+  const bitmap = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const pixels = [], displayedPixels = [];
+  let total = 0, totalSq = 0, count = 0;
   const step = Math.max(1, Math.floor(Math.sqrt(canvas.width * canvas.height / 12000)));
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
     const i=(y*canvas.width+x)*4;
-    const lum=Math.round((image.data[i]+image.data[i+1]+image.data[i+2])/3);
-    pixels.push(lum); total+=lum; totalSq+=lum*lum; count++;
-    if (image.data[i+3]>0 && lum>8) visible++;
+    const rgb=[bitmap.data[i],bitmap.data[i+1],bitmap.data[i+2]];
+    const lum=(rgb[0]+rgb[1]+rgb[2])/3;
+    const sx=Math.floor((rect.left+(x+0.5)*rect.width/canvas.width)*scaleX);
+    const sy=Math.floor((rect.top+(y+0.5)*rect.height/canvas.height)*scaleY);
+    const visible=sx>=0 && sy>=0 && sx<rendered.width && sy<rendered.height;
+    pixels.push(rgb);
+    const si=visible?(sy*rendered.width+sx)*4:0;
+    displayedPixels.push(visible?[screenPixels[si],screenPixels[si+1],screenPixels[si+2]]:null);
+    total+=lum; totalSq+=lum*lum; count++;
   }
-  if (right > left && bottom > top && visibleStyle && opacity > 0.05) {
-    for (let y=top+Math.min(step/2,(bottom-top)/2); y<bottom; y+=step) {
-      for (let x=left+Math.min(step/2,(right-left)/2); x<right; x+=step) {
-        const px=Math.min(canvas.width-1,Math.floor((x-rect.left)*canvas.width/rect.width));
-        const py=Math.min(canvas.height-1,Math.floor((y-rect.top)*canvas.height/rect.height));
-        const i=(py*canvas.width+px)*4;
-        const lum=(image.data[i]+image.data[i+1]+image.data[i+2])/3;
-        if (image.data[i+3]>0 && lum>8 && covered(x,y)) displayed++;
-      }
-    }
-  }
+  if (!visibleStyle || opacity <= 0.05) displayedPixels.fill(null);
   const mean=total/Math.max(1,count);
-  return {ok:true,variance:totalSq/Math.max(1,count)-mean*mean,visible,displayed,pixels};
+  return {ok:true,variance:totalSq/Math.max(1,count)-mean*mean,pixels,displayedPixels,columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 
@@ -208,8 +311,67 @@ def _changed_fraction(before: dict, after: dict) -> float:
         return 0.0
     if len(before["pixels"]) != len(after["pixels"]):
         return 0.0
-    pairs = list(zip(before["pixels"], after["pixels"]))
-    content = [i for i, (a, b) in enumerate(pairs) if a > 35 or b > 35]
-    changed = sum(abs(pairs[i][0] - pairs[i][1]) > 12 for i in content)
-    return changed / max(1, len(content))
+    mask = _foreground_mask(before) | _foreground_mask(after)
+    changed = sum(_color_distance(before["pixels"][i], after["pixels"][i]) > 20 for i in mask)
+    return changed / max(1, len(mask))
 
+
+def _input_response_fraction(before: dict, after: dict, control_before: dict, control_after: dict) -> float:
+    samples = (before, after, control_before, control_after)
+    if any(not sample or not sample.get("ok") for sample in samples):
+        return 0.0
+    if any(len(sample["pixels"]) != len(before["pixels"]) for sample in samples):
+        return 0.0
+    mask = set().union(*(_foreground_mask(sample) for sample in samples))
+    changed = 0
+    for i in mask:
+        input_delta = [after["pixels"][i][c] - before["pixels"][i][c] for c in range(3)]
+        control_delta = [control_after["pixels"][i][c] - control_before["pixels"][i][c] for c in range(3)]
+        if _color_distance(input_delta, control_delta) > 24:
+            changed += 1
+    return changed / max(1, len(mask))
+
+
+def _foreground_mask(sample: dict) -> set[int]:
+    pixels = sample["pixels"]
+    columns, rows = sample["columns"], sample["rows"]
+    foreground = set()
+    for index, color in enumerate(pixels):
+        x, y = index % columns, index // columns
+        neighbors = []
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                nx, ny = x + dx, y + dy
+                if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
+                    neighbors.append(pixels[ny * columns + nx])
+        if neighbors and max(_color_distance(color, neighbor) for neighbor in neighbors) >= 22:
+            foreground.add(index)
+    return foreground
+
+
+def _color_distance(left, right) -> float:
+    return sum((a - b) ** 2 for a, b in zip(left, right)) ** 0.5
+
+
+def _displayed_content(sample: dict) -> int:
+    mask = _foreground_mask(sample)
+    displayed = sample["displayedPixels"]
+    visible = 0
+    for i in mask:
+        shown = displayed[i]
+        if shown is None:
+            continue
+        contrast = max(_color_distance(sample["pixels"][i], sample["pixels"][n]) for n in _neighbors(i, sample))
+        if _color_distance(sample["pixels"][i], shown) < max(10, contrast * 0.85):
+            visible += 1
+    return visible
+
+
+def _neighbors(index: int, sample: dict):
+    columns, rows = sample["columns"], sample["rows"]
+    x, y = index % columns, index // columns
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            nx, ny = x + dx, y + dy
+            if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
+                yield ny * columns + nx

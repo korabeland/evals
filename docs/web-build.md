@@ -8,11 +8,9 @@ network resources or vendored libraries.
 
 The graders open each page in headless Chromium. They check that the page
 loads, the canvas has visible pixel variation, browser errors are absent, and
-no HTTP(S) request leaves localhost. The last two tasks also require a
-scripted mouse drag to change the rendered pixels. Each grader has a
-45-second timeout. WebSocket requests are not checked: Playwright's context
-WebSocket route hangs on the controlled remote-request fixture, so only HTTP
-remote requests are blocked and recorded.
+no HTTP(S) or WebSocket request leaves localhost. The animated orbit task
+requires observable animation, and the last two tasks require a scripted
+mouse drag to change the rendered pixels. Each grader has a 45-second timeout.
 
 Install the optional pinned browser dependency and its Chromium build once:
 

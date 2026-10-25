@@ -32,6 +32,7 @@ def test_pack_is_discovered_with_four_tasks():
     [
         ("good_static", "t1_canvas_card"),
         ("good_interactive", "t3_mouse_orbit"),
+        ("good_interactive", "t2_animated_orbit"),
     ],
 )
 def test_known_good_pages_pass(tmp_path, fixture, task_dir):
@@ -51,9 +52,12 @@ def test_known_good_pages_pass(tmp_path, fixture, task_dir):
     ("fixture", "task_dir", "detail"),
     [
         ("broken_blank", "t1_canvas_card", "blank_canvas"),
+        ("broken_invisible", "t1_canvas_card", "blank_canvas"),
         ("broken_no_input", "t3_mouse_orbit", "no_input_response"),
         ("broken_console_error", "t1_canvas_card", "console.error"),
         ("broken_remote", "t1_canvas_card", "remote_request"),
+        ("broken_remote_websocket", "t1_canvas_card", "remote_websocket"),
+        ("good_static", "t2_animated_orbit", "animation_not_observed"),
     ],
 )
 def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
@@ -67,3 +71,5 @@ def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
     assert detail in grader_output["details"]
     if fixture == "broken_remote":
         assert grader_output["remote_requests"] == ["https://example.com/data.json"]
+    if fixture == "broken_remote_websocket":
+        assert grader_output["remote_websockets"] == ["wss://example.com/socket"]

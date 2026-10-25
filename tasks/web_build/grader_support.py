@@ -398,16 +398,16 @@ def _sample(page, sample_page):
         document = session.send("DOM.getDocument")
         node = session.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": "canvas"})
         if not node.get("nodeId"):
-            return {"ok": False, "pixels": []}
+            return {"ok": False}
         try:
             model = session.send("DOM.getBoxModel", {"nodeId": node["nodeId"]}).get("model", {})
         except PlaywrightError:
-            return {"ok": False, "pixels": []}
+            return {"ok": False}
     finally:
         session.detach()
     quad = model.get("content", [])
     if len(quad) != 8:
-        return {"ok": False, "pixels": []}
+        return {"ok": False}
     sample = page.evaluate(_BITMAP_SAMPLE, quad)
     if not sample or not sample.get("ok"):
         return sample
@@ -417,6 +417,13 @@ def _sample(page, sample_page):
       if (!canvas || !canvas.parentNode) return null;
       const parent = canvas.parentNode;
       const blank = canvas.cloneNode(false);
+      const presentation = getComputedStyle(canvas);
+      for (let i=0; i<presentation.length; i++) {
+        const property = presentation.item(i);
+        blank.style.setProperty(property, presentation.getPropertyValue(property), 'important');
+      }
+      blank.style.setProperty('animation', 'none', 'important');
+      blank.style.setProperty('transition', 'none', 'important');
       parent.replaceChild(blank, canvas);
       for (const animation of document.getAnimations()) {
         animation.pause();
@@ -457,7 +464,7 @@ _SYNC_ANIMATIONS = """time => {
 
 _BITMAP_SAMPLE = """quad => {
   const canvas = document.querySelector('canvas');
-  if (!canvas || !canvas.width || !canvas.height) return {ok:false,pixels:[]};
+  if (!canvas || !canvas.width || !canvas.height) return {ok:false};
   const corners = [[0,0],[1,0],[1,1],[0,1]];
   const equations = [];
   for (let i=0; i<4; i++) {
@@ -470,7 +477,7 @@ _BITMAP_SAMPLE = """quad => {
     for (let row=column+1; row<8; row++) if (Math.abs(equations[row][column])>Math.abs(equations[pivot][column])) pivot=row;
     [equations[column],equations[pivot]]=[equations[pivot],equations[column]];
     const divisor=equations[column][column];
-    if (Math.abs(divisor)<1e-9) return {ok:false,pixels:[]};
+    if (Math.abs(divisor)<1e-9) return {ok:false};
     for (let j=column; j<9; j++) equations[column][j]/=divisor;
     for (let row=0; row<8; row++) {
       if (row===column) continue;
@@ -484,17 +491,14 @@ _BITMAP_SAMPLE = """quad => {
     return [(a*u+b*v+c)/w,(d*u+e*v+f)/w];
   };
   let ctx;
-  try { ctx = canvas.getContext('2d', {willReadFrequently:true}); } catch (_) {}
-  if (!ctx) return {ok:false,pixels:[]};
-  const bitmap = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const pixels = [], positions = [];
+  try { ctx = canvas.getContext('2d'); } catch (_) {}
+  if (!ctx) return {ok:false};
+  const positions = [];
   const step = Math.max(1, Math.floor(Math.sqrt(canvas.width * canvas.height / 12000)));
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
-    const i=(y*canvas.width+x)*4;
-    pixels.push([bitmap.data[i],bitmap.data[i+1],bitmap.data[i+2],bitmap.data[i+3]]);
     positions.push(mapPoint((x+0.5)/canvas.width,(y+0.5)/canvas.height));
   }
-  return {ok:true,pixels,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
+  return {ok:true,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 
@@ -525,7 +529,7 @@ def _changed_fraction(before: dict, after: dict) -> float:
         return 0.0
     if _displayed_content(before) < 20 or _displayed_content(after) < 20:
         return 0.0
-    if len(before["pixels"]) != len(after["pixels"]):
+    if len(before["displayedPixels"]) != len(after["displayedPixels"]):
         return 0.0
     mask = _visible_foreground_mask(before) | _visible_foreground_mask(after)
     mask = {i for i in mask if before["displayedPixels"][i] is not None and after["displayedPixels"][i] is not None}
@@ -539,7 +543,7 @@ def _input_response_fraction(before: dict, after: dict, control_before: dict, co
         return 0.0
     if any(_displayed_content(sample) < 20 for sample in samples):
         return 0.0
-    if any(len(sample["pixels"]) != len(before["pixels"]) for sample in samples):
+    if any(len(sample["displayedPixels"]) != len(before["displayedPixels"]) for sample in samples):
         return 0.0
     mask = set().union(*(_visible_foreground_mask(sample) for sample in samples))
     mask = {i for i in mask if all(sample["displayedPixels"][i] is not None for sample in samples)}

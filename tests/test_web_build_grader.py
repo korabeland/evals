@@ -133,14 +133,19 @@ def test_css_background_does_not_count_as_canvas_drawing(tmp_path):
     workspace = tmp_path / "css-background-only"
     workspace.mkdir()
     (workspace / "index.html").write_text(
-        '<!doctype html><canvas width="800" height="600"></canvas>'
+        '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head>'
+        '<body><canvas width="800" height="600"></canvas>'
         '<script src="/app.js"></script>'
+        '</body></html>'
     )
     (workspace / "styles.css").write_text(
         "html,body{margin:0}canvas{display:block;width:800px;height:600px;"
         "background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 12px)}"
     )
-    (workspace / "app.js").write_text("")
+    (workspace / "app.js").write_text(
+        "document.querySelector('canvas').animate([{opacity:.35},{opacity:.85}],"
+        "{duration:1000,iterations:Infinity});"
+    )
 
     verdict = grade(load_task(PACK / "t1_canvas_card"), workspace)
 
@@ -151,11 +156,18 @@ def test_css_background_does_not_count_as_canvas_drawing(tmp_path):
 
 def test_canvas_inline_background_survives_repeated_samples(tmp_path):
     workspace = tmp_path / "inline-background"
-    shutil.copytree(FIXTURES / "good_animated", workspace)
-    page = (workspace / "index.html").read_text()
     (workspace / "index.html").write_text(
-        page.replace('<canvas width="800" height="600">',
-                     '<canvas style="background-color:black" width="800" height="600">')
+        '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head>'
+        '<body><canvas style="background-color:black" width="800" height="600"></canvas>'
+        '<script src="/app.js"></script></body></html>'
+    )
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0;background:white}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let t=0;"
+        "function draw(){ctx.clearRect(0,0,800,600);ctx.fillStyle='white';"
+        "ctx.fillRect(80+Math.sin(t)*40,180,260,240);t+=.08;requestAnimationFrame(draw)}draw();"
     )
 
     assert grade(load_task(PACK / "t2_animated_orbit"), workspace) == Verdict("pass", "")

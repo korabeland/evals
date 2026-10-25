@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -214,6 +213,3 @@ def _changed_fraction(before: dict, after: dict) -> float:
     changed = sum(abs(pairs[i][0] - pairs[i][1]) > 12 for i in content)
     return changed / max(1, len(content))
 
-
-if __name__ == "__main__":
-    print(json.dumps(grade(sys.argv[1], require_input=sys.argv[2] == "1")))

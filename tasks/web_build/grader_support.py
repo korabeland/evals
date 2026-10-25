@@ -261,9 +261,6 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             if require_input:
                 context.add_init_script("""let seed=123456789; Math.random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}""")
             control_page = context.new_page() if require_input else None
-            if control_page:
-                control_page.clock.install(time=CLOCK_ORIGIN)
-                control_page.clock.pause_at(pause_time)
             workers_created = []
             page.on("worker", lambda _worker: workers_created.append(True))
             if control_page:
@@ -475,7 +472,7 @@ _SYNC_ANIMATIONS = """time => {
       }
       state = {time, currentTime, rate};
       states.set(animation, state);
-    } else if (rate !== state.rate) {
+    } else if (rate !== state.rate || currentTime !== state.currentTime || animation.playState === 'running') {
       state = {time, currentTime: currentTime ?? state.currentTime, rate};
       states.set(animation, state);
     } else {
@@ -629,7 +626,8 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
         shown_neighbors.extend(contrast_extremes)
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
-        if shown_contrast >= 8 and any(contributes[n] for n in (i, *neighbors)):
+        local_variation = any(displayed[n] != shown for n in neighbors if displayed[n] is not None)
+        if shown_contrast >= 8 and local_variation and any(contributes[n] for n in (i, *neighbors)):
             visible.add(i)
     return visible
 

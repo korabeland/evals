@@ -259,6 +259,8 @@ def _advance_clock(page, duration: int, errors: list[str]):
 
 
 def _sample(page, sample_page):
+    animation_time = page.evaluate("() => Date.now() - Date.parse('2020-01-01T00:00:00Z')")
+    page.evaluate(_SYNC_CSS_ANIMATIONS, animation_time)
     sample = page.evaluate(_BITMAP_SAMPLE)
     if not sample or not sample.get("ok"):
         return sample
@@ -275,6 +277,16 @@ def _sample(page, sample_page):
     return sample
 
 
+_SYNC_CSS_ANIMATIONS = """time => {
+  for (const animation of document.getAnimations()) {
+    if (animation instanceof CSSAnimation || animation instanceof CSSTransition) {
+      animation.pause();
+      animation.currentTime = time;
+    }
+  }
+}"""
+
+
 _BITMAP_SAMPLE = """() => {
   const canvas = document.querySelector('canvas');
   if (!canvas || !canvas.width || !canvas.height) return {ok:false,pixels:[]};
@@ -284,10 +296,12 @@ _BITMAP_SAMPLE = """() => {
   const borderTop = parseFloat(style.borderTopWidth), borderBottom = parseFloat(style.borderBottomWidth);
   const paddingLeft = parseFloat(style.paddingLeft), paddingRight = parseFloat(style.paddingRight);
   const paddingTop = parseFloat(style.paddingTop), paddingBottom = parseFloat(style.paddingBottom);
-  const contentLeft = rect.left + borderLeft + paddingLeft;
-  const contentTop = rect.top + borderTop + paddingTop;
-  const contentWidth = rect.width - borderLeft - borderRight - paddingLeft - paddingRight;
-  const contentHeight = rect.height - borderTop - borderBottom - paddingTop - paddingBottom;
+  const scaleX = rect.width / (canvas.offsetWidth || rect.width || 1);
+  const scaleY = rect.height / (canvas.offsetHeight || rect.height || 1);
+  const contentLeft = rect.left + (borderLeft + paddingLeft) * scaleX;
+  const contentTop = rect.top + (borderTop + paddingTop) * scaleY;
+  const contentWidth = rect.width - (borderLeft + borderRight + paddingLeft + paddingRight) * scaleX;
+  const contentHeight = rect.height - (borderTop + borderBottom + paddingTop + paddingBottom) * scaleY;
   let ctx;
   try { ctx = canvas.getContext('2d', {willReadFrequently:true}); } catch (_) {}
   if (!ctx) return {ok:false,pixels:[]};
@@ -390,14 +404,31 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
         if shown is None:
             continue
         neighbors = list(_neighbors(i, sample))
-        contrast = max(_color_distance(sample["pixels"][i], sample["pixels"][n]) for n in neighbors)
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
-        alpha = sample["pixels"][i][3] if len(sample["pixels"][i]) > 3 else 255
-        similar = alpha < 250 or _color_distance(sample["pixels"][i][:3], shown) < max(10, contrast * 0.85)
-        if similar and shown_contrast >= max(8, contrast * 0.15):
+        if _composited_pixel_matches(sample, i, shown, neighbors) and shown_contrast >= 8:
             visible.add(i)
     return visible
+
+
+def _composited_pixel_matches(sample: dict, index: int, shown, neighbors) -> bool:
+    rgba = sample["pixels"][index]
+    alpha = rgba[3] / 255 if len(rgba) > 3 else 1
+    if alpha >= 0.98:
+        return _color_distance(rgba[:3], shown) < 24
+    displayed = sample["displayedPixels"]
+    backgrounds = [
+        displayed[neighbor]
+        for neighbor in neighbors
+        if len(sample["pixels"][neighbor]) > 3
+        and sample["pixels"][neighbor][3] <= 16
+        and displayed[neighbor] is not None
+    ]
+    if not backgrounds:
+        return True
+    background = [sum(color[channel] for color in backgrounds) / len(backgrounds) for channel in range(3)]
+    composited = [rgba[channel] * alpha + background[channel] * (1 - alpha) for channel in range(3)]
+    return _color_distance(composited, shown) < 24
 
 
 def _neighbors(index: int, sample: dict):

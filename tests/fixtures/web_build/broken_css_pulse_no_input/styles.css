@@ -1,0 +1,1 @@
+html,body{margin:0;background:#101725}canvas{display:block;width:800px;height:600px;animation:pulse 80ms steps(1,end) infinite}@keyframes pulse{0%,100%{opacity:.7}50%{opacity:1}}

@@ -1,11 +1,11 @@
 """End-to-end checks for the deterministic headless browser grader."""
 
 import json
-import os
-import signal
 import shutil
 import subprocess
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -130,42 +130,82 @@ def test_canvas_visibility_uses_content_geometry_and_displayed_contrast(tmp_path
 def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkeypatch):
     workspace = tmp_path / "spinning"
     workspace.mkdir()
+    timeout_s = 8
+    script_started = threading.Event()
+
+    class StartedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            script_started.set()
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
+        def log_message(self, _format, *_args):
+            pass
+
+    marker_server = ThreadingHTTPServer(("127.0.0.1", 0), StartedHandler)
+    marker_server.daemon_threads = True
+    marker_thread = threading.Thread(target=marker_server.serve_forever, daemon=True)
+    marker_thread.start()
+    marker_url = f"http://127.0.0.1:{marker_server.server_port}/started"
     (workspace / "index.html").write_text(
         '<!doctype html><canvas></canvas><script src="/app.js"></script>'
     )
     (workspace / "styles.css").write_text("canvas { width: 100px; height: 100px; }")
-    (workspace / "app.js").write_text("while (true) {}")
+    (workspace / "app.js").write_text(
+        f"const marker=new XMLHttpRequest();marker.open('GET','{marker_url}',false);"
+        "marker.send();while(true){}"
+    )
 
-    process_groups = []
+    worker_pids = []
     original_popen = subprocess.Popen
 
-    def capture_worker(*args, **kwargs):
+    def capture_grader(*args, **kwargs):
         command = args[0]
         if "--worker" in command:
             process = original_popen(*args, **kwargs)
-            process_groups.append(process.pid)
+            worker_pids.append(process.pid)
             return process
         return original_popen(*args, **kwargs)
 
+    outcome = {}
+
+    def run_grade():
+        outcome["result"] = grader_support.grade(
+            workspace,
+            require_input=False,
+            timeout_s=timeout_s,
+        )
+
     started = time.monotonic()
-    with monkeypatch.context() as patcher:
-        patcher.setattr(grader_support.subprocess, "Popen", capture_worker)
-        result = grader_support.grade(workspace, require_input=False, timeout_s=4)
-    elapsed = time.monotonic() - started
+    grade_thread = threading.Thread(target=run_grade)
+    try:
+        with monkeypatch.context() as patcher:
+            patcher.setattr(grader_support.subprocess, "Popen", capture_grader)
+            grade_thread.start()
+            assert script_started.wait(timeout_s - 2), "the page script did not start before timeout"
+            assert len(worker_pids) == 1
+            descendants = grader_support._process_descendants(worker_pids[0])
+            commands = [process["command"].lower() for process in descendants]
+            assert any("run-driver" in command for command in commands)
+            assert any("chrom" in command for command in commands)
+            assert any(process["pgid"] != worker_pids[0] for process in descendants)
+            grade_thread.join(timeout_s + 2)
+        assert not grade_thread.is_alive()
+        elapsed = time.monotonic() - started
 
-    assert result["status"] == "fail"
-    assert result["failure_reason"] == "grader_timeout"
-    assert result["details"] == ["grader_timeout"]
-    assert len(process_groups) == 1
-    assert elapsed < 5.5
+        result = outcome["result"]
+        assert result["status"] == "fail"
+        assert result["failure_reason"] == "grader_timeout"
+        assert result["details"] == ["grader_timeout"]
+        assert elapsed < timeout_s + 2
 
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
-        try:
-            os.killpg(process_groups[0], 0)
-        except ProcessLookupError:
-            break
-        time.sleep(0.05)
-    else:
-        os.killpg(process_groups[0], signal.SIGKILL)
-        pytest.fail("grader process group survived its timeout")
+        exited_pids = {process["pid"] for process in grader_support._process_snapshot()}
+        assert worker_pids[0] not in exited_pids
+        assert not ({process["pid"] for process in descendants} & exited_pids)
+    finally:
+        marker_server.shutdown()
+        marker_server.server_close()
+        marker_thread.join(timeout=2)
+        if grade_thread.is_alive():
+            grade_thread.join(timeout_s + 2)

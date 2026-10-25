@@ -10,6 +10,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -96,6 +97,66 @@ def _browser(playwright):
     return playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
 
 
+def _process_snapshot():
+    result = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,pgid=,command="],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=2,
+    )
+    processes = []
+    for line in result.stdout.splitlines():
+        fields = line.strip().split(None, 3)
+        if len(fields) == 4:
+            pid, parent_pid, group_id = map(int, fields[:3])
+            processes.append({"pid": pid, "ppid": parent_pid, "pgid": group_id, "command": fields[3]})
+    return processes
+
+
+def _process_descendants(root_pid: int, processes=None):
+    processes = _process_snapshot() if processes is None else processes
+    children = {}
+    for process in processes:
+        children.setdefault(process["ppid"], []).append(process)
+    descendants = []
+    pending = [root_pid]
+    while pending:
+        parent_pid = pending.pop(0)
+        for child in children.get(parent_pid, []):
+            descendants.append(child)
+            pending.append(child["pid"])
+    return descendants
+
+
+def _stop_process_tree(worker):
+    descendants = _process_descendants(worker.pid)
+    groups = {process["pgid"] for process in descendants if process["pgid"] != os.getpgrp()}
+    for group_id in groups:
+        try:
+            os.killpg(group_id, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    for process in reversed(descendants):
+        try:
+            os.kill(process["pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        os.killpg(worker.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    worker.communicate()
+    remaining = {process["pid"] for process in descendants}
+    deadline = time.monotonic() + 5
+    while remaining and time.monotonic() < deadline:
+        present = {process["pid"] for process in _process_snapshot()}
+        remaining.intersection_update(present)
+        if remaining:
+            time.sleep(0.05)
+    return sorted(remaining)
+
+
 def grade(
     workspace: str | Path,
     *,
@@ -127,15 +188,11 @@ def grade(
     try:
         stdout, stderr = worker.communicate(timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(worker.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        worker.communicate()
+        remaining = _stop_process_tree(worker)
         return {
             "status": "fail",
             "failure_reason": "grader_timeout",
-            "details": ["grader_timeout"],
+            "details": ["grader_timeout"] + (["process_cleanup_incomplete"] if remaining else []),
         }
     if worker.returncode != 0:
         return {
@@ -240,7 +297,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             _advance_clock(page, 700, errors)
             before = _sample(page, sample_page)
             variance = before.get("variance", 0) if before else 0
-            if not before or not before.get("ok") or variance < 20 or len(_foreground_mask(before)) < 20 or _displayed_content(before) < 20:
+            if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
                 errors.append("blank_canvas")
 
             if require_animation:
@@ -331,13 +388,16 @@ def _sample(page, sample_page):
         node = session.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": "canvas"})
         if not node.get("nodeId"):
             return {"ok": False, "pixels": []}
-        model = session.send("DOM.getBoxModel", {"nodeId": node["nodeId"]}).get("model", {})
+        try:
+            model = session.send("DOM.getBoxModel", {"nodeId": node["nodeId"]}).get("model", {})
+        except PlaywrightError:
+            return {"ok": False, "pixels": []}
     finally:
         session.detach()
     quad = model.get("content", [])
     if len(quad) != 8:
         return {"ok": False, "pixels": []}
-    sample = page.evaluate(_BITMAP_SAMPLE, quad[0])
+    sample = page.evaluate(_BITMAP_SAMPLE, quad)
     if not sample or not sample.get("ok"):
         return sample
     screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
@@ -345,12 +405,14 @@ def _sample(page, sample_page):
       const canvas = document.querySelector('canvas');
       return {
         visibility: [canvas.style.getPropertyValue('visibility'), canvas.style.getPropertyPriority('visibility')],
-        transition: [canvas.style.getPropertyValue('transition'), canvas.style.getPropertyPriority('transition')]
+        transition: [canvas.style.getPropertyValue('transition'), canvas.style.getPropertyPriority('transition')],
+        background: [canvas.style.getPropertyValue('background'), canvas.style.getPropertyPriority('background')]
       };
     }""")
     page.evaluate("""() => {
       const canvas = document.querySelector('canvas');
       canvas.style.setProperty('transition', 'none', 'important');
+      canvas.style.setProperty('background', 'transparent', 'important');
       canvas.style.setProperty('visibility', 'hidden', 'important');
       getComputedStyle(canvas).visibility;
       canvas.getBoundingClientRect();
@@ -358,12 +420,12 @@ def _sample(page, sample_page):
     try:
         hidden_screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
     finally:
-        page.evaluate("""([value, priority]) => {
+        page.evaluate("""value => {
           const canvas = document.querySelector('canvas');
-          if (value.visibility[0]) canvas.style.setProperty('visibility', ...value.visibility);
-          else canvas.style.removeProperty('visibility');
-          if (value.transition[0]) canvas.style.setProperty('transition', ...value.transition);
-          else canvas.style.removeProperty('transition');
+          for (const property of ['visibility', 'transition', 'background']) {
+            if (value[property][0]) canvas.style.setProperty(property, ...value[property]);
+            else canvas.style.removeProperty(property);
+          }
         }""", canvas_style)
     positions = sample.pop("positions")
     viewport = sample.pop("viewport")

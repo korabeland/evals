@@ -162,7 +162,7 @@ def test_paused_invisible_animation_does_not_count_as_canvas_drawing(tmp_path):
     )
     (workspace / "app.js").write_text(
         "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
-        "ctx.fillStyle='white';ctx.fillRect(0,0,800,600);"
+        "ctx.fillStyle='white';ctx.fillRect(250,200,300,200);"
         "const animation=canvas.animate([{opacity:0},{opacity:1}],{duration:500,fill:'forwards'});"
         "animation.pause();animation.currentTime=0;"
     )
@@ -180,11 +180,31 @@ def test_smooth_canvas_gradient_counts_as_visible_content(tmp_path):
     (workspace / "app.js").write_text(
         "const ctx=document.querySelector('canvas').getContext('2d');"
         "const gradient=ctx.createLinearGradient(0,0,800,0);"
-        "gradient.addColorStop(0,'black');gradient.addColorStop(1,'white');"
+        "gradient.addColorStop(0,'black');gradient.addColorStop(1,'#646464');"
         "ctx.fillStyle=gradient;ctx.fillRect(0,0,800,600);"
     )
 
     assert grade(load_task(PACK / "t1_canvas_card"), workspace) == Verdict("pass", "")
+
+
+def test_unhandled_waapi_pulse_does_not_count_as_mouse_response(tmp_path):
+    workspace = tmp_path / "waapi-pulse"
+    workspace.mkdir()
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><body><canvas width="800" height="600"></canvas>'
+        '<script src="/app.js"></script></body></html>'
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
+        "ctx.fillStyle='white';ctx.fillRect(250,200,300,200);"
+        "canvas.animate([{opacity:.7},{opacity:1}],{duration:640,iterations:Infinity});"
+    )
+
+    verdict = grade(load_task(PACK / "t3_mouse_orbit"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert "no_input_response" in grader_output["details"]
 
 
 def test_canvas_inline_background_survives_repeated_samples(tmp_path):

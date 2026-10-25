@@ -261,6 +261,9 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             if require_input:
                 context.add_init_script("""let seed=123456789; Math.random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}""")
             control_page = context.new_page() if require_input else None
+            if control_page:
+                control_page.clock.install(time=CLOCK_ORIGIN)
+                control_page.clock.pause_at(pause_time)
             workers_created = []
             page.on("worker", lambda _worker: workers_created.append(True))
             if control_page:
@@ -325,7 +328,9 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                 except PlaywrightError:
                     box = None
                 if box:
-                    control_before = _sample(control_page, sample_page)
+                    control_before = _sample(
+                        control_page, sample_page, before.get("animationStates", []) if before else []
+                    )
                     x = box["x"] + box["width"] / 2
                     y = box["y"] + box["height"] / 2
                     page.mouse.move(x, y)
@@ -335,7 +340,9 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                     page.mouse.up()
                     _advance_clock(page, 160, errors)
                     after = _sample(page, sample_page)
-                    control_after = _sample(control_page, sample_page)
+                    control_after = _sample(
+                        control_page, sample_page, after.get("animationStates", []) if after else []
+                    )
                     input_changed = _input_response_fraction(before, after, control_before, control_after)
                     if input_changed < 0.05:
                         errors.append("no_input_response")
@@ -389,9 +396,11 @@ def _advance_clock(page, duration: int, errors: list[str]):
             errors.append("page.exception")
 
 
-def _sample(page, sample_page):
+def _sample(page, sample_page, reference_animations=None):
     animation_time = page.evaluate("origin => Date.now() - Date.parse(origin)", CLOCK_ORIGIN)
-    page.evaluate(_SYNC_ANIMATIONS, animation_time)
+    animation_sync = _SYNC_ANIMATIONS if reference_animations is None else _ALIGN_ANIMATIONS
+    animation_sync_state = animation_time if reference_animations is None else reference_animations
+    animation_states = page.evaluate(animation_sync, animation_sync_state)
     session = page.context.new_cdp_session(page)
     try:
         session.send("DOM.enable")
@@ -432,7 +441,7 @@ def _sample(page, sample_page):
     finally:
         page.evaluate("state => state.parent.replaceChild(state.canvas, state.blank)", blank_canvas)
         blank_canvas.dispose()
-        page.evaluate(_SYNC_ANIMATIONS, animation_time)
+        page.evaluate(animation_sync, animation_sync_state)
     positions = sample.pop("positions")
     viewport = sample.pop("viewport")
     rendered = sample_page.evaluate(
@@ -440,6 +449,7 @@ def _sample(page, sample_page):
         {"screenshot": screenshot, "baselineScreenshot": baseline_screenshot, "positions": positions, "viewport": viewport},
     )
     sample["displayedPixels"] = rendered["displayedPixels"]
+    sample["animationStates"] = animation_states
     sample["canvasContribution"] = [
         shown is not None and baseline is not None and shown != baseline
         for shown, baseline in zip(rendered["displayedPixels"], rendered["baselinePixels"])
@@ -453,12 +463,16 @@ def _sample(page, sample_page):
 _SYNC_ANIMATIONS = """time => {
   const key = Symbol.for('web-build-grader.animationStates');
   const states = window[key] || (window[key] = new WeakMap());
+  const snapshot = [];
   for (const animation of document.getAnimations()) {
     const currentTime = animation.currentTime;
     const rate = animation.playbackRate;
     let state = states.get(animation);
     if (!state) {
-      if (animation.playState !== 'running' || currentTime === null) continue;
+      if (animation.playState !== 'running' || currentTime === null) {
+        snapshot.push({currentTime, playbackRate: rate});
+        continue;
+      }
       state = {time, currentTime, rate};
       states.set(animation, state);
     } else if (rate !== state.rate) {
@@ -467,6 +481,22 @@ _SYNC_ANIMATIONS = """time => {
     } else {
       state.currentTime += (time - state.time) * rate;
       state.time = time;
+    }
+    animation.pause();
+    animation.currentTime = state.currentTime;
+    snapshot.push({currentTime: state.currentTime, playbackRate: rate});
+  }
+  return snapshot;
+}"""
+
+_ALIGN_ANIMATIONS = """reference => {
+  const animations = document.getAnimations();
+  for (let i=0; i<animations.length; i++) {
+    const animation = animations[i];
+    const state = reference[i];
+    if (!state || state.currentTime === null) {
+      if (animation.playState === 'running') animation.pause();
+      continue;
     }
     animation.pause();
     animation.currentTime = state.currentTime;
@@ -580,23 +610,35 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
     displayed = sample["displayedPixels"]
     visible = set()
     contributes = sample["canvasContribution"]
+    contributing_colors = [
+        color for color, contributed in zip(displayed, contributes)
+        if contributed and color is not None
+    ]
+    contrast_extremes = [
+        extreme
+        for channel in range(3)
+        for extreme in (
+            min(contributing_colors, key=lambda color: color[channel]),
+            max(contributing_colors, key=lambda color: color[channel]),
+        )
+    ] if contributing_colors else []
     for i, shown in enumerate(displayed):
         if shown is None:
             continue
         neighbors = list(_neighbors(i, sample))
-        contrast_neighbors = list(_neighbors(i, sample, radius=5))
-        shown_neighbors = [displayed[n] for n in contrast_neighbors if displayed[n] is not None]
+        shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
+        shown_neighbors.extend(contrast_extremes)
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
         if shown_contrast >= 8 and any(contributes[n] for n in (i, *neighbors)):
             visible.add(i)
     return visible
 
 
-def _neighbors(index: int, sample: dict, radius: int = 1):
+def _neighbors(index: int, sample: dict):
     columns, rows = sample["columns"], sample["rows"]
     x, y = index % columns, index // columns
-    for dy in range(-radius, radius + 1):
-        for dx in range(-radius, radius + 1):
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
             nx, ny = x + dx, y + dy
             if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
                 yield ny * columns + nx

@@ -1,6 +1,8 @@
 """End-to-end checks for the deterministic headless browser grader."""
 
 import json
+import os
+import signal
 import shutil
 import subprocess
 import threading
@@ -127,6 +129,38 @@ def test_canvas_visibility_uses_content_geometry_and_displayed_contrast(tmp_path
     assert grade(load_task(PACK / "t1_canvas_card"), low_contrast) == Verdict("pass", "")
 
 
+def test_css_background_does_not_count_as_canvas_drawing(tmp_path):
+    workspace = tmp_path / "css-background-only"
+    workspace.mkdir()
+    (workspace / "index.html").write_text(
+        '<!doctype html><canvas width="800" height="600"></canvas>'
+        '<script src="/app.js"></script>'
+    )
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px;"
+        "background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 12px)}"
+    )
+    (workspace / "app.js").write_text("")
+
+    verdict = grade(load_task(PACK / "t1_canvas_card"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert "blank_canvas" in grader_output["details"]
+
+
+def test_canvas_inline_background_survives_repeated_samples(tmp_path):
+    workspace = tmp_path / "inline-background"
+    shutil.copytree(FIXTURES / "good_animated", workspace)
+    page = (workspace / "index.html").read_text()
+    (workspace / "index.html").write_text(
+        page.replace('<canvas width="800" height="600">',
+                     '<canvas style="background-color:black" width="800" height="600">')
+    )
+
+    assert grade(load_task(PACK / "t2_animated_orbit"), workspace) == Verdict("pass", "")
+
+
 def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkeypatch):
     workspace = tmp_path / "spinning"
     workspace.mkdir()
@@ -157,14 +191,15 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
         "marker.send();while(true){}"
     )
 
-    worker_pids = []
+    grader_processes = []
+    observed_descendants = []
     original_popen = subprocess.Popen
 
     def capture_grader(*args, **kwargs):
         command = args[0]
         if "--worker" in command:
             process = original_popen(*args, **kwargs)
-            worker_pids.append(process.pid)
+            grader_processes.append(process)
             return process
         return original_popen(*args, **kwargs)
 
@@ -184,12 +219,12 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
             patcher.setattr(grader_support.subprocess, "Popen", capture_grader)
             grade_thread.start()
             assert script_started.wait(timeout_s - 2), "the page script did not start before timeout"
-            assert len(worker_pids) == 1
-            descendants = grader_support._process_descendants(worker_pids[0])
-            commands = [process["command"].lower() for process in descendants]
+            assert len(grader_processes) == 1
+            observed_descendants = grader_support._process_descendants(grader_processes[0].pid)
+            commands = [process["command"].lower() for process in observed_descendants]
             assert any("run-driver" in command for command in commands)
             assert any("chrom" in command for command in commands)
-            assert any(process["pgid"] != worker_pids[0] for process in descendants)
+            assert any(process["pgid"] != grader_processes[0].pid for process in observed_descendants)
             grade_thread.join(timeout_s + 2)
         assert not grade_thread.is_alive()
         elapsed = time.monotonic() - started
@@ -201,11 +236,25 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
         assert elapsed < timeout_s + 2
 
         exited_pids = {process["pid"] for process in grader_support._process_snapshot()}
-        assert worker_pids[0] not in exited_pids
-        assert not ({process["pid"] for process in descendants} & exited_pids)
+        assert grader_processes[0].pid not in exited_pids
+        assert not ({process["pid"] for process in observed_descendants} & exited_pids)
     finally:
+        if grader_processes:
+            worker = grader_processes[0]
+            current_descendants = grader_support._process_descendants(worker.pid)
+            all_descendants = {
+                process["pid"]: process
+                for process in observed_descendants + current_descendants
+            }
+            grader_support._terminate_processes(list(all_descendants.values()))
+            try:
+                os.killpg(worker.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if grade_thread.is_alive():
+                grade_thread.join(timeout_s + 2)
+            worker.wait()
+            grader_support._wait_for_processes(all_descendants)
         marker_server.shutdown()
         marker_server.server_close()
         marker_thread.join(timeout=2)
-        if grade_thread.is_alive():
-            grade_thread.join(timeout_s + 2)

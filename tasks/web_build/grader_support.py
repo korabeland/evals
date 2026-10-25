@@ -91,6 +91,7 @@ class _BlockRemoteProxy:
 
 
 GRADER_TIMEOUT_SECONDS = 30
+CLOCK_ORIGIN = "2020-01-01T00:00:00Z"
 
 
 def _browser(playwright):
@@ -129,32 +130,42 @@ def _process_descendants(root_pid: int, processes=None):
     return descendants
 
 
-def _stop_process_tree(worker):
-    descendants = _process_descendants(worker.pid)
-    groups = {process["pgid"] for process in descendants if process["pgid"] != os.getpgrp()}
+def _terminate_processes(processes):
+    unique = {process["pid"]: process for process in processes}
+    groups = {process["pgid"] for process in unique.values() if process["pgid"] != os.getpgrp()}
     for group_id in groups:
         try:
             os.killpg(group_id, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    for process in reversed(descendants):
+    for process in reversed(list(unique.values())):
         try:
             os.kill(process["pid"], signal.SIGKILL)
         except ProcessLookupError:
             pass
-    try:
-        os.killpg(worker.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    worker.communicate()
-    remaining = {process["pid"] for process in descendants}
-    deadline = time.monotonic() + 5
+    return sorted(unique)
+
+
+def _wait_for_processes(process_ids, timeout=5):
+    remaining = set(process_ids)
+    deadline = time.monotonic() + timeout
     while remaining and time.monotonic() < deadline:
         present = {process["pid"] for process in _process_snapshot()}
         remaining.intersection_update(present)
         if remaining:
             time.sleep(0.05)
     return sorted(remaining)
+
+
+def _stop_process_tree(worker):
+    descendants = _process_descendants(worker.pid)
+    process_ids = _terminate_processes(descendants)
+    try:
+        os.killpg(worker.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    worker.communicate()
+    return _wait_for_processes(process_ids)
 
 
 def grade(
@@ -244,7 +255,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             context.set_default_navigation_timeout(7000)
             page = context.new_page()
             sample_page = context.new_page()
-            page.clock.install(time="2020-01-01T00:00:00")
+            page.clock.install(time=CLOCK_ORIGIN)
             pause_time = page.evaluate("() => new Date(Date.now() + 1000).toISOString()")
             page.clock.pause_at(pause_time)
             if require_input:
@@ -379,7 +390,7 @@ def _advance_clock(page, duration: int, errors: list[str]):
 
 
 def _sample(page, sample_page):
-    animation_time = page.evaluate("() => Date.now() - Date.parse('2020-01-01T00:00:00Z')")
+    animation_time = page.evaluate("origin => Date.now() - Date.parse(origin)", CLOCK_ORIGIN)
     page.evaluate(_SYNC_ANIMATIONS, animation_time)
     session = page.context.new_cdp_session(page)
     try:
@@ -401,42 +412,34 @@ def _sample(page, sample_page):
     if not sample or not sample.get("ok"):
         return sample
     screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
-    canvas_style = page.evaluate("""() => {
+    blank_canvas = page.evaluate_handle("""time => {
       const canvas = document.querySelector('canvas');
-      return {
-        visibility: [canvas.style.getPropertyValue('visibility'), canvas.style.getPropertyPriority('visibility')],
-        transition: [canvas.style.getPropertyValue('transition'), canvas.style.getPropertyPriority('transition')],
-        background: [canvas.style.getPropertyValue('background'), canvas.style.getPropertyPriority('background')]
-      };
-    }""")
-    page.evaluate("""() => {
-      const canvas = document.querySelector('canvas');
-      canvas.style.setProperty('transition', 'none', 'important');
-      canvas.style.setProperty('background', 'transparent', 'important');
-      canvas.style.setProperty('visibility', 'hidden', 'important');
-      getComputedStyle(canvas).visibility;
-      canvas.getBoundingClientRect();
-    }""")
+      if (!canvas || !canvas.parentNode) return null;
+      const parent = canvas.parentNode;
+      const blank = canvas.cloneNode(false);
+      parent.replaceChild(blank, canvas);
+      for (const animation of document.getAnimations()) {
+        animation.pause();
+        animation.currentTime = time;
+      }
+      return {canvas, blank, parent};
+    }""", animation_time)
     try:
-        hidden_screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
+        baseline_screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
     finally:
-        page.evaluate("""value => {
-          const canvas = document.querySelector('canvas');
-          for (const property of ['visibility', 'transition', 'background']) {
-            if (value[property][0]) canvas.style.setProperty(property, ...value[property]);
-            else canvas.style.removeProperty(property);
-          }
-        }""", canvas_style)
+        page.evaluate("state => state.parent.replaceChild(state.canvas, state.blank)", blank_canvas)
+        blank_canvas.dispose()
+        page.evaluate(_SYNC_ANIMATIONS, animation_time)
     positions = sample.pop("positions")
     viewport = sample.pop("viewport")
     rendered = sample_page.evaluate(
         _SCREEN_SAMPLE,
-        {"screenshot": screenshot, "hiddenScreenshot": hidden_screenshot, "positions": positions, "viewport": viewport},
+        {"screenshot": screenshot, "baselineScreenshot": baseline_screenshot, "positions": positions, "viewport": viewport},
     )
     sample["displayedPixels"] = rendered["displayedPixels"]
     sample["canvasContribution"] = [
-        shown is not None and hidden is not None and shown != hidden
-        for shown, hidden in zip(rendered["displayedPixels"], rendered["hiddenPixels"])
+        shown is not None and baseline is not None and shown != baseline
+        for shown, baseline in zip(rendered["displayedPixels"], rendered["baselinePixels"])
     ]
     channels = [channel for color in sample["displayedPixels"] if color is not None for channel in color]
     mean = sum(channels) / max(1, len(channels))
@@ -495,7 +498,7 @@ _BITMAP_SAMPLE = """quad => {
 }"""
 
 
-_SCREEN_SAMPLE = """async ({screenshot, hiddenScreenshot, positions, viewport}) => {
+_SCREEN_SAMPLE = """async ({screenshot, baselineScreenshot, positions, viewport}) => {
   const read = async encoded => {
     const image = new Image();
     image.src = `data:image/png;base64,${encoded}`;
@@ -513,7 +516,7 @@ _SCREEN_SAMPLE = """async ({screenshot, hiddenScreenshot, positions, viewport}) 
       return [data[i],data[i+1],data[i+2]];
     });
   };
-  return {displayedPixels: await read(screenshot), hiddenPixels: await read(hiddenScreenshot)};
+  return {displayedPixels: await read(screenshot), baselinePixels: await read(baselineScreenshot)};
 }"""
 
 

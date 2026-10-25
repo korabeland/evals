@@ -279,6 +279,15 @@ _BITMAP_SAMPLE = """() => {
   const canvas = document.querySelector('canvas');
   if (!canvas || !canvas.width || !canvas.height) return {ok:false,pixels:[]};
   const rect = canvas.getBoundingClientRect();
+  const style = getComputedStyle(canvas);
+  const borderLeft = parseFloat(style.borderLeftWidth), borderRight = parseFloat(style.borderRightWidth);
+  const borderTop = parseFloat(style.borderTopWidth), borderBottom = parseFloat(style.borderBottomWidth);
+  const paddingLeft = parseFloat(style.paddingLeft), paddingRight = parseFloat(style.paddingRight);
+  const paddingTop = parseFloat(style.paddingTop), paddingBottom = parseFloat(style.paddingBottom);
+  const contentLeft = rect.left + borderLeft + paddingLeft;
+  const contentTop = rect.top + borderTop + paddingTop;
+  const contentWidth = rect.width - borderLeft - borderRight - paddingLeft - paddingRight;
+  const contentHeight = rect.height - borderTop - borderBottom - paddingTop - paddingBottom;
   let ctx;
   try { ctx = canvas.getContext('2d', {willReadFrequently:true}); } catch (_) {}
   if (!ctx) return {ok:false,pixels:[]};
@@ -288,7 +297,7 @@ _BITMAP_SAMPLE = """() => {
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
     const i=(y*canvas.width+x)*4;
     pixels.push([bitmap.data[i],bitmap.data[i+1],bitmap.data[i+2],bitmap.data[i+3]]);
-    positions.push([rect.left+(x+0.5)*rect.width/canvas.width,rect.top+(y+0.5)*rect.height/canvas.height]);
+    positions.push([contentLeft+(x+0.5)*contentWidth/canvas.width,contentTop+(y+0.5)*contentHeight/canvas.height]);
   }
   return {ok:true,pixels,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""

@@ -1,0 +1,1 @@
+html,body{margin:0;background:#101725}.stage{width:800px;height:600px;perspective:1000px;perspective-origin:center center}canvas{display:block;width:800px;height:600px;scale:-1 1;transform:perspective(1000px) rotateY(30deg);transform-origin:center center}

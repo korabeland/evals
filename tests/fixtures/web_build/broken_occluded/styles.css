@@ -1,1 +1,1 @@
-html,body{margin:0;background:#101725}canvas{display:block;width:800px;height:600px}body::after{content:"";position:fixed;inset:0;background:#101725;pointer-events:none}
+html,body{margin:0;background:#101725}canvas{display:block;width:800px;height:600px}body::after{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg,#000 0 6px,#fff 6px 12px);pointer-events:none}

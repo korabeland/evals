@@ -1,0 +1,1 @@
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(250,200,300,200);canvas.animate([{opacity:.7},{opacity:1}],{duration:80,iterations:Infinity});

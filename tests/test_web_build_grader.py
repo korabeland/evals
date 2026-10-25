@@ -43,6 +43,7 @@ def test_pack_is_discovered_with_four_tasks():
         ("good_flipped_canvas", "t1_canvas_card"),
         ("good_css_background_alpha_canvas", "t1_canvas_card"),
         ("good_ancestor_transformed_canvas", "t1_canvas_card"),
+        ("good_perspective_individual_transform_canvas", "t1_canvas_card"),
     ],
 )
 def test_known_good_pages_pass(tmp_path, fixture, task_dir):
@@ -67,6 +68,7 @@ def test_known_good_pages_pass(tmp_path, fixture, task_dir):
         ("broken_no_input", "t3_mouse_orbit", "no_input_response"),
         ("broken_blink_no_input", "t3_mouse_orbit", "no_input_response"),
         ("broken_css_pulse_no_input", "t3_mouse_orbit", "no_input_response"),
+        ("broken_waapi_pulse_no_input", "t3_mouse_orbit", "no_input_response"),
         ("broken_input_callback_error", "t3_mouse_orbit", "page.exception"),
         ("broken_console_error", "t1_canvas_card", "console.error"),
         ("broken_remote", "t1_canvas_card", "remote_request"),

@@ -260,61 +260,89 @@ def _advance_clock(page, duration: int, errors: list[str]):
 
 def _sample(page, sample_page):
     animation_time = page.evaluate("() => Date.now() - Date.parse('2020-01-01T00:00:00Z')")
-    page.evaluate(_SYNC_CSS_ANIMATIONS, animation_time)
-    sample = page.evaluate(_BITMAP_SAMPLE)
+    page.evaluate(_SYNC_ANIMATIONS, animation_time)
+    session = page.context.new_cdp_session(page)
+    try:
+        session.send("DOM.enable")
+        document = session.send("DOM.getDocument")
+        node = session.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": "canvas"})
+        if not node.get("nodeId"):
+            return {"ok": False, "pixels": []}
+        quad = session.send("DOM.getContentQuads", {"nodeId": node["nodeId"]}).get("quads", [])
+    finally:
+        session.detach()
+    if not quad:
+        return {"ok": False, "pixels": []}
+    sample = page.evaluate(_BITMAP_SAMPLE, quad[0])
     if not sample or not sample.get("ok"):
         return sample
     screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
+    canvas_style = page.evaluate("""() => {
+      const canvas = document.querySelector('canvas');
+      return [canvas.style.getPropertyValue('visibility'), canvas.style.getPropertyPriority('visibility')];
+    }""")
+    page.evaluate("() => document.querySelector('canvas').style.setProperty('visibility', 'hidden', 'important')")
+    try:
+        hidden_screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
+    finally:
+        page.evaluate("""([value, priority]) => {
+          const canvas = document.querySelector('canvas');
+          if (value) canvas.style.setProperty('visibility', value, priority);
+          else canvas.style.removeProperty('visibility');
+        }""", canvas_style)
     positions = sample.pop("positions")
     viewport = sample.pop("viewport")
-    sample["displayedPixels"] = sample_page.evaluate(
+    rendered = sample_page.evaluate(
         _SCREEN_SAMPLE,
-        {"screenshot": screenshot, "positions": positions, "viewport": viewport},
+        {"screenshot": screenshot, "hiddenScreenshot": hidden_screenshot, "positions": positions, "viewport": viewport},
     )
+    sample["displayedPixels"] = rendered["displayedPixels"]
+    sample["canvasContribution"] = [
+        shown is not None and hidden is not None and shown != hidden
+        for shown, hidden in zip(rendered["displayedPixels"], rendered["hiddenPixels"])
+    ]
     channels = [channel for color in sample["displayedPixels"] if color is not None for channel in color]
     mean = sum(channels) / max(1, len(channels))
     sample["variance"] = sum((channel - mean) ** 2 for channel in channels) / max(1, len(channels))
     return sample
 
 
-_SYNC_CSS_ANIMATIONS = """time => {
+_SYNC_ANIMATIONS = """time => {
   for (const animation of document.getAnimations()) {
-    if (animation instanceof CSSAnimation || animation instanceof CSSTransition) {
-      animation.pause();
-      animation.currentTime = time;
-    }
+    animation.pause();
+    animation.currentTime = time;
   }
 }"""
 
 
-_BITMAP_SAMPLE = """() => {
+_BITMAP_SAMPLE = """quad => {
   const canvas = document.querySelector('canvas');
   if (!canvas || !canvas.width || !canvas.height) return {ok:false,pixels:[]};
-  const rect = canvas.getBoundingClientRect();
-  const style = getComputedStyle(canvas);
-  const borderLeft = parseFloat(style.borderLeftWidth), borderRight = parseFloat(style.borderRightWidth);
-  const borderTop = parseFloat(style.borderTopWidth), borderBottom = parseFloat(style.borderBottomWidth);
-  const paddingLeft = parseFloat(style.paddingLeft), paddingRight = parseFloat(style.paddingRight);
-  const paddingTop = parseFloat(style.paddingTop), paddingBottom = parseFloat(style.paddingBottom);
-  const borderWidth = canvas.offsetWidth || rect.width || 1;
-  const borderHeight = canvas.offsetHeight || rect.height || 1;
-  const contentWidth = borderWidth - borderLeft - borderRight - paddingLeft - paddingRight;
-  const contentHeight = borderHeight - borderTop - borderBottom - paddingTop - paddingBottom;
-  let matrix = new DOMMatrix();
-  for (let node = canvas; node && node.nodeType === 1; node = node.parentElement) {
-    const transform = getComputedStyle(node).transform;
-    if (transform !== 'none') matrix = new DOMMatrix(transform).multiply(matrix);
+  const corners = [[0,0],[1,0],[1,1],[0,1]];
+  const equations = [];
+  for (let i=0; i<4; i++) {
+    const [u,v] = corners[i], x = quad[i*2], y = quad[i*2+1];
+    equations.push([u,v,1,0,0,0,-x*u,-x*v,x]);
+    equations.push([0,0,0,u,v,1,-y*u,-y*v,y]);
   }
-  const transformPoint = (x, y) => {
-    const point = matrix.transformPoint(new DOMPoint(x,y));
-    const w = point.w || 1;
-    return [point.x/w, point.y/w];
+  for (let column=0; column<8; column++) {
+    let pivot=column;
+    for (let row=column+1; row<8; row++) if (Math.abs(equations[row][column])>Math.abs(equations[pivot][column])) pivot=row;
+    [equations[column],equations[pivot]]=[equations[pivot],equations[column]];
+    const divisor=equations[column][column];
+    if (Math.abs(divisor)<1e-9) return {ok:false,pixels:[]};
+    for (let j=column; j<9; j++) equations[column][j]/=divisor;
+    for (let row=0; row<8; row++) {
+      if (row===column) continue;
+      const factor=equations[row][column];
+      for (let j=column; j<9; j++) equations[row][j]-=factor*equations[column][j];
+    }
+  }
+  const [a,b,c,d,e,f,g,h]=equations.map(row=>row[8]);
+  const mapPoint=(u,v)=>{
+    const w=g*u+h*v+1;
+    return [(a*u+b*v+c)/w,(d*u+e*v+f)/w];
   };
-  const corners = [[0,0],[borderWidth,0],[0,borderHeight],[borderWidth,borderHeight]].map(([x,y]) => transformPoint(x,y));
-  const transformedLeft = Math.min(...corners.map(point => point[0]));
-  const transformedTop = Math.min(...corners.map(point => point[1]));
-  const layoutLeft = rect.left - transformedLeft;
-  const layoutTop = rect.top - transformedTop;
   let ctx;
   try { ctx = canvas.getContext('2d', {willReadFrequently:true}); } catch (_) {}
   if (!ctx) return {ok:false,pixels:[]};
@@ -324,31 +352,31 @@ _BITMAP_SAMPLE = """() => {
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
     const i=(y*canvas.width+x)*4;
     pixels.push([bitmap.data[i],bitmap.data[i+1],bitmap.data[i+2],bitmap.data[i+3]]);
-    const localX = borderLeft + paddingLeft + (x+0.5)*contentWidth/canvas.width;
-    const localY = borderTop + paddingTop + (y+0.5)*contentHeight/canvas.height;
-    const transformed = transformPoint(localX, localY);
-    positions.push([layoutLeft+transformed[0],layoutTop+transformed[1]]);
+    positions.push(mapPoint((x+0.5)/canvas.width,(y+0.5)/canvas.height));
   }
   return {ok:true,pixels,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 
-_SCREEN_SAMPLE = """async ({screenshot, positions, viewport}) => {
-  const image = new Image();
-  image.src = `data:image/png;base64,${screenshot}`;
-  await image.decode();
-  const rendered = document.createElement('canvas');
-  rendered.width = image.width; rendered.height = image.height;
-  const context = rendered.getContext('2d', {willReadFrequently:true});
-  context.drawImage(image, 0, 0);
-  const data = context.getImageData(0, 0, rendered.width, rendered.height).data;
-  const scaleX = image.width / viewport[0], scaleY = image.height / viewport[1];
-  return positions.map(([x,y]) => {
-    const sx=Math.floor(x*scaleX), sy=Math.floor(y*scaleY);
-    if (sx<0 || sy<0 || sx>=rendered.width || sy>=rendered.height) return null;
-    const i=(sy*rendered.width+sx)*4;
-    return [data[i],data[i+1],data[i+2]];
-  });
+_SCREEN_SAMPLE = """async ({screenshot, hiddenScreenshot, positions, viewport}) => {
+  const read = async encoded => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${encoded}`;
+    await image.decode();
+    const rendered = document.createElement('canvas');
+    rendered.width = image.width; rendered.height = image.height;
+    const context = rendered.getContext('2d', {willReadFrequently:true});
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(0, 0, rendered.width, rendered.height).data;
+    const scaleX = image.width / viewport[0], scaleY = image.height / viewport[1];
+    return positions.map(([x,y]) => {
+      const sx=Math.floor(x*scaleX), sy=Math.floor(y*scaleY);
+      if (sx<0 || sy<0 || sx>=rendered.width || sy>=rendered.height) return null;
+      const i=(sy*rendered.width+sx)*4;
+      return [data[i],data[i+1],data[i+2]];
+    });
+  };
+  return {displayedPixels: await read(screenshot), hiddenPixels: await read(hiddenScreenshot)};
 }"""
 
 
@@ -426,7 +454,8 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
         neighbors = list(_neighbors(i, sample))
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
-        if shown_contrast >= 8:
+        contributes = sample["canvasContribution"]
+        if shown_contrast >= 8 and any(contributes[n] for n in (i, *neighbors)):
             visible.add(i)
     return visible
 

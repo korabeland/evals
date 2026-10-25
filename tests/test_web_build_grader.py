@@ -34,6 +34,9 @@ def test_pack_is_discovered_with_four_tasks():
         ("good_interactive", "t3_mouse_orbit"),
         ("good_animated", "t2_animated_orbit"),
         ("good_sparse_interactive", "t4_ascii_pyramid"),
+        ("good_equal_brightness_colors", "t1_canvas_card"),
+        ("good_transparent_canvas", "t1_canvas_card"),
+        ("good_held_drag", "t3_mouse_orbit"),
     ],
 )
 def test_known_good_pages_pass(tmp_path, fixture, task_dir):

@@ -130,9 +130,6 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
             if require_input:
                 context.add_init_script("""let seed=123456789; Math.random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}""")
             control_page = context.new_page() if require_input else None
-            if control_page:
-                control_page.clock.install(time="2020-01-01T00:00:00")
-                control_page.clock.pause_at(pause_time)
             workers_created = []
             page.on("worker", lambda _worker: workers_created.append(True))
             if control_page:
@@ -177,7 +174,7 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
                     control_page.goto(url, wait_until="load", timeout=7000)
                 except PlaywrightError:
                     errors.append("page.load")
-            _advance_clock((page, control_page), 700, errors)
+            _advance_clock(page, 700, errors)
             before = _sample(page, sample_page)
             variance = before.get("variance", 0) if before else 0
             if not before or not before.get("ok") or variance < 20 or len(_foreground_mask(before)) < 20 or _displayed_content(before) < 20:
@@ -203,8 +200,9 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
                     page.mouse.move(x, y)
                     page.mouse.down()
                     page.mouse.move(x + box["width"] * 0.24, y + box["height"] * 0.15, steps=3)
+                    _advance_clock(page, 160, errors)
                     page.mouse.up()
-                    _advance_clock((page, control_page), 320, errors)
+                    _advance_clock(page, 160, errors)
                     after = _sample(page, sample_page)
                     control_after = _sample(control_page, sample_page)
                     input_changed = _input_response_fraction(before, after, control_before, control_after)
@@ -253,15 +251,11 @@ def grade(workspace: str | Path, *, require_input: bool, require_animation: bool
 
 
 def _advance_clock(page, duration: int, errors: list[str]):
-    pages = page if isinstance(page, tuple) else (page,)
-    for candidate in pages:
-        if candidate is None:
-            continue
-        try:
-            candidate.clock.run_for(duration)
-        except PlaywrightError:
-            if "page.exception" not in errors:
-                errors.append("page.exception")
+    try:
+        page.clock.run_for(duration)
+    except PlaywrightError:
+        if "page.exception" not in errors:
+            errors.append("page.exception")
 
 
 def _sample(page, sample_page):
@@ -269,11 +263,15 @@ def _sample(page, sample_page):
     if not sample or not sample.get("ok"):
         return sample
     screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
+    positions = sample.pop("positions")
+    viewport = sample.pop("viewport")
     sample["displayedPixels"] = sample_page.evaluate(
         _SCREEN_SAMPLE,
-        {"screenshot": screenshot, "positions": sample.pop("positions"), "viewport": sample["viewport"]},
+        {"screenshot": screenshot, "positions": positions, "viewport": viewport},
     )
-    sample.pop("viewport")
+    channels = [channel for color in sample["displayedPixels"] if color is not None for channel in color]
+    mean = sum(channels) / max(1, len(channels))
+    sample["variance"] = sum((channel - mean) ** 2 for channel in channels) / max(1, len(channels))
     return sample
 
 
@@ -286,18 +284,13 @@ _BITMAP_SAMPLE = """() => {
   if (!ctx) return {ok:false,pixels:[]};
   const bitmap = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const pixels = [], positions = [];
-  let total = 0, totalSq = 0, count = 0;
   const step = Math.max(1, Math.floor(Math.sqrt(canvas.width * canvas.height / 12000)));
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
     const i=(y*canvas.width+x)*4;
-    const rgb=[bitmap.data[i],bitmap.data[i+1],bitmap.data[i+2]];
-    const lum=(rgb[0]+rgb[1]+rgb[2])/3;
-    pixels.push(rgb);
+    pixels.push([bitmap.data[i],bitmap.data[i+1],bitmap.data[i+2],bitmap.data[i+3]]);
     positions.push([rect.left+(x+0.5)*rect.width/canvas.width,rect.top+(y+0.5)*rect.height/canvas.height]);
-    total+=lum; totalSq+=lum*lum; count++;
   }
-  const mean=total/Math.max(1,count);
-  return {ok:true,variance:totalSq/Math.max(1,count)-mean*mean,pixels,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
+  return {ok:true,pixels,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 
@@ -357,6 +350,8 @@ def _foreground_mask(sample: dict) -> set[int]:
     columns, rows = sample["columns"], sample["rows"]
     foreground = set()
     for index, color in enumerate(pixels):
+        if len(color) > 3 and color[3] <= 16:
+            continue
         x, y = index % columns, index // columns
         neighbors = []
         for dy in (-1, 0, 1):
@@ -389,10 +384,9 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
         contrast = max(_color_distance(sample["pixels"][i], sample["pixels"][n]) for n in neighbors)
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
-        if (
-            _color_distance(sample["pixels"][i], shown) < max(10, contrast * 0.85)
-            and shown_contrast >= max(8, contrast * 0.15)
-        ):
+        alpha = sample["pixels"][i][3] if len(sample["pixels"][i]) > 3 else 255
+        similar = alpha < 250 or _color_distance(sample["pixels"][i][:3], shown) < max(10, contrast * 0.85)
+        if similar and shown_contrast >= max(8, contrast * 0.15):
             visible.add(i)
     return visible
 

@@ -13,6 +13,7 @@ def command(prompt_text, model_entry, proxy_url):
     env = dict(os.environ)
     env["MSWEA_GLOBAL_CONFIG_DIR"] = str(ROOT / ".runtime" / "mini")
     env["MSWEA_SILENT_STARTUP"] = "1"
+    env["MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT"] = "1"
     env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     return [BINARY, str(ROOT / "harnesses" / "mini_entry.py"), model_entry.tag, proxy_url, prompt_text], env
 

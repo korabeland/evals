@@ -612,12 +612,17 @@ def test_no_usage_response_forwarded_and_not_recorded():
 # ---------------------------------------------------------------------------
 
 
-def test_upstream_refused_gives_502_and_proxy_survives():
+def test_upstream_refused_gives_502_and_proxy_survives(caplog):
     dead_port = free_port()  # nothing is listening here
     with proxy_for(dead_port) as proxy:
         status, body = call(proxy)
         assert status == 502
         assert b"upstream" in body
+        assert any(
+            "upstream socket error phase=upstream_connect_or_headers" in record.message
+            and f"address=127.0.0.1:{dead_port}" in record.message
+            for record in caplog.records
+        )
         assert proxy.metrics.snapshot()["errored_calls"] == 1
         assert proxy.metrics.snapshot()["calls"] == 0
 

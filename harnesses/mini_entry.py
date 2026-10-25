@@ -41,6 +41,7 @@ def main():
 
     atexit.register(exiting)
     record("process_started")
+    import litellm
     from minisweagent.agents.default import DefaultAgent
     from minisweagent.environments.local import LocalEnvironment
     from minisweagent.models.litellm_textbased_model import LitellmTextbasedModel
@@ -57,9 +58,16 @@ def main():
 
     model = LitellmTextbasedModel(
         model_name="openai/" + tag,
-        model_kwargs={"api_base": proxy.rstrip("/") + "/v1", "api_key": "ollama", "timeout": request_timeout_s},
+        model_kwargs={
+            "api_base": proxy.rstrip("/") + "/v1",
+            "api_key": "ollama",
+            "timeout": request_timeout_s,
+            "max_retries": 0,
+        },
         cost_tracking="ignore_errors", action_regex=r"```bash\s*\n(.*?)\n```",
     )
+    if litellm.Timeout not in model.abort_exceptions:
+        model.abort_exceptions.append(litellm.Timeout)
     agent = RecordedAgent(
         model, LocalEnvironment(cwd=str(Path.cwd()), timeout=60),
         system_template=("You are a coding agent working in the current directory. "
@@ -69,7 +77,16 @@ def main():
         instance_template="{{task}}", step_limit=60, cost_limit=0,
         output_path=Path("mini_trajectory.json"),
     )
-    result = agent.run(prompt)
+    try:
+        result = agent.run(prompt)
+    except litellm.Timeout as exc:
+        record(
+            "request_timeout",
+            limit_s=request_timeout_s,
+            error_type=type(exc).__name__,
+        )
+        print(f"request timed out after {request_timeout_s} seconds", file=sys.stderr)
+        return 3
     observed_threads.extend(t for t in threading.enumerate() if t is not threading.current_thread())
     record("agent_returned", exit_status=result.get("exit_status"), threads=[
         {"name": t.name, "ident": t.ident, "daemon": t.daemon}

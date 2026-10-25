@@ -50,6 +50,16 @@ def positive_seconds(value: str) -> int:
     return seconds
 
 
+def _results_path(args: argparse.Namespace) -> Path:
+    path = Path(args.results)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+def _add_results_argument(parser: argparse.ArgumentParser, help_text: str) -> None:
+    parser.add_argument("--results", default=resultslog.DEFAULT_PATH,
+                        metavar="PATH", help=help_text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cli.py",
@@ -92,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Repetitions per (model, harness, task) cell (default: 1).",
     )
+    _add_results_argument(run_parser, "Results CSV (default: results.csv).")
 
     run_parser.add_argument("--long-time-pass", action="store_true",
                             help="Run only ladder T1 tasks with a separate agent limit (default: 600 seconds).")
@@ -119,6 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     speed_parser = bench_subparsers.add_parser(
         "speed", help="Prefill/decode tok/s and peak memory across prompt sizes."
     )
+    _add_results_argument(speed_parser, "Results CSV (default: results.csv).")
     speed_parser.add_argument(
         "--model",
         required=True,
@@ -135,6 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     tool_parser = bench_subparsers.add_parser(
         "tool", help="Tool-call correctness bench (no execution)."
     )
+    _add_results_argument(tool_parser, "Results CSV (default: results.csv).")
     tool_parser.add_argument(
         "--model",
         required=True,
@@ -145,6 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
     classify_parser = bench_subparsers.add_parser(
         "classify", help="Router replay or judge agreement benchmark."
     )
+    _add_results_argument(classify_parser, "Results CSV (default: results.csv).")
     classify_parser.add_argument("--model", required=True, metavar="NAME",
                                  help="Model registry name from models.toml.")
     classify_parser.add_argument("--mode", required=True, choices=["router", "judge"],
@@ -168,8 +182,13 @@ def build_parser() -> argparse.ArgumentParser:
         default="table",
         help="Output format: fixed-width table (default) or machine-readable JSON.",
     )
+    _add_results_argument(report_parser, "Results CSV to read (default: results.csv).")
 
-    subparsers.add_parser("publish-results", help="Commit and push nightly results to main.")
+    publish_parser = subparsers.add_parser(
+        "publish-results", help="Commit and push results to main."
+    )
+    publish_parser.add_argument("--results", default="results.csv", metavar="PATH",
+                                help="Repository results CSV to publish (default: results.csv).")
 
     return parser
 
@@ -188,6 +207,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         t2_agent_timeout_s=args.t2_agent_timeout_s,
         thinking_override=args.thinking,
         keep_passing_workspaces=args.keep_passing_workspaces,
+        results_path=_results_path(args),
     )
 
 
@@ -218,17 +238,18 @@ def cmd_bench(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        return speed_bench.run(entry, resultslog.DEFAULT_PATH, **kwargs)
+        return speed_bench.run(entry, _results_path(args), **kwargs)
 
     if args.bench_kind == "classify":
-        return classify_bench.run(entry, resultslog.DEFAULT_PATH, args.mode)
+        return classify_bench.run(entry, _results_path(args), args.mode)
 
-    return tool_bench.run(entry, resultslog.DEFAULT_PATH)
+    return tool_bench.run(entry, _results_path(args))
 
 
 def cmd_report(args: argparse.Namespace) -> int:
     return report.run(
-        pack=args.pack, since=args.since, until=args.until, fmt=args.format
+        pack=args.pack, since=args.since, until=args.until, fmt=args.format,
+        path=_results_path(args),
     )
 
 
@@ -237,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "publish-results":
-        return publish_results.publish(REPO_ROOT)
+        return publish_results.publish(REPO_ROOT, args.results)
     if args.command == "run":
         return cmd_run(args)
     if args.command == "bench":

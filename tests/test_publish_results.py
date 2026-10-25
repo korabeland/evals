@@ -87,6 +87,20 @@ def test_commit_only_results(repos):
     assert "Co-authored" not in message
 
 
+def test_publish_named_results_file_commits_only_that_file(repos, monkeypatch):
+    live, _, remote = repos
+    monkeypatch.setattr(cli, "REPO_ROOT", live)
+    separate = live / "playground-results.csv"
+    separate.write_text("run_id,timestamp,model_tag\nnew,2026-10-05,model\n")
+
+    assert cli.main(["publish-results", "--results", "playground-results.csv"]) == 0
+
+    assert git(live, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD") == "playground-results.csv"
+    assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+    assert (live / "results.csv").read_text() == "run_id,timestamp,model_tag\nold,2026-10-01,model\n"
+    assert git(live, "status", "--porcelain") == ""
+
+
 def test_rebase_with_dirty_unrelated_file(repos, capsys):
     live, peer, remote = repos
     (peer / "new.txt").write_text("remote")

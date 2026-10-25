@@ -1,7 +1,11 @@
 """End-to-end checks for the deterministic headless browser grader."""
 
 import json
+import os
+import signal
 import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -9,6 +13,7 @@ import pytest
 from grading import Verdict, grade, load_task
 import config
 import runner
+from tasks.web_build import grader_support
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,3 +97,75 @@ def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
         assert grader_output["remote_websockets"] == ["wss://example.com/socket"]
     if fixture == "broken_remote_worker_websocket":
         assert any(url.startswith("wss://example.com") for url in grader_output["remote_websockets"])
+
+
+def test_canvas_visibility_uses_content_geometry_and_displayed_contrast(tmp_path):
+    bordered = tmp_path / "bordered"
+    shutil.copytree(FIXTURES / "good_bordered_canvas", bordered)
+    (bordered / "app.js").write_text(
+        "const ctx=document.querySelector('canvas').getContext('2d');"
+        "ctx.fillStyle='#ffd889';ctx.fillRect(100,200,20,180);"
+    )
+    assert grade(load_task(PACK / "t1_canvas_card"), bordered) == Verdict("pass", "")
+
+    transitioned = tmp_path / "transitioned"
+    shutil.copytree(FIXTURES / "good_static", transitioned)
+    with (transitioned / "styles.css").open("a") as styles:
+        styles.write("canvas { transition: visibility 1s; }")
+    assert grade(load_task(PACK / "t1_canvas_card"), transitioned) == Verdict("pass", "")
+
+    low_contrast = tmp_path / "low-contrast"
+    shutil.copytree(FIXTURES / "good_static", low_contrast)
+    (low_contrast / "styles.css").write_text(
+        "html,body{margin:0;background:#000}canvas{display:block;width:800px;height:600px}"
+    )
+    (low_contrast / "app.js").write_text(
+        "const ctx=document.querySelector('canvas').getContext('2d');"
+        "ctx.fillStyle='#000';ctx.fillRect(0,0,800,600);"
+        "ctx.fillStyle='#0c0c0c';ctx.fillRect(400,0,400,600);"
+    )
+    assert grade(load_task(PACK / "t1_canvas_card"), low_contrast) == Verdict("pass", "")
+
+
+def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkeypatch):
+    workspace = tmp_path / "spinning"
+    workspace.mkdir()
+    (workspace / "index.html").write_text(
+        '<!doctype html><canvas></canvas><script src="/app.js"></script>'
+    )
+    (workspace / "styles.css").write_text("canvas { width: 100px; height: 100px; }")
+    (workspace / "app.js").write_text("while (true) {}")
+
+    process_groups = []
+    original_popen = subprocess.Popen
+
+    def capture_worker(*args, **kwargs):
+        command = args[0]
+        if "--worker" in command:
+            process = original_popen(*args, **kwargs)
+            process_groups.append(process.pid)
+            return process
+        return original_popen(*args, **kwargs)
+
+    started = time.monotonic()
+    with monkeypatch.context() as patcher:
+        patcher.setattr(grader_support.subprocess, "Popen", capture_worker)
+        result = grader_support.grade(workspace, require_input=False, timeout_s=4)
+    elapsed = time.monotonic() - started
+
+    assert result["status"] == "fail"
+    assert result["failure_reason"] == "grader_timeout"
+    assert result["details"] == ["grader_timeout"]
+    assert len(process_groups) == 1
+    assert elapsed < 5.5
+
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(process_groups[0], 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.killpg(process_groups[0], signal.SIGKILL)
+        pytest.fail("grader process group survived its timeout")

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import signal
 import socketserver
+import subprocess
+import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -85,17 +89,76 @@ class _BlockRemoteProxy:
         self.thread.join(timeout=2)
 
 
+GRADER_TIMEOUT_SECONDS = 30
+
+
 def _browser(playwright):
     return playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
 
 
-def grade(workspace: str | Path, *, require_input: bool, require_animation: bool = False) -> dict:
+def grade(
+    workspace: str | Path,
+    *,
+    require_input: bool,
+    require_animation: bool = False,
+    timeout_s: float = GRADER_TIMEOUT_SECONDS,
+) -> dict:
     ws = Path(workspace).resolve()
     expected = ("index.html", "styles.css", "app.js")
     missing = [name for name in expected if not (ws / name).is_file()]
     if missing:
         return {"status": "fail", "failure_reason": "no_artifact", "details": missing}
 
+    worker = subprocess.Popen(
+        [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--worker",
+            str(ws),
+            "1" if require_input else "0",
+            "1" if require_animation else "0",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = worker.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(worker.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        worker.communicate()
+        return {
+            "status": "fail",
+            "failure_reason": "grader_timeout",
+            "details": ["grader_timeout"],
+        }
+    if worker.returncode != 0:
+        return {
+            "status": "error",
+            "failure_reason": "browser_grader_crash",
+            "details": stderr[-2000:] or f"grader worker exited {worker.returncode}",
+        }
+    for line in reversed(stdout.splitlines()):
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(result, dict) and result.get("status") in {"pass", "fail", "error"}:
+            return result
+    return {
+        "status": "error",
+        "failure_reason": "browser_grader_crash",
+        "details": stderr[-2000:] or "grader worker returned no verdict",
+    }
+
+
+def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_animation: bool = False) -> dict:
+    ws = Path(workspace).resolve()
     handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
@@ -268,10 +331,11 @@ def _sample(page, sample_page):
         node = session.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": "canvas"})
         if not node.get("nodeId"):
             return {"ok": False, "pixels": []}
-        quad = session.send("DOM.getContentQuads", {"nodeId": node["nodeId"]}).get("quads", [])
+        model = session.send("DOM.getBoxModel", {"nodeId": node["nodeId"]}).get("model", {})
     finally:
         session.detach()
-    if not quad:
+    quad = model.get("content", [])
+    if len(quad) != 8:
         return {"ok": False, "pixels": []}
     sample = page.evaluate(_BITMAP_SAMPLE, quad[0])
     if not sample or not sample.get("ok"):
@@ -279,16 +343,27 @@ def _sample(page, sample_page):
     screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
     canvas_style = page.evaluate("""() => {
       const canvas = document.querySelector('canvas');
-      return [canvas.style.getPropertyValue('visibility'), canvas.style.getPropertyPriority('visibility')];
+      return {
+        visibility: [canvas.style.getPropertyValue('visibility'), canvas.style.getPropertyPriority('visibility')],
+        transition: [canvas.style.getPropertyValue('transition'), canvas.style.getPropertyPriority('transition')]
+      };
     }""")
-    page.evaluate("() => document.querySelector('canvas').style.setProperty('visibility', 'hidden', 'important')")
+    page.evaluate("""() => {
+      const canvas = document.querySelector('canvas');
+      canvas.style.setProperty('transition', 'none', 'important');
+      canvas.style.setProperty('visibility', 'hidden', 'important');
+      getComputedStyle(canvas).visibility;
+      canvas.getBoundingClientRect();
+    }""")
     try:
         hidden_screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
     finally:
         page.evaluate("""([value, priority]) => {
           const canvas = document.querySelector('canvas');
-          if (value) canvas.style.setProperty('visibility', value, priority);
+          if (value.visibility[0]) canvas.style.setProperty('visibility', ...value.visibility);
           else canvas.style.removeProperty('visibility');
+          if (value.transition[0]) canvas.style.setProperty('transition', ...value.transition);
+          else canvas.style.removeProperty('transition');
         }""", canvas_style)
     positions = sample.pop("positions")
     viewport = sample.pop("viewport")
@@ -412,29 +487,6 @@ def _input_response_fraction(before: dict, after: dict, control_before: dict, co
     return changed / max(1, len(mask))
 
 
-def _foreground_mask(sample: dict) -> set[int]:
-    pixels = sample["pixels"]
-    columns, rows = sample["columns"], sample["rows"]
-    foreground = set()
-    for index, color in enumerate(pixels):
-        if len(color) > 3 and color[3] == 0:
-            continue
-        x, y = index % columns, index // columns
-        neighbors = []
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                nx, ny = x + dx, y + dy
-                if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
-                    neighbors.append(pixels[ny * columns + nx])
-        if neighbors and any(
-            _color_distance(color[:3], neighbor[:3]) >= 22
-            or (len(color) > 3 and len(neighbor) > 3 and color[3] != neighbor[3])
-            for neighbor in neighbors
-        ):
-            foreground.add(index)
-    return foreground
-
-
 def _color_distance(left, right) -> float:
     return sum((a - b) ** 2 for a, b in zip(left, right)) ** 0.5
 
@@ -444,17 +496,15 @@ def _displayed_content(sample: dict) -> int:
 
 
 def _visible_foreground_mask(sample: dict) -> set[int]:
-    mask = _foreground_mask(sample)
     displayed = sample["displayedPixels"]
     visible = set()
-    for i in mask:
-        shown = displayed[i]
+    contributes = sample["canvasContribution"]
+    for i, shown in enumerate(displayed):
         if shown is None:
             continue
         neighbors = list(_neighbors(i, sample))
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
-        contributes = sample["canvasContribution"]
         if shown_contrast >= 8 and any(contributes[n] for n in (i, *neighbors)):
             visible.add(i)
     return visible
@@ -468,3 +518,12 @@ def _neighbors(index: int, sample: dict):
             nx, ny = x + dx, y + dy
             if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
                 yield ny * columns + nx
+
+
+if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "--worker":
+    verdict = _grade_in_browser(
+        sys.argv[2],
+        require_input=sys.argv[3] == "1",
+        require_animation=sys.argv[4] == "1",
+    )
+    print(json.dumps(verdict))

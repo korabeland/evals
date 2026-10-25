@@ -1,0 +1,69 @@
+"""End-to-end checks for the deterministic headless browser grader."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from grading import Verdict, grade, load_task
+import config
+import runner
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "web_build"
+PACK = ROOT / "tasks" / "web_build"
+
+
+def test_pack_is_discovered_with_four_tasks():
+    pack = config.discover_packs(ROOT / "tasks")["web-build"]
+
+    assert [task.id for task in runner._load_pack_tasks(pack, None)] == [
+        "t1_canvas_card",
+        "t2_animated_orbit",
+        "t3_mouse_orbit",
+        "t4_ascii_pyramid",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "task_dir"),
+    [
+        ("good_static", "t1_canvas_card"),
+        ("good_interactive", "t3_mouse_orbit"),
+    ],
+)
+def test_known_good_pages_pass(tmp_path, fixture, task_dir):
+    workspace = tmp_path / "workspace"
+    shutil.copytree(FIXTURES / fixture, workspace)
+
+    verdict = grade(load_task(PACK / task_dir), workspace)
+
+    assert verdict == Verdict("pass", "")
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert grader_output["canvas_variance"] >= 20
+    if task_dir == "t3_mouse_orbit":
+        assert grader_output["input_changed_fraction"] >= 0.02
+
+
+@pytest.mark.parametrize(
+    ("fixture", "task_dir", "detail"),
+    [
+        ("broken_blank", "t1_canvas_card", "blank_canvas"),
+        ("broken_no_input", "t3_mouse_orbit", "no_input_response"),
+        ("broken_console_error", "t1_canvas_card", "console.error"),
+        ("broken_remote", "t1_canvas_card", "remote_request"),
+    ],
+)
+def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
+    workspace = tmp_path / "workspace"
+    shutil.copytree(FIXTURES / fixture, workspace)
+
+    verdict = grade(load_task(PACK / task_dir), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert detail in grader_output["details"]
+    if fixture == "broken_remote":
+        assert grader_output["remote_requests"] == ["https://example.com/data.json"]

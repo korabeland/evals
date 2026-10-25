@@ -1,9 +1,24 @@
 # Publish nightly results
 
+Use a separate CSV when a run belongs to another evaluation set, such as
+Playground-aligned web-page tasks. This keeps those measurements separate from
+the original `results.csv` baselines. Pass the same repository-relative path to
+each command:
+
+```sh
+python3 cli.py run --model MODEL --harness HARNESS --pack PACK --results results-playground.csv
+python3 cli.py report --results results-playground.csv
+python3 cli.py publish-results --results results-playground.csv
+```
+
+Without `--results`, commands continue to use `results.csv`.
+
 Whoever submits the eval jobs each night also submits one final publish job
-last. Firstmate routinely does this. The final job runs `cli.py publish-results`
-alone, automatically committing all new rows in `results.csv` and pushing to
-`main` once it runs. Do not chain publication after individual eval jobs.
+last. Firstmate routinely does this. The checked-in publish job runs
+`cli.py publish-results` without options, so it commits new rows in the default
+`results.csv` and pushes to `main`. For a separate results file, the publish
+command must include the same `--results PATH` argument used by the eval job.
+Do not chain publication after individual eval jobs.
 Nightshift runs queued jobs one at a time in submission order. This changes
 only the submitted job files, not Nightshift itself.
 
@@ -21,12 +36,15 @@ Individual Git commands time out after two minutes. Publication logs start with
 `publish-results:`. Push rejection, rebase failure, and other Git or file
 errors return nonzero, leaving results in the live folder for retry next night.
 Successful publication and benign skips, such as no new rows, return zero.
-The commit message is `chore(results): nightly <UTC date> (<n> rows)`;
-the date is the publication date and the count covers all previously
-uncommitted rows, including rows left by earlier nights.
+For `results.csv`, the commit message is
+`chore(results): nightly <UTC date> (<n> rows)`. A separate results file uses
+`chore(results): publish <path> <UTC date> (<n> rows)`. The date is the
+publication date and the count covers all previously uncommitted rows,
+including rows left by earlier nights.
 
 Publication requires the live checkout to be on `main`, with nothing except
-`results.csv` staged. Historical rows and the header must remain unchanged.
+the selected results CSV staged. Historical rows and the header must remain
+unchanged.
 An unmet requirement skips publication and returns zero. Pending local merge
 commits or commits that change other files also skip publication and return zero.
 Unrelated unstaged and untracked files are preserved. The publisher uses a
@@ -35,7 +53,8 @@ co-author trailer is added. It does not stash, reset, discard changes, rewrite
 remote history, or force push.
 
 The publisher fetches `origin/main`. If there are pending local commits,
-publication proceeds only when each commit changes `results.csv` alone.
+publication proceeds only when each commit changes the selected results CSV
+alone.
 When remote main has advanced, only those results commits are rebased in a
 temporary clone inside the evals directory. A conflict aborts that temporary
 rebase, leaving the live checkout exactly as it was before replay. Independent

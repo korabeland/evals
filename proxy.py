@@ -36,6 +36,7 @@ import select
 from pathlib import Path
 import http.client
 import json
+import logging
 import socket
 import struct
 import threading
@@ -44,6 +45,44 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _UPSTREAM_CONNECT_TIMEOUT_S = 5
+_LOG = logging.getLogger(__name__)
+
+
+def _log_upstream_socket_error(proxy, request_id, phase, exc):
+    address = f"{proxy.upstream_host}:{proxy.upstream_port}"
+    _LOG.warning(
+        "upstream socket error phase=%s address=%s request_id=%s error_type=%s error=%s",
+        phase,
+        address,
+        request_id,
+        type(exc).__name__,
+        exc,
+    )
+    if request_id is not None:
+        proxy.evidence_event(
+            "upstream_socket_error",
+            request_id=request_id,
+            phase=phase,
+            upstream_address=address,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+
+
+def _log_cell_fence(proxy, request_id, reason, original_error_type):
+    _LOG.info(
+        "cell cancellation fence entered request_id=%s reason=%s original_error_type=%s",
+        request_id,
+        reason,
+        original_error_type,
+    )
+    if request_id is not None:
+        proxy.evidence_event(
+            "cell_cancelled",
+            request_id=request_id,
+            reason=reason,
+            original_error_type=original_error_type,
+        )
 
 # Hop-by-hop headers describe one TCP connection's transport, not the message,
 # so they must never be copied across the proxy boundary in either direction.
@@ -388,6 +427,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 conn._active_response = resp
             except (OSError, http.client.HTTPException) as exc:
                 if not _cancelled(conn):
+                    _log_upstream_socket_error(
+                        proxy,
+                        getattr(self, "_evidence_id", None),
+                        "upstream_connect_or_headers",
+                        exc,
+                    )
                     proxy.metrics.add_error(
                         generation=gen, reason=f"upstream connection failed: {exc}"
                     )
@@ -536,7 +581,18 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         ) as exc:
             if hasattr(self, "_evidence_id") and isinstance(exc, OSError) and upstream_error is None:
                 # A failed client write can beat the disconnect watcher.
-                proxy.cancel_in_flight()
+                proxy.cancel_in_flight(
+                    reason="client_write_failed",
+                    request_id=self._evidence_id,
+                    original_error_type=type(exc).__name__,
+                )
+            elif isinstance(exc, (OSError, http.client.HTTPException)) and upstream_error is not None:
+                _log_upstream_socket_error(
+                    proxy,
+                    getattr(self, "_evidence_id", None),
+                    "upstream_response_body",
+                    exc,
+                )
             if not _cancelled(conn):
                 proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
@@ -584,17 +640,25 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         readable, _, _ = select.select([self.connection], [], [], 0)
                         if readable and not self.connection.recv(1, socket.MSG_PEEK):
                             proxy.evidence_event("client_abandoned", request_id=self._evidence_id)
-                            proxy.cancel_in_flight()
+                            proxy.cancel_in_flight(
+                                reason="client_abandoned",
+                                request_id=self._evidence_id,
+                                original_error_type="ClientDisconnect",
+                            )
                             return
                     except OSError:
-                        proxy.cancel_in_flight()
+                        proxy.cancel_in_flight(
+                            reason="client_abandoned",
+                            request_id=self._evidence_id,
+                            original_error_type="ClientDisconnect",
+                        )
                         return
 
             watcher = threading.Thread(target=watch_client, daemon=True)
             watcher.start()
             try:
                 if proxy._cancelled_generation == proxy.metrics.current_generation():
-                    self._send_502()
+                    self._send_cell_cancelled()
                     return
                 self._forward_request()
             finally:
@@ -808,6 +872,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     # Upstream genuinely unreachable (refused, DNS, reset
                     # before headers). Tell the harness plainly; the handler
                     # thread survives and the next request starts fresh.
+                    _log_upstream_socket_error(
+                        proxy,
+                        getattr(self, "_evidence_id", None),
+                        "upstream_connect_or_headers",
+                        exc,
+                    )
                     proxy.metrics.add_error(
                         generation=gen, reason=f"upstream connection failed: {exc}"
                     )
@@ -853,6 +923,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         tee = bytearray()  # decoded-body copy for post-stream metric parsing
         ttfb = None
         upstream_error = None
+        phase = "client_response_headers"
         response_recorded = False
         model_request = self.command == "POST" and (
             path in ("/api/chat", "/api/generate")
@@ -874,6 +945,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 # has arrived (b"" only at EOF), keeping the stream live and
                 # the TTFB ≈ TTFT approximation honest.
                 try:
+                    phase = "upstream_response_body"
                     chunk = resp.read1(8192)
                     if not chunk and resp.length:
                         raise http.client.IncompleteRead(bytes(tee), resp.length)
@@ -901,6 +973,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 # One wire chunk per upstream read — framed and written as a
                 # single send (wfile is unbuffered, so separate writes would
                 # be 3 syscalls per token-sized chunk).
+                phase = "client_response_body"
                 self.wfile.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
                 self.wfile.flush()
         except (OSError, http.client.HTTPException, AttributeError) as exc:
@@ -911,8 +984,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # connection is half-read and unusable — discard it too.
             if isinstance(exc, AttributeError) and not _cancelled(conn):
                 raise
+            if phase.startswith("upstream_") and not _cancelled(conn):
+                _log_upstream_socket_error(
+                    proxy, getattr(self, "_evidence_id", None), phase, exc
+                )
             if hasattr(self, "_evidence_id") and isinstance(exc, OSError) and upstream_error is None:
-                proxy.cancel_in_flight()
+                proxy.cancel_in_flight(
+                    reason="client_write_failed",
+                    request_id=self._evidence_id,
+                    original_error_type=type(exc).__name__,
+                )
             if not _cancelled(conn):
                 proxy.metrics.add_error(generation=gen, reason=upstream_error)
             self.close_connection = True
@@ -954,6 +1035,23 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     do_PATCH = _forward
     do_HEAD = _forward
     do_OPTIONS = _forward
+
+    def _send_cell_cancelled(self):
+        payload = json.dumps({
+            "error": {
+                "message": "generation cancelled; replacement requests are not accepted in this cell",
+                "type": "cell_cancelled",
+                "code": "cell_cancelled",
+            }
+        }).encode()
+        try:
+            self.send_response(409)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except OSError:
+            pass
 
     def _send_502(self):
         msg = b"logging-proxy: upstream connection failed\n"
@@ -1134,8 +1232,12 @@ class LoggingProxy:
         with self._active_lock:
             self._active_upstreams.discard(connection)
 
-    def cancel_in_flight(self):
+    def cancel_in_flight(
+        self, reason="cell_cleanup", request_id=None, original_error_type="CellCleanup"
+    ):
         """Cancel every model request still serving the current task."""
+        if request_id is not None:
+            _log_cell_fence(self, request_id, reason, original_error_type)
         with self._active_lock:
             self._cancelled_generation = self.metrics.current_generation()
             connections = tuple(self._active_upstreams)

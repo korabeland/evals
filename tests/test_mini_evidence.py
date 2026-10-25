@@ -25,7 +25,7 @@ def records(path):
 
 
 @contextlib.contextmanager
-def model_server(stall=False, fail=False, content=None):
+def model_server(stall=False, fail=False, content=None, delay_s=0, stall_first=False, continuous=False):
     state = {"calls": 0, "active": 0, "max_active": 0, "cancelled": threading.Event()}
     lock = threading.Lock()
 
@@ -39,6 +39,7 @@ def model_server(stall=False, fail=False, content=None):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with lock:
                 state["calls"] += 1
+                call_number = state["calls"]
                 state["active"] += 1
                 state["max_active"] = max(state["active"], state["max_active"])
             try:
@@ -51,20 +52,28 @@ def model_server(stall=False, fail=False, content=None):
                     self.wfile.write(b"%X\r\n" % len(payload) + payload + b"\r\n")
                     self.wfile.flush()
 
-                if stall:
-                    # Real partial native output, then no more bytes. Only a
-                    # transport cancellation, not another write, releases us.
-                    send({"message": {"thinking": "still working"}, "done": False})
-                    self.connection.settimeout(140)
+                if stall and (not stall_first or call_number == 1):
                     try:
-                        assert self.connection.recv(1) == b""
-                    except ConnectionResetError:
+                        send({"message": {"thinking": "still working"}, "done": False})
+                        if continuous:
+                            while True:
+                                time.sleep(0.05)
+                                send({"message": {"thinking": "still working"}, "done": False})
+                        else:
+                            self.connection.settimeout(140)
+                            assert self.connection.recv(1) == b""
+                    except (BrokenPipeError, ConnectionResetError, OSError):
                         pass
                     with lock:
                         state["active"] -= 1
                     state["cancelled"].set()
                     self.close_connection = True
                     return
+                if delay_s:
+                    deadline = time.monotonic() + delay_s
+                    while time.monotonic() < deadline:
+                        send({"message": {"thinking": "still working"}, "done": False})
+                        time.sleep(0.05)
                 assert request["stream"] is True
                 send({"message": {"content": content or "```bash\nprintf READY > output.txt; echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"}, "done": False})
                 if fail:
@@ -108,7 +117,7 @@ def mini_env(workspace):
 
 @pytest.mark.parametrize("native", [True, False])
 def test_abandoned_request_cancels_and_fences_retry(tmp_path, native):
-    with model_server(stall=True) as (proxy, url, state):
+    with model_server(stall=True, stall_first=True) as (proxy, url, state):
         proxy.native_settings = native
         proxy.retain_mini_evidence(tmp_path, "original task")
         body = json.dumps({"model": "fake", "messages": [], "stream": False})
@@ -122,20 +131,50 @@ def test_abandoned_request_cancels_and_fences_retry(tmp_path, native):
         client.close()
         retry = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         retry.request("POST", "/v1/chat/completions", body, {"x-stainless-retry-count": "1"})
-        assert retry.getresponse().status == 502
+        retry_response = retry.getresponse()
+        assert retry_response.status == 409
+        assert json.loads(retry_response.read())["error"]["code"] == "cell_cancelled"
         retry.close()
         assert state["cancelled"].wait(2)
-        proxy.finish_mini_evidence()
         assert state["calls"] == 1
         assert state["max_active"] == 1
         assert state["active"] == 0
+        cancellation = next(e for e in records(tmp_path / "mini_requests.jsonl") if e["event"] == "cell_cancelled")
+        assert cancellation["reason"] == "client_abandoned"
+        assert cancellation["original_error_type"] == "ClientDisconnect"
+        proxy.metrics.reset()
+        next_cell = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        next_body = body if native else json.dumps({"model": "fake", "messages": [], "stream": True})
+        next_cell.request("POST", "/v1/chat/completions", next_body, {"Content-Type": "application/json"})
+        recovered = next_cell.getresponse()
+        assert recovered.status == 200
+        recovered_body = recovered.read()
+        if native:
+            assert json.loads(recovered_body)["usage"]["completion_tokens"] == 7
+        else:
+            assert any(json.loads(line).get("eval_count") == 7 for line in recovered_body.splitlines())
+        next_cell.close()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            completed = [
+                e for e in records(tmp_path / "mini_requests.jsonl")
+                if e["event"] == "request_end" and e["request_id"] == 3
+            ]
+            if completed:
+                break
+            time.sleep(0.01)
+        assert completed
+        proxy.finish_mini_evidence()
+        assert state["calls"] == 2
     events = records(tmp_path / "mini_requests.jsonl")
+    assert not any(e["event"] == "upstream_socket_error" for e in events)
     starts = [e for e in events if e["event"] == "request_start"]
     assert starts[1]["retry_of"] == starts[0]["request_id"]
     assert starts[1]["client_retry"] == "1"
     assert any("still working" in e.get("sample", "") for e in events)
     ends = [e for e in events if e["event"] == "request_end"]
     assert ends[0]["state"] == "cancelled" and ends[0]["usage"] is None
+    assert ends[-1]["state"] == "complete" and ends[-1]["usage"] == [11, 7]
     assert (tmp_path / "mini_prompt.txt").read_text() == "original task"
 
 
@@ -229,8 +268,8 @@ def test_stalled_name_resolution_does_not_hold_evidence_cleanup(
             cleanup.join(2)
         assert not request.is_alive()
         response = retry.getresponse()
-        assert response.status == 502
-        response.read()
+        assert response.status == 409
+        assert json.loads(response.read())["error"]["code"] == "cell_cancelled"
         retry.close()
         assert state["calls"] == 0
         events = records(tmp_path / "mini_requests.jsonl")
@@ -243,7 +282,7 @@ def test_stalled_name_resolution_does_not_hold_evidence_cleanup(
 
 
 def test_agent_deadline_retains_partial_request(tmp_path):
-    with model_server(stall=True) as (proxy, url, state):
+    with model_server(stall=True, continuous=True) as (proxy, url, state):
         proxy.retain_mini_evidence(tmp_path, "deadline task")
         script = tmp_path / "client.py"
         script.write_text(
@@ -312,45 +351,57 @@ def test_real_mini_immediate_submit_exits_and_grades(tmp_path, delay):
 
 
 @pytest.mark.skipif(not MINI_PY.exists(), reason="optional mini environment is not installed")
-def test_real_mini_120_second_client_timeout_never_overlaps(tmp_path):
-    """Exercise installed LiteLLM/OpenAI AND mini retries at the real boundary."""
+def test_real_mini_request_timeout_is_preserved_without_replacement(tmp_path):
+    """Exercise installed LiteLLM/OpenAI and mini at the request-timeout boundary."""
     with model_server(stall=True) as (proxy, url, state):
         proxy.retain_mini_evidence(tmp_path, "slow task")
         argv = [str(MINI_PY), str(ROOT / "harnesses/mini_entry.py"), "fake", url, "slow task"]
-        outcome, _ = runner._run_harness(argv, mini_env(tmp_path), tmp_path, 135)
+        env = mini_env(tmp_path)
+        env["EVAL_MINI_REQUEST_TIMEOUT_S"] = "1"
+        env["MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT"] = "10"
+        outcome, _ = runner._run_harness(argv, env, tmp_path, 10)
         proxy.finish_mini_evidence()
-        assert outcome == "timeout"
+        assert outcome == "request_timeout"
         assert state["cancelled"].wait(2)
         assert state["calls"] == 1
         assert state["max_active"] == 1
         assert state["active"] == 0
     events = records(tmp_path / "mini_requests.jsonl")
     starts = [e for e in events if e["event"] == "request_start"]
-    assert len(starts) >= 2  # SDK/mini actually attempted replacement requests
+    assert len(starts) == 1
     abandoned = next(e for e in events if e["event"] == "client_abandoned")
-    assert 119 <= abandoned["time"] - starts[0]["time"] <= 124
+    assert 0.9 <= abandoned["time"] - starts[0]["time"] <= 1.6
     assert all(e["usage"] is None for e in events if e["event"] == "request_end")
+    lifecycle = records(tmp_path / "mini_lifecycle.jsonl")
+    timeout = next(e for e in lifecycle if e["event"] == "request_timeout")
+    assert timeout["limit_s"] == 1
+    assert json.loads((tmp_path / "mini_trajectory.json").read_text())
+    timing = json.loads((tmp_path / "mini_process.json").read_text())
+    assert timing["outcome"] == "request_timeout"
+    assert timing["process_exit"] - timing["started"] < 5
 
 
 @pytest.mark.skipif(not MINI_PY.exists(), reason="optional mini environment is not installed")
 def test_real_mini_configured_client_timeout_abandons_delayed_response(tmp_path):
-    """The configured LiteLLM timeout applies to a slow fake server request."""
-    with model_server(stall=True) as (proxy, url, state):
+    """A complete reply before the configured timeout still reaches mini."""
+    with model_server(delay_s=1.8) as (proxy, url, state):
         proxy.retain_mini_evidence(tmp_path, "slow task")
         argv = [str(MINI_PY), str(ROOT / "harnesses/mini_entry.py"), "fake", url, "slow task"]
         env = mini_env(tmp_path)
-        env["EVAL_MINI_REQUEST_TIMEOUT_S"] = "1"
-        outcome, _ = runner._run_harness(argv, env, tmp_path, 5)
+        env["EVAL_MINI_REQUEST_TIMEOUT_S"] = "3"
+        outcome, _ = runner._run_harness(argv, env, tmp_path, 10)
         proxy.finish_mini_evidence()
-        assert outcome == "timeout"
-        assert state["cancelled"].wait(2)
+        assert outcome == "ok"
         assert state["calls"] == 1
         assert state["max_active"] == 1
         assert state["active"] == 0
     events = records(tmp_path / "mini_requests.jsonl")
     start = next(e for e in events if e["event"] == "request_start")
-    abandoned = next(e for e in events if e["event"] == "client_abandoned")
-    assert 0.9 <= abandoned["time"] - start["time"] <= 1.5
+    ends = [e for e in events if e["event"] == "request_end"]
+    assert len(ends) == 1 and ends[0]["state"] == "complete"
+    assert ends[0]["usage"] == [11, 7]
+    assert (tmp_path / "output.txt").read_text() == "READY"
+    assert 1.8 <= ends[0]["time"] - start["time"] <= 3
 
 
 def test_retention_is_bounded_without_truncating_complete_response(tmp_path):

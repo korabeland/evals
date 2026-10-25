@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from config import HARNESSES, ModelEntry
-from harnesses import claude_code, get_adapter, goose, pi, qwen_code
+from harnesses import claude_code, get_adapter, goose, mini_swe_agent, pi, qwen_code
 
 PROXY_URL = "http://127.0.0.1:18435"
 
@@ -32,6 +32,13 @@ def make_entry(tag: str = "qwen2.5-coder:7b") -> ModelEntry:
 
 def test_get_adapter_resolves_qwen_code():
     assert get_adapter("qwen-code") is qwen_code
+
+
+def test_mini_adapter_overrides_inherited_retry_limit(monkeypatch):
+    monkeypatch.setenv("MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT", "10")
+    argv, env = mini_swe_agent.command("prompt", make_entry("fake"), PROXY_URL)
+    assert argv[1].endswith("harnesses/mini_entry.py")
+    assert env["MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT"] == "1"
 
 
 def test_get_adapter_resolves_goose():

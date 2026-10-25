@@ -286,6 +286,17 @@ def _run_harness(
             grading.kill_process_group(proc)
             record_exit(proc, "interrupted")
             raise
+    if mini:
+        lifecycle = ws / "mini_lifecycle.jsonl"
+        if lifecycle.exists():
+            for line in lifecycle.read_text().splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("event") == "request_timeout":
+                    record_exit(proc, "request_timeout")
+                    return "request_timeout", ""
     record_exit(proc, "ok" if not proc.returncode else "nonzero_exit")
     if not proc.returncode:
         return "ok", ""
@@ -778,7 +789,13 @@ def run(
                 adapter = get_adapter(harness_name)
                 condition = getattr(adapter, "condition", None)
                 row["harness_version"] = adapter.version()
-                row["condition"] = condition(runtime_entry) if condition else "protocol=3"
+                protocol = 3
+                mini_retry_policy = (
+                    "single-attempt-v1" if harness_name == "mini-swe-agent" else None
+                )
+                row["condition"] = condition(runtime_entry) if condition else f"protocol={protocol}"
+                if mini_retry_policy is not None:
+                    row["condition"] += f";mini-retry-policy={mini_retry_policy}"
                 if long_time_pass:
                     effective_long_time_limit = t1_agent_timeout_s or long_time_limit
                     row["condition"] += (
@@ -793,9 +810,10 @@ def run(
                 if thinking_override is not None:
                     row["condition"] += f";thinking={thinking_override}"
                 sampling_metadata = {
-                    "protocol": 3,
+                    "protocol": protocol,
                     "agent_timeouts": agent_timeouts,
                     "mini_request_timeout_s": request_timeout,
+                    **({"mini_retry_policy": mini_retry_policy} if mini_retry_policy else {}),
                     "overrides": {
                         **({"mini_request_timeout_s": mini_request_timeout_s} if mini_request_timeout_s is not None else {}),
                         **({"t1_agent_timeout_s": t1_agent_timeout_s} if t1_agent_timeout_s is not None else {}),
@@ -947,12 +965,13 @@ def run(
                     entry, row.get("prompt_tokens"), row.get("completion_tokens")
                 )
 
-                if (
-                    snap.get("upstream_error")
-                    and not snap.get("calls")
-                    and not snap.get("model_responses")
+                if snap.get("upstream_error") and (
+                    harness_name == "mini-swe-agent"
+                    or (not snap.get("calls") and not snap.get("model_responses"))
                 ):
                     verdict = Verdict("error", snap["upstream_error"])
+                elif outcome == "request_timeout":
+                    verdict = Verdict("fail", "request_timeout")
                 elif outcome == "timeout":
                     verdict = Verdict("fail", "timeout")
                 elif outcome == "crash":

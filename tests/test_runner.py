@@ -1299,6 +1299,7 @@ def test_mini_request_timeout_is_a_scored_failure_with_retry_policy_marker(rig, 
     assert (row["status"], row["failure_reason"]) == ("fail", "request_timeout")
     assert row["condition"] == "protocol=3;mini-retry-policy=single-attempt-v1;mini-request-timeout=120"
     assert metadata["protocol"] == 3
+    assert metadata["mini_retry_policy"] == "single-attempt-v1"
 
 
 def test_mini_request_timeout_rejects_other_harnesses_before_starting(rig, capsys):

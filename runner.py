@@ -790,9 +790,12 @@ def run(
                 condition = getattr(adapter, "condition", None)
                 row["harness_version"] = adapter.version()
                 protocol = 3
+                mini_retry_policy = (
+                    "single-attempt-v1" if harness_name == "mini-swe-agent" else None
+                )
                 row["condition"] = condition(runtime_entry) if condition else f"protocol={protocol}"
-                if harness_name == "mini-swe-agent":
-                    row["condition"] += ";mini-retry-policy=single-attempt-v1"
+                if mini_retry_policy is not None:
+                    row["condition"] += f";mini-retry-policy={mini_retry_policy}"
                 if long_time_pass:
                     effective_long_time_limit = t1_agent_timeout_s or long_time_limit
                     row["condition"] += (
@@ -810,6 +813,7 @@ def run(
                     "protocol": protocol,
                     "agent_timeouts": agent_timeouts,
                     "mini_request_timeout_s": request_timeout,
+                    **({"mini_retry_policy": mini_retry_policy} if mini_retry_policy else {}),
                     "overrides": {
                         **({"mini_request_timeout_s": mini_request_timeout_s} if mini_request_timeout_s is not None else {}),
                         **({"t1_agent_timeout_s": t1_agent_timeout_s} if t1_agent_timeout_s is not None else {}),

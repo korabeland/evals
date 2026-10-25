@@ -789,7 +789,7 @@ def run(
                 adapter = get_adapter(harness_name)
                 condition = getattr(adapter, "condition", None)
                 row["harness_version"] = adapter.version()
-                protocol = 4 if harness_name == "mini-swe-agent" else 3
+                protocol = 3
                 row["condition"] = condition(runtime_entry) if condition else f"protocol={protocol}"
                 if harness_name == "mini-swe-agent":
                     row["condition"] += ";mini-retry-policy=single-attempt-v1"
@@ -961,7 +961,10 @@ def run(
                     entry, row.get("prompt_tokens"), row.get("completion_tokens")
                 )
 
-                if snap.get("upstream_error"):
+                if snap.get("upstream_error") and (
+                    harness_name == "mini-swe-agent"
+                    or (not snap.get("calls") and not snap.get("model_responses"))
+                ):
                     verdict = Verdict("error", snap["upstream_error"])
                 elif outcome == "request_timeout":
                     verdict = Verdict("fail", "request_timeout")

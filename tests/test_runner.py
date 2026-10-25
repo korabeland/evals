@@ -1287,7 +1287,7 @@ def test_mini_request_timeout_is_sent_and_recorded(
     assert (rig.created[0] / "timeout.txt").read_text() == str(effective_timeout)
 
 
-def test_mini_request_timeout_is_a_scored_failure_with_new_protocol(rig, monkeypatch):
+def test_mini_request_timeout_is_a_scored_failure_with_retry_policy_marker(rig, monkeypatch):
     rig.adapters["mini-swe-agent"] = fake_adapter("unused")
     monkeypatch.setattr(StubProxy, "retain_mini_evidence", lambda *args: None, raising=False)
     monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda *args: None, raising=False)
@@ -1297,8 +1297,8 @@ def test_mini_request_timeout_is_a_scored_failure_with_new_protocol(rig, monkeyp
     row = resultslog.read(rig.results_path)[0]
     metadata = json.loads(row["sampling_params"])
     assert (row["status"], row["failure_reason"]) == ("fail", "request_timeout")
-    assert row["condition"] == "protocol=4;mini-retry-policy=single-attempt-v1;mini-request-timeout=120"
-    assert metadata["protocol"] == 4
+    assert row["condition"] == "protocol=3;mini-retry-policy=single-attempt-v1;mini-request-timeout=120"
+    assert metadata["protocol"] == 3
 
 
 def test_mini_request_timeout_rejects_other_harnesses_before_starting(rig, capsys):
@@ -1349,6 +1349,7 @@ def test_accepted_model_response_preserves_scored_outcome(
         calls=calls,
         model_responses=1,
         errored_calls=1,
+        upstream_error="upstream HTTP 503: Service Unavailable",
     )
     monkeypatch.setattr(StubMetrics, "snapshot", lambda self: snapshot)
     rig.adapters["recovered"] = fake_adapter("unused")
@@ -1365,7 +1366,7 @@ def test_accepted_model_response_preserves_scored_outcome(
 
 
 @pytest.mark.parametrize("failure", ["upstream connection failed: refused", "upstream HTTP 500: Server Error"])
-def test_genuine_upstream_error_after_completed_reply_remains_infrastructure_error(
+def test_mini_upstream_error_after_completed_reply_remains_infrastructure_error(
     rig, monkeypatch, failure
 ):
     snapshot = StubMetrics().snapshot()
@@ -1376,10 +1377,12 @@ def test_genuine_upstream_error_after_completed_reply_remains_infrastructure_err
         upstream_error=failure,
     )
     monkeypatch.setattr(StubMetrics, "snapshot", lambda self: snapshot)
-    rig.adapters["recovered"] = fake_adapter("unused")
-    monkeypatch.setattr(runner, "_run_harness", lambda *args: ("ok", ""))
+    monkeypatch.setattr(StubProxy, "retain_mini_evidence", lambda *args: None, raising=False)
+    monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda *args: None, raising=False)
+    rig.adapters["mini-swe-agent"] = fake_adapter("unused")
+    monkeypatch.setattr(runner, "_run_harness", lambda *args: ("request_timeout", ""))
 
-    assert run_rig(rig, ["recovered"]) == 0
+    assert run_rig(rig, ["mini-swe-agent"]) == 0
     row = resultslog.read(rig.results_path)[0]
     assert (row["status"], row["failure_reason"]) == ("error", failure)
 

@@ -253,6 +253,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             )
             context.set_default_timeout(5000)
             context.set_default_navigation_timeout(7000)
+            context.add_init_script(_TRACK_ANIMATION_COMMANDS)
             page = context.new_page()
             sample_page = context.new_page()
             page.clock.install(time=CLOCK_ORIGIN)
@@ -460,31 +461,70 @@ def _sample(page, sample_page, reference_animations=None):
 _SYNC_ANIMATIONS = """time => {
   const key = Symbol.for('web-build-grader.animationStates');
   const states = window[key] || (window[key] = new WeakMap());
+  const commandKey = Symbol.for('web-build-grader.animationCommands');
+  const commands = window[commandKey];
+  const suppressKey = Symbol.for('web-build-grader.suppressAnimationCommands');
   const snapshot = [];
   for (const animation of document.getAnimations()) {
     const currentTime = animation.currentTime;
     const rate = animation.playbackRate;
+    const command = commands && commands.get(animation);
+    if (commands) commands.delete(animation);
     let state = states.get(animation);
     if (!state) {
       if (animation.playState !== 'running' || currentTime === null) {
         snapshot.push({currentTime, playbackRate: rate});
         continue;
       }
-      state = {time, currentTime, rate};
+      state = {time, currentTime, rate, appPaused: false};
       states.set(animation, state);
-    } else if (rate !== state.rate || currentTime !== state.currentTime || animation.playState === 'running') {
-      state = {time, currentTime: currentTime ?? state.currentTime, rate};
+    } else if (command && command.pause && animation.playState !== 'running') {
+      state = {time, currentTime: currentTime ?? state.currentTime, rate, appPaused: true};
+      states.set(animation, state);
+    } else if (state.appPaused && animation.playState !== 'running') {
+      state = {time, currentTime: currentTime ?? state.currentTime, rate, appPaused: true};
+      states.set(animation, state);
+    } else if (state.appPaused || (command && command.seek) || rate !== state.rate || currentTime !== state.currentTime || animation.playState === 'running') {
+      state = {time, currentTime: currentTime ?? state.currentTime, rate, appPaused: false};
       states.set(animation, state);
     } else {
       state.currentTime += (time - state.time) * rate;
       state.time = time;
     }
+    window[suppressKey] = true;
     animation.pause();
     animation.currentTime = state.currentTime;
+    window[suppressKey] = false;
     snapshot.push({currentTime: state.currentTime, playbackRate: rate});
   }
   return snapshot;
 }"""
+
+_TRACK_ANIMATION_COMMANDS = """(() => {
+  const key = Symbol.for('web-build-grader.animationCommands');
+  const suppressKey = Symbol.for('web-build-grader.suppressAnimationCommands');
+  const commands = window[key] || (window[key] = new WeakMap());
+  const record = (animation, command) => {
+    if (!window[suppressKey]) commands.set(animation, {...commands.get(animation), [command]: true});
+  };
+  const pause = Animation.prototype.pause;
+  Animation.prototype.pause = function(...args) {
+    record(this, 'pause');
+    return pause.apply(this, args);
+  };
+  const currentTime = Object.getOwnPropertyDescriptor(Animation.prototype, 'currentTime');
+  if (currentTime && currentTime.configurable && currentTime.get && currentTime.set) {
+    Object.defineProperty(Animation.prototype, 'currentTime', {
+      configurable: currentTime.configurable,
+      enumerable: currentTime.enumerable,
+      get() { return currentTime.get.call(this); },
+      set(value) {
+        record(this, 'seek');
+        return currentTime.set.call(this, value);
+      }
+    });
+  }
+})();"""
 
 _ALIGN_ANIMATIONS = """reference => {
   const animations = document.getAnimations();
@@ -492,11 +532,17 @@ _ALIGN_ANIMATIONS = """reference => {
     const animation = animations[i];
     const state = reference[i];
     if (!state || state.currentTime === null) {
-      if (animation.playState === 'running') animation.pause();
+      if (animation.playState === 'running') {
+        window[Symbol.for('web-build-grader.suppressAnimationCommands')] = true;
+        animation.pause();
+        window[Symbol.for('web-build-grader.suppressAnimationCommands')] = false;
+      }
       continue;
     }
+    window[Symbol.for('web-build-grader.suppressAnimationCommands')] = true;
     animation.pause();
     animation.currentTime = state.currentTime;
+    window[Symbol.for('web-build-grader.suppressAnimationCommands')] = false;
   }
 }"""
 
@@ -570,7 +616,9 @@ def _changed_fraction(before: dict, after: dict) -> float:
         return 0.0
     if len(before["displayedPixels"]) != len(after["displayedPixels"]):
         return 0.0
-    mask = _visible_foreground_mask(before) | _visible_foreground_mask(after)
+    mask = _visible_foreground_mask(before, include_broad_contrast=False) | _visible_foreground_mask(
+        after, include_broad_contrast=False
+    )
     mask = {i for i in mask if before["displayedPixels"][i] is not None and after["displayedPixels"][i] is not None}
     changed = sum(_color_distance(before["displayedPixels"][i], after["displayedPixels"][i]) > 20 for i in mask)
     return changed / max(1, len(mask))
@@ -584,7 +632,7 @@ def _input_response_fraction(before: dict, after: dict, control_before: dict, co
         return 0.0
     if any(len(sample["displayedPixels"]) != len(before["displayedPixels"]) for sample in samples):
         return 0.0
-    mask = set().union(*(_visible_foreground_mask(sample) for sample in samples))
+    mask = set().union(*(_visible_foreground_mask(sample, include_broad_contrast=False) for sample in samples))
     mask = {i for i in mask if all(sample["displayedPixels"][i] is not None for sample in samples)}
     changed = 0
     for i in mask:
@@ -603,7 +651,7 @@ def _displayed_content(sample: dict) -> int:
     return len(_visible_foreground_mask(sample))
 
 
-def _visible_foreground_mask(sample: dict) -> set[int]:
+def _visible_foreground_mask(sample: dict, *, include_broad_contrast: bool = True) -> set[int]:
     displayed = sample["displayedPixels"]
     visible = set()
     contributes = sample["canvasContribution"]
@@ -624,8 +672,12 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
             continue
         neighbors = list(_neighbors(i, sample))
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
-        shown_neighbors.extend(contrast_extremes)
-        shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
+        local_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
+        if include_broad_contrast:
+            broad_contrast = max((_color_distance(shown, color) for color in contrast_extremes), default=0)
+            shown_contrast = max(local_contrast, broad_contrast)
+        else:
+            shown_contrast = local_contrast
         local_variation = any(displayed[n] != shown for n in neighbors if displayed[n] is not None)
         if shown_contrast >= 8 and local_variation and any(contributes[n] for n in (i, *neighbors)):
             visible.add(i)

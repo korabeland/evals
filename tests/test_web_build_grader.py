@@ -207,7 +207,7 @@ def test_unhandled_waapi_pulse_does_not_count_as_mouse_response(tmp_path):
     assert "no_input_response" in grader_output["details"]
 
 
-def test_moving_glyphs_are_not_diluted_by_flat_canvas_background(tmp_path):
+def test_moving_glyphs_are_not_diluted_by_smooth_canvas_background(tmp_path):
     workspace = tmp_path / "glyph-response"
     workspace.mkdir()
     (workspace / "index.html").write_text(
@@ -216,7 +216,9 @@ def test_moving_glyphs_are_not_diluted_by_flat_canvas_background(tmp_path):
     )
     (workspace / "app.js").write_text(
         "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
-        "let offset=0,dragging=false;function draw(){ctx.fillStyle='#888';ctx.fillRect(0,0,800,600);"
+        "const gradient=ctx.createLinearGradient(0,0,800,0);gradient.addColorStop(0,'black');"
+        "gradient.addColorStop(1,'#646464');let offset=0,dragging=false;"
+        "function draw(){ctx.fillStyle=gradient;ctx.fillRect(0,0,800,600);"
         "ctx.fillStyle='white';for(let y=0;y<10;y++)for(let x=0;x<10;x++)"
         "ctx.fillRect(12+x*18+offset,12+y*18,6,6);requestAnimationFrame(draw)}draw();"
         "canvas.addEventListener('pointerdown',()=>dragging=true);"
@@ -227,7 +229,8 @@ def test_moving_glyphs_are_not_diluted_by_flat_canvas_background(tmp_path):
     assert grade(load_task(PACK / "t3_mouse_orbit"), workspace) == Verdict("pass", "")
 
 
-def test_application_animation_rewind_survives_input_sampling(tmp_path):
+@pytest.mark.parametrize("rewind", [False, True])
+def test_application_animation_pause_and_rewind_survive_input_sampling(tmp_path, rewind):
     workspace = tmp_path / "animation-rewind"
     workspace.mkdir()
     (workspace / "index.html").write_text(
@@ -235,7 +238,7 @@ def test_application_animation_rewind_survives_input_sampling(tmp_path):
         '<body><div id="wrapper"><canvas width="800" height="600"></canvas></div>'
         '<script src="/app.js"></script></body></html>'
     )
-    (workspace / "app.js").write_text(
+    script = (
         "const canvas=document.querySelector('canvas'),wrapper=document.querySelector('#wrapper');"
         "const ctx=canvas.getContext('2d');let offset=0,dragging=false,animation;"
         "function draw(){ctx.fillStyle='#888';ctx.fillRect(0,0,800,600);ctx.fillStyle='white';"
@@ -243,10 +246,13 @@ def test_application_animation_rewind_survives_input_sampling(tmp_path):
         "requestAnimationFrame(draw)}draw();"
         "setTimeout(()=>{animation=wrapper.animate([{opacity:1},{opacity:0}],"
         "{duration:400,easing:'steps(1,end)',fill:'forwards'});animation.currentTime=200},700);"
-        "canvas.addEventListener('pointerdown',()=>{dragging=true;if(animation){animation.pause();animation.currentTime=0}});"
+        "canvas.addEventListener('pointerdown',()=>{dragging=true;if(animation){animation.pause();"
+        + ("animation.currentTime=0;" if rewind else "")
+        + "}});"
         "canvas.addEventListener('pointermove',()=>{if(dragging)offset=300});"
         "canvas.addEventListener('pointerup',()=>dragging=false);"
     )
+    (workspace / "app.js").write_text(script)
 
     assert grade(load_task(PACK / "t3_mouse_orbit"), workspace) == Verdict("pass", "")
 

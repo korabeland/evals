@@ -154,6 +154,39 @@ def test_css_background_does_not_count_as_canvas_drawing(tmp_path):
     assert "blank_canvas" in grader_output["details"]
 
 
+def test_paused_invisible_animation_does_not_count_as_canvas_drawing(tmp_path):
+    workspace = tmp_path / "paused-animation"
+    shutil.copytree(FIXTURES / "good_static", workspace)
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0;background:black}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
+        "ctx.fillStyle='white';ctx.fillRect(0,0,800,600);"
+        "const animation=canvas.animate([{opacity:0},{opacity:1}],{duration:500,fill:'forwards'});"
+        "animation.pause();animation.currentTime=0;"
+    )
+
+    verdict = grade(load_task(PACK / "t1_canvas_card"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert "blank_canvas" in grader_output["details"]
+
+
+def test_smooth_canvas_gradient_counts_as_visible_content(tmp_path):
+    workspace = tmp_path / "smooth-gradient"
+    shutil.copytree(FIXTURES / "good_static", workspace)
+    (workspace / "app.js").write_text(
+        "const ctx=document.querySelector('canvas').getContext('2d');"
+        "const gradient=ctx.createLinearGradient(0,0,800,0);"
+        "gradient.addColorStop(0,'black');gradient.addColorStop(1,'white');"
+        "ctx.fillStyle=gradient;ctx.fillRect(0,0,800,600);"
+    )
+
+    assert grade(load_task(PACK / "t1_canvas_card"), workspace) == Verdict("pass", "")
+
+
 def test_canvas_inline_background_survives_repeated_samples(tmp_path):
     workspace = tmp_path / "inline-background"
     workspace.mkdir()

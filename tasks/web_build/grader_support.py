@@ -412,7 +412,7 @@ def _sample(page, sample_page):
     if not sample or not sample.get("ok"):
         return sample
     screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
-    blank_canvas = page.evaluate_handle("""time => {
+    blank_canvas = page.evaluate_handle("""() => {
       const canvas = document.querySelector('canvas');
       if (!canvas || !canvas.parentNode) return null;
       const parent = canvas.parentNode;
@@ -425,12 +425,8 @@ def _sample(page, sample_page):
       blank.style.setProperty('animation', 'none', 'important');
       blank.style.setProperty('transition', 'none', 'important');
       parent.replaceChild(blank, canvas);
-      for (const animation of document.getAnimations()) {
-        animation.pause();
-        animation.currentTime = time;
-      }
       return {canvas, blank, parent};
-    }""", animation_time)
+    }""")
     try:
         baseline_screenshot = base64.b64encode(page.screenshot(timeout=5000)).decode("ascii")
     finally:
@@ -455,9 +451,25 @@ def _sample(page, sample_page):
 
 
 _SYNC_ANIMATIONS = """time => {
+  const key = Symbol.for('web-build-grader.animationStates');
+  const states = window[key] || (window[key] = new WeakMap());
   for (const animation of document.getAnimations()) {
+    const currentTime = animation.currentTime;
+    const rate = animation.playbackRate;
+    let state = states.get(animation);
+    if (!state) {
+      if (animation.playState !== 'running' || currentTime === null) continue;
+      state = {time, currentTime, rate};
+      states.set(animation, state);
+    } else if (rate !== state.rate) {
+      state = {time, currentTime: currentTime ?? state.currentTime, rate};
+      states.set(animation, state);
+    } else {
+      state.currentTime += (time - state.time) * rate;
+      state.time = time;
+    }
     animation.pause();
-    animation.currentTime = time;
+    animation.currentTime = state.currentTime;
   }
 }"""
 
@@ -572,18 +584,19 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
         if shown is None:
             continue
         neighbors = list(_neighbors(i, sample))
-        shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
+        contrast_neighbors = list(_neighbors(i, sample, radius=5))
+        shown_neighbors = [displayed[n] for n in contrast_neighbors if displayed[n] is not None]
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
         if shown_contrast >= 8 and any(contributes[n] for n in (i, *neighbors)):
             visible.add(i)
     return visible
 
 
-def _neighbors(index: int, sample: dict):
+def _neighbors(index: int, sample: dict, radius: int = 1):
     columns, rows = sample["columns"], sample["rows"]
     x, y = index % columns, index // columns
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
             nx, ny = x + dx, y + dy
             if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
                 yield ny * columns + nx

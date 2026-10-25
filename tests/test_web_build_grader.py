@@ -41,6 +41,8 @@ def test_pack_is_discovered_with_four_tasks():
         ("good_faint_transparent_canvas", "t1_canvas_card"),
         ("good_css_opacity_canvas", "t1_canvas_card"),
         ("good_flipped_canvas", "t1_canvas_card"),
+        ("good_css_background_alpha_canvas", "t1_canvas_card"),
+        ("good_ancestor_transformed_canvas", "t1_canvas_card"),
     ],
 )
 def test_known_good_pages_pass(tmp_path, fixture, task_dir):

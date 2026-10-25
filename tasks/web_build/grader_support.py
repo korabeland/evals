@@ -300,25 +300,21 @@ _BITMAP_SAMPLE = """() => {
   const borderHeight = canvas.offsetHeight || rect.height || 1;
   const contentWidth = borderWidth - borderLeft - borderRight - paddingLeft - paddingRight;
   const contentHeight = borderHeight - borderTop - borderBottom - paddingTop - paddingBottom;
-  const [originX, originY, originZ=0] = style.transformOrigin.split(/\s+/).map(parseFloat);
-  const matrix = style.transform === 'none' ? new DOMMatrix() : new DOMMatrix(style.transform);
+  let matrix = new DOMMatrix();
+  for (let node = canvas; node && node.nodeType === 1; node = node.parentElement) {
+    const transform = getComputedStyle(node).transform;
+    if (transform !== 'none') matrix = new DOMMatrix(transform).multiply(matrix);
+  }
   const transformPoint = (x, y) => {
-    const point = matrix.transformPoint(new DOMPoint(x-originX,y-originY,-originZ));
+    const point = matrix.transformPoint(new DOMPoint(x,y));
     const w = point.w || 1;
-    return [originX + point.x/w, originY + point.y/w];
+    return [point.x/w, point.y/w];
   };
   const corners = [[0,0],[borderWidth,0],[0,borderHeight],[borderWidth,borderHeight]].map(([x,y]) => transformPoint(x,y));
   const transformedLeft = Math.min(...corners.map(point => point[0]));
   const transformedTop = Math.min(...corners.map(point => point[1]));
   const layoutLeft = rect.left - transformedLeft;
   const layoutTop = rect.top - transformedTop;
-  let compositingOpacity = 1;
-  for (let node = canvas; node && node.nodeType === 1; node = node.parentElement) {
-    const nodeStyle = getComputedStyle(node);
-    compositingOpacity *= Number(nodeStyle.opacity);
-    const filters = [...nodeStyle.filter.matchAll(/opacity\(([^)]+)\)/g)];
-    for (const filter of filters) compositingOpacity *= Math.max(0, Math.min(1, parseFloat(filter[1])));
-  }
   let ctx;
   try { ctx = canvas.getContext('2d', {willReadFrequently:true}); } catch (_) {}
   if (!ctx) return {ok:false,pixels:[]};
@@ -333,7 +329,7 @@ _BITMAP_SAMPLE = """() => {
     const transformed = transformPoint(localX, localY);
     positions.push([layoutLeft+transformed[0],layoutTop+transformed[1]]);
   }
-  return {ok:true,pixels,positions,viewport:[innerWidth,innerHeight],compositingOpacity,columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
+  return {ok:true,pixels,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 
@@ -393,7 +389,7 @@ def _foreground_mask(sample: dict) -> set[int]:
     columns, rows = sample["columns"], sample["rows"]
     foreground = set()
     for index, color in enumerate(pixels):
-        if len(color) > 3 and color[3] <= 16:
+        if len(color) > 3 and color[3] == 0:
             continue
         x, y = index % columns, index // columns
         neighbors = []
@@ -402,7 +398,11 @@ def _foreground_mask(sample: dict) -> set[int]:
                 nx, ny = x + dx, y + dy
                 if (dx or dy) and 0 <= nx < columns and 0 <= ny < rows:
                     neighbors.append(pixels[ny * columns + nx])
-        if neighbors and max(_color_distance(color, neighbor) for neighbor in neighbors) >= 22:
+        if neighbors and any(
+            _color_distance(color[:3], neighbor[:3]) >= 22
+            or (len(color) > 3 and len(neighbor) > 3 and color[3] != neighbor[3])
+            for neighbor in neighbors
+        ):
             foreground.add(index)
     return foreground
 
@@ -426,39 +426,9 @@ def _visible_foreground_mask(sample: dict) -> set[int]:
         neighbors = list(_neighbors(i, sample))
         shown_neighbors = [displayed[n] for n in neighbors if displayed[n] is not None]
         shown_contrast = max((_color_distance(shown, neighbor) for neighbor in shown_neighbors), default=0)
-        if _composited_pixel_matches(sample, i, shown, neighbors) and shown_contrast >= 8:
+        if shown_contrast >= 8:
             visible.add(i)
     return visible
-
-
-def _composited_pixel_matches(sample: dict, index: int, shown, neighbors) -> bool:
-    rgba = sample["pixels"][index]
-    opacity = sample.get("compositingOpacity", 1)
-    alpha = (rgba[3] / 255 if len(rgba) > 3 else 1) * opacity
-    if alpha >= 0.98:
-        return _color_distance(rgba[:3], shown) < 24
-    displayed = sample["displayedPixels"]
-    backgrounds = [
-        (sample["pixels"][neighbor], displayed[neighbor])
-        for neighbor in neighbors
-        if displayed[neighbor] is not None
-        and _color_distance(rgba[:3], sample["pixels"][neighbor][:3]) >= 22
-    ]
-    if not backgrounds:
-        return True
-    inferred_backgrounds = []
-    for neighbor, rendered in backgrounds:
-        neighbor_alpha = (neighbor[3] / 255 if len(neighbor) > 3 else 1) * opacity
-        if neighbor_alpha < 0.98:
-            inferred_backgrounds.append([
-                (rendered[channel] - neighbor[channel] * neighbor_alpha) / max(0.02, 1 - neighbor_alpha)
-                for channel in range(3)
-            ])
-    if not inferred_backgrounds:
-        return True
-    background = [sum(color[channel] for color in inferred_backgrounds) / len(inferred_backgrounds) for channel in range(3)]
-    composited = [rgba[channel] * alpha + background[channel] * (1 - alpha) for channel in range(3)]
-    return _color_distance(composited, shown) < 24
 
 
 def _neighbors(index: int, sample: dict):

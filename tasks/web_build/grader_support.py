@@ -343,10 +343,9 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                     _advance_clock(page, 160, errors)
                     page.mouse.up()
                     _advance_clock(page, 160, errors)
-                    after = _sample(page, sample_page)
-                    control_after = _sample(
-                        control_page, sample_page, after.get("animationStates", []) if after else []
-                    )
+                    reference_animations = before.get("animationStates", []) if before else []
+                    after = _sample(page, sample_page, reference_animations)
+                    control_after = _sample(control_page, sample_page, reference_animations)
                     input_changed = _input_response_fraction(before, after, control_before, control_after)
                     if input_changed < 0.05:
                         errors.append("no_input_response")

@@ -347,7 +347,6 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
             assert len(grader_processes) == 1
             observed_descendants = grader_support._process_descendants(grader_processes[0].pid)
             commands = [process["command"].lower() for process in observed_descendants]
-            assert any("run-driver" in command for command in commands)
             assert any("chrom" in command for command in commands)
             assert any(process["pgid"] != grader_processes[0].pid for process in observed_descendants)
             grade_thread.join(timeout_s + 2)

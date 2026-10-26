@@ -586,13 +586,16 @@ _BITMAP_SAMPLE = """quad => {
   if (!ctx) return {ok:false};
   const positions = [];
   const bitmapAlpha = [];
+  const bitmapPixels = [];
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   const step = Math.max(1, Math.floor(Math.sqrt(canvas.width * canvas.height / 12000)));
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
     positions.push(mapPoint((x+0.5)/canvas.width,(y+0.5)/canvas.height));
-    bitmapAlpha.push(pixels[(y*canvas.width+x)*4+3]);
+    const pixel = (y*canvas.width+x)*4;
+    bitmapAlpha.push(pixels[pixel+3]);
+    bitmapPixels.push([pixels[pixel],pixels[pixel+1],pixels[pixel+2],pixels[pixel+3]]);
   }
-  return {ok:true,positions,bitmapAlpha,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
+  return {ok:true,positions,bitmapAlpha,bitmapPixels,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 
@@ -641,12 +644,14 @@ def _input_response_fraction(before: dict, after: dict, control_before: dict, co
         return 0.0
     if any(len(sample["displayedPixels"]) != len(before["displayedPixels"]) for sample in samples):
         return 0.0
+    if any(len(sample["bitmapPixels"]) != len(before["bitmapPixels"]) for sample in samples):
+        return 0.0
     mask = set().union(*(_visible_foreground_mask(sample, include_broad_contrast=False) for sample in samples))
     mask = {i for i in mask if all(sample["displayedPixels"][i] is not None for sample in samples)}
     changed = 0
     for i in mask:
-        input_delta = [after["displayedPixels"][i][c] - before["displayedPixels"][i][c] for c in range(3)]
-        control_delta = [control_after["displayedPixels"][i][c] - control_before["displayedPixels"][i][c] for c in range(3)]
+        input_delta = [after["bitmapPixels"][i][c] - before["bitmapPixels"][i][c] for c in range(4)]
+        control_delta = [control_after["bitmapPixels"][i][c] - control_before["bitmapPixels"][i][c] for c in range(4)]
         if _color_distance(input_delta, control_delta) > 24:
             changed += 1
     return changed / max(1, len(mask))

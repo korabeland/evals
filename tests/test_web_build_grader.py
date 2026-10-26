@@ -208,6 +208,7 @@ def test_unhandled_waapi_pulse_does_not_count_as_mouse_response(tmp_path):
     assert verdict.status == "fail"
     grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
     assert "no_input_response" in grader_output["details"]
+    assert grader_output["input_changed_fraction"] == 0
 
 
 def test_moving_glyphs_are_not_diluted_by_smooth_canvas_background(tmp_path):

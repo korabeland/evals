@@ -1,0 +1,387 @@
+"""End-to-end checks for the deterministic headless browser grader."""
+
+import json
+import os
+import signal
+import shutil
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from grading import Verdict, grade, load_task
+import config
+import runner
+from tasks.web_build import grader_support
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "web_build"
+PACK = ROOT / "tasks" / "web_build"
+
+
+def test_pack_is_discovered_with_four_tasks():
+    pack = config.discover_packs(ROOT / "tasks")["web-build"]
+
+    assert [task.id for task in runner._load_pack_tasks(pack, None)] == [
+        "t1_canvas_card",
+        "t2_animated_orbit",
+        "t3_mouse_orbit",
+        "t4_ascii_pyramid",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "task_dir"),
+    [
+        ("good_static", "t1_canvas_card"),
+        ("good_interactive", "t3_mouse_orbit"),
+        ("good_animated", "t2_animated_orbit"),
+        ("good_sparse_interactive", "t4_ascii_pyramid"),
+        ("good_equal_brightness_colors", "t1_canvas_card"),
+        ("good_transparent_canvas", "t1_canvas_card"),
+        ("good_held_drag", "t3_mouse_orbit"),
+        ("good_bordered_canvas", "t1_canvas_card"),
+        ("good_faint_transparent_canvas", "t1_canvas_card"),
+        ("good_css_opacity_canvas", "t1_canvas_card"),
+        ("good_flipped_canvas", "t1_canvas_card"),
+        ("good_css_background_alpha_canvas", "t1_canvas_card"),
+        ("good_ancestor_transformed_canvas", "t1_canvas_card"),
+        ("good_perspective_individual_transform_canvas", "t1_canvas_card"),
+    ],
+)
+def test_known_good_pages_pass(tmp_path, fixture, task_dir):
+    workspace = tmp_path / "workspace"
+    shutil.copytree(FIXTURES / fixture, workspace)
+
+    verdict = grade(load_task(PACK / task_dir), workspace)
+
+    assert verdict == Verdict("pass", "")
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert grader_output["canvas_variance"] >= 20
+    if task_dir in {"t3_mouse_orbit", "t4_ascii_pyramid"}:
+        assert grader_output["input_changed_fraction"] >= 0.05
+
+
+@pytest.mark.parametrize(
+    ("fixture", "task_dir", "detail"),
+    [
+        ("broken_blank", "t1_canvas_card", "blank_canvas"),
+        ("broken_invisible", "t1_canvas_card", "blank_canvas"),
+        ("broken_occluded", "t1_canvas_card", "blank_canvas"),
+        ("broken_no_input", "t3_mouse_orbit", "no_input_response"),
+        ("broken_blink_no_input", "t3_mouse_orbit", "no_input_response"),
+        ("broken_css_pulse_no_input", "t3_mouse_orbit", "no_input_response"),
+        ("broken_waapi_pulse_no_input", "t3_mouse_orbit", "no_input_response"),
+        ("broken_input_callback_error", "t3_mouse_orbit", "page.exception"),
+        ("broken_console_error", "t1_canvas_card", "console.error"),
+        ("broken_remote", "t1_canvas_card", "remote_request"),
+        ("broken_remote_websocket", "t1_canvas_card", "remote_websocket"),
+        ("broken_remote_worker_websocket", "t1_canvas_card", "remote_websocket"),
+        ("good_static", "t2_animated_orbit", "animation_not_observed"),
+    ],
+)
+def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
+    workspace = tmp_path / "workspace"
+    shutil.copytree(FIXTURES / fixture, workspace)
+
+    verdict = grade(load_task(PACK / task_dir), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert detail in grader_output["details"]
+    if fixture == "broken_remote":
+        assert grader_output["remote_requests"] == ["https://example.com/data.json"]
+    if fixture == "broken_remote_websocket":
+        assert grader_output["remote_websockets"] == ["wss://example.com/socket"]
+    if fixture == "broken_remote_worker_websocket":
+        assert any(url.startswith("wss://example.com") for url in grader_output["remote_websockets"])
+
+
+def test_canvas_visibility_uses_content_geometry_and_displayed_contrast(tmp_path):
+    bordered = tmp_path / "bordered"
+    shutil.copytree(FIXTURES / "good_bordered_canvas", bordered)
+    (bordered / "app.js").write_text(
+        "const ctx=document.querySelector('canvas').getContext('2d');"
+        "ctx.fillStyle='#ffd889';ctx.fillRect(100,200,20,180);"
+    )
+    assert grade(load_task(PACK / "t1_canvas_card"), bordered) == Verdict("pass", "")
+
+    transitioned = tmp_path / "transitioned"
+    shutil.copytree(FIXTURES / "good_static", transitioned)
+    with (transitioned / "styles.css").open("a") as styles:
+        styles.write("canvas { transition: visibility 1s; }")
+    assert grade(load_task(PACK / "t1_canvas_card"), transitioned) == Verdict("pass", "")
+
+    low_contrast = tmp_path / "low-contrast"
+    shutil.copytree(FIXTURES / "good_static", low_contrast)
+    (low_contrast / "styles.css").write_text(
+        "html,body{margin:0;background:#000}canvas{display:block;width:800px;height:600px}"
+    )
+    (low_contrast / "app.js").write_text(
+        "const ctx=document.querySelector('canvas').getContext('2d');"
+        "ctx.fillStyle='#000';ctx.fillRect(0,0,800,600);"
+        "ctx.fillStyle='#0c0c0c';ctx.fillRect(400,0,400,600);"
+    )
+    assert grade(load_task(PACK / "t1_canvas_card"), low_contrast) == Verdict("pass", "")
+
+
+def test_css_background_does_not_count_as_canvas_drawing(tmp_path):
+    workspace = tmp_path / "css-background-only"
+    workspace.mkdir()
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head>'
+        '<body><canvas width="800" height="600"></canvas>'
+        '<script src="/app.js"></script>'
+        '</body></html>'
+    )
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px;"
+        "background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 12px)}"
+    )
+    (workspace / "app.js").write_text(
+        "document.querySelector('canvas').animate([{opacity:.35},{opacity:.85}],"
+        "{duration:1000,iterations:Infinity});"
+    )
+
+    verdict = grade(load_task(PACK / "t1_canvas_card"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert "blank_canvas" in grader_output["details"]
+
+
+def test_paused_invisible_animation_does_not_count_as_canvas_drawing(tmp_path):
+    workspace = tmp_path / "paused-animation"
+    shutil.copytree(FIXTURES / "good_static", workspace)
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0;background:black}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
+        "ctx.fillStyle='white';ctx.fillRect(250,200,300,200);"
+        "const animation=canvas.animate([{opacity:0},{opacity:1}],{duration:500,fill:'forwards'});"
+        "animation.pause();animation.currentTime=0;"
+    )
+
+    verdict = grade(load_task(PACK / "t1_canvas_card"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert "blank_canvas" in grader_output["details"]
+
+
+def test_smooth_canvas_gradient_counts_as_visible_content(tmp_path):
+    workspace = tmp_path / "smooth-gradient"
+    shutil.copytree(FIXTURES / "good_static", workspace)
+    (workspace / "app.js").write_text(
+        "const ctx=document.querySelector('canvas').getContext('2d');"
+        "const gradient=ctx.createLinearGradient(0,0,800,0);"
+        "gradient.addColorStop(0,'black');gradient.addColorStop(1,'#646464');"
+        "ctx.fillStyle=gradient;ctx.fillRect(0,0,800,600);"
+    )
+
+    assert grade(load_task(PACK / "t1_canvas_card"), workspace) == Verdict("pass", "")
+
+
+def test_unhandled_waapi_pulse_does_not_count_as_mouse_response(tmp_path):
+    workspace = tmp_path / "waapi-pulse"
+    workspace.mkdir()
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><body><canvas width="800" height="600"></canvas>'
+        '<script src="/app.js"></script></body></html>'
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
+        "ctx.fillStyle='white';ctx.fillRect(250,200,300,200);"
+        "canvas.animate([{opacity:.7},{opacity:1}],{duration:640,iterations:Infinity});"
+    )
+
+    verdict = grade(load_task(PACK / "t3_mouse_orbit"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert "no_input_response" in grader_output["details"]
+    assert grader_output["input_changed_fraction"] == 0
+
+
+def test_moving_glyphs_are_not_diluted_by_smooth_canvas_background(tmp_path):
+    workspace = tmp_path / "glyph-response"
+    workspace.mkdir()
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><head><style>html,body{margin:0}canvas{display:block}</style></head>'
+        '<body><canvas width="800" height="600"></canvas><script src="/app.js"></script></body></html>'
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
+        "const gradient=ctx.createLinearGradient(0,0,800,0);gradient.addColorStop(0,'black');"
+        "gradient.addColorStop(1,'#646464');let offset=0,dragging=false;"
+        "function draw(){ctx.fillStyle=gradient;ctx.fillRect(0,0,800,600);"
+        "ctx.fillStyle='white';for(let y=0;y<10;y++)for(let x=0;x<10;x++)"
+        "ctx.fillRect(12+x*18+offset,12+y*18,6,6);requestAnimationFrame(draw)}draw();"
+        "canvas.addEventListener('pointerdown',()=>dragging=true);"
+        "canvas.addEventListener('pointermove',()=>{if(dragging)offset=300});"
+        "canvas.addEventListener('pointerup',()=>dragging=false);"
+    )
+
+    assert grade(load_task(PACK / "t3_mouse_orbit"), workspace) == Verdict("pass", "")
+
+
+@pytest.mark.parametrize("rewind", [False, True])
+def test_application_animation_pause_and_rewind_survive_input_sampling(tmp_path, rewind):
+    workspace = tmp_path / "animation-rewind"
+    workspace.mkdir()
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><head><style>html,body{margin:0}canvas{display:block}</style></head>'
+        '<body><div id="wrapper"><canvas width="800" height="600"></canvas></div>'
+        '<script src="/app.js"></script></body></html>'
+    )
+    script = (
+        "const canvas=document.querySelector('canvas'),wrapper=document.querySelector('#wrapper');"
+        "const ctx=canvas.getContext('2d');let offset=0,dragging=false,animation;"
+        "function draw(){ctx.fillStyle='#888';ctx.fillRect(0,0,800,600);ctx.fillStyle='white';"
+        "for(let y=0;y<10;y++)for(let x=0;x<10;x++)ctx.fillRect(12+x*18+offset,12+y*18,6,6);"
+        "requestAnimationFrame(draw)}draw();"
+        "setTimeout(()=>{animation=wrapper.animate([{opacity:1},{opacity:0}],"
+        "{duration:400,easing:'steps(1,end)',fill:'forwards'});animation.currentTime=200},700);"
+        "canvas.addEventListener('pointerdown',()=>{dragging=true;if(animation){animation.pause();"
+        + ("animation.currentTime=0;" if rewind else "")
+        + "}});"
+        "canvas.addEventListener('pointermove',()=>{if(dragging)offset=300});"
+        "canvas.addEventListener('pointerup',()=>dragging=false);"
+    )
+    (workspace / "app.js").write_text(script)
+
+    assert grade(load_task(PACK / "t3_mouse_orbit"), workspace) == Verdict("pass", "")
+
+
+def test_canvas_inline_background_survives_repeated_samples(tmp_path):
+    workspace = tmp_path / "inline-background"
+    workspace.mkdir()
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head>'
+        '<body><canvas style="background-color:black" width="800" height="600"></canvas>'
+        '<script src="/app.js"></script></body></html>'
+    )
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0;background:white}canvas{display:block;width:800px;height:600px}"
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let t=0;"
+        "function draw(){ctx.clearRect(0,0,800,600);ctx.fillStyle='white';"
+        "ctx.fillRect(80+Math.sin(t)*40,180,260,240);t+=.08;requestAnimationFrame(draw)}draw();"
+    )
+
+    assert grade(load_task(PACK / "t2_animated_orbit"), workspace) == Verdict("pass", "")
+
+
+def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkeypatch):
+    workspace = tmp_path / "spinning"
+    workspace.mkdir()
+    timeout_s = 8
+    script_started = threading.Event()
+
+    class StartedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            script_started.set()
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
+        def log_message(self, _format, *_args):
+            pass
+
+    marker_server = ThreadingHTTPServer(("127.0.0.1", 0), StartedHandler)
+    marker_server.daemon_threads = True
+    marker_thread = threading.Thread(target=marker_server.serve_forever, daemon=True)
+    marker_thread.start()
+    marker_url = f"http://127.0.0.1:{marker_server.server_port}/started"
+    (workspace / "index.html").write_text(
+        '<!doctype html><canvas></canvas><script src="/app.js"></script>'
+    )
+    (workspace / "styles.css").write_text("canvas { width: 100px; height: 100px; }")
+    (workspace / "app.js").write_text(
+        f"const marker=new XMLHttpRequest();marker.open('GET','{marker_url}',false);"
+        "marker.send();while(true){}"
+    )
+
+    grader_processes = []
+    observed_descendants = []
+    original_popen = subprocess.Popen
+
+    def capture_grader(*args, **kwargs):
+        command = args[0]
+        if "--worker" in command:
+            process = original_popen(*args, **kwargs)
+            grader_processes.append(process)
+            return process
+        return original_popen(*args, **kwargs)
+
+    outcome = {}
+
+    def run_grade():
+        outcome["result"] = grader_support.grade(
+            workspace,
+            require_input=False,
+            timeout_s=timeout_s,
+        )
+
+    started = time.monotonic()
+    grade_thread = threading.Thread(target=run_grade)
+    try:
+        with monkeypatch.context() as patcher:
+            patcher.setattr(grader_support.subprocess, "Popen", capture_grader)
+            grade_thread.start()
+            assert script_started.wait(timeout_s - 2), "the page script did not start before timeout"
+            assert len(grader_processes) == 1
+            observed_descendants = grader_support._process_descendants(grader_processes[0].pid)
+            commands = [process["command"].lower() for process in observed_descendants]
+            assert any("chrom" in command for command in commands)
+            assert any(process["pgid"] != grader_processes[0].pid for process in observed_descendants)
+            grade_thread.join(timeout_s + 2)
+        assert not grade_thread.is_alive()
+        elapsed = time.monotonic() - started
+
+        result = outcome["result"]
+        assert result["status"] == "fail"
+        assert result["failure_reason"] == "grader_timeout"
+        assert result["details"] == ["grader_timeout"]
+        assert elapsed < timeout_s + 2
+
+        exited_pids = {process["pid"] for process in grader_support._process_snapshot()}
+        assert grader_processes[0].pid not in exited_pids
+        assert not ({process["pid"] for process in observed_descendants} & exited_pids)
+    finally:
+        if grader_processes:
+            worker = grader_processes[0]
+            current_descendants = grader_support._process_descendants(worker.pid)
+            all_descendants = {
+                process["pid"]: process
+                for process in observed_descendants + current_descendants
+            }
+            grader_support._terminate_processes(list(all_descendants.values()))
+            try:
+                os.killpg(worker.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                try:
+                    os.kill(worker.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            worker.wait()
+            grader_support._wait_for_processes(all_descendants)
+        grade_thread.join(timeout_s + 7)
+        marker_server.shutdown()
+        marker_server.server_close()
+        marker_thread.join(timeout=2)

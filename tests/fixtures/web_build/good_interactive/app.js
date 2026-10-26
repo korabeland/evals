@@ -1,0 +1,3 @@
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let angle=0,drag=false,last=0;
+function draw(){ctx.clearRect(0,0,800,600);ctx.fillStyle='#101725';ctx.fillRect(0,0,800,600);ctx.save();ctx.translate(400,300);ctx.rotate(angle);ctx.fillStyle='#54dcff';ctx.shadowColor='#54dcff';ctx.shadowBlur=28;ctx.fillRect(-90,-90,180,180);ctx.shadowBlur=0;ctx.fillStyle='#f3fbff';ctx.fillRect(-55,-55,110,110);ctx.restore();requestAnimationFrame(draw)}
+canvas.addEventListener('pointerdown',e=>{drag=true;last=e.clientX;canvas.setPointerCapture(e.pointerId)});canvas.addEventListener('pointermove',e=>{if(drag){angle+=(e.clientX-last)*.018;last=e.clientX}});canvas.addEventListener('pointerup',()=>drag=false);draw();

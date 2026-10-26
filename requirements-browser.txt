@@ -1,0 +1,2 @@
+# Optional dependency for the browser-graded web-build pack.
+playwright==1.57.0

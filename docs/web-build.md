@@ -1,0 +1,26 @@
+# Web-build task pack
+
+`web-build` measures whether an agent can create a local interactive page with
+separate HTML, CSS, and JavaScript files. Its four tasks progress from a static
+canvas illustration to animation, mouse-controlled perspective, and an ASCII
+Pascal's Triangle pyramid. The tasks use Canvas 2D and require no runtime
+network resources or vendored libraries.
+
+The graders open each page in headless Chromium. They check that the page
+loads, the canvas has visible pixel variation, browser errors are absent, and
+no HTTP(S) or WebSocket request leaves localhost. The animated orbit task
+requires observable animation, and the last two tasks require a scripted
+mouse drag to change the rendered pixels. Each grader has a 45-second timeout.
+
+Install the optional pinned browser dependency and its Chromium build once:
+
+```sh
+python3 -m pip install -r requirements-browser.txt
+python3 -m playwright install chromium
+```
+
+The test suite installs that dependency and browser in CI. Tests use only
+checked-in fixtures and stub models; they never call a model service.
+
+For separate results files and their run, report, and publish commands, see the
+[nightly results guide](nightly-results.md).

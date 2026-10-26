@@ -190,6 +190,9 @@ def test_smooth_canvas_gradient_counts_as_visible_content(tmp_path):
 def test_unhandled_waapi_pulse_does_not_count_as_mouse_response(tmp_path):
     workspace = tmp_path / "waapi-pulse"
     workspace.mkdir()
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px}"
+    )
     (workspace / "index.html").write_text(
         '<!doctype html><html><body><canvas width="800" height="600"></canvas>'
         '<script src="/app.js"></script></body></html>'
@@ -210,6 +213,9 @@ def test_unhandled_waapi_pulse_does_not_count_as_mouse_response(tmp_path):
 def test_moving_glyphs_are_not_diluted_by_smooth_canvas_background(tmp_path):
     workspace = tmp_path / "glyph-response"
     workspace.mkdir()
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px}"
+    )
     (workspace / "index.html").write_text(
         '<!doctype html><html><head><style>html,body{margin:0}canvas{display:block}</style></head>'
         '<body><canvas width="800" height="600"></canvas><script src="/app.js"></script></body></html>'
@@ -233,6 +239,9 @@ def test_moving_glyphs_are_not_diluted_by_smooth_canvas_background(tmp_path):
 def test_application_animation_pause_and_rewind_survive_input_sampling(tmp_path, rewind):
     workspace = tmp_path / "animation-rewind"
     workspace.mkdir()
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0}canvas{display:block;width:800px;height:600px}"
+    )
     (workspace / "index.html").write_text(
         '<!doctype html><html><head><style>html,body{margin:0}canvas{display:block}</style></head>'
         '<body><div id="wrapper"><canvas width="800" height="600"></canvas></div>'
@@ -365,8 +374,11 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
             grader_support._terminate_processes(list(all_descendants.values()))
             try:
                 os.killpg(worker.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            except (ProcessLookupError, PermissionError):
+                try:
+                    os.kill(worker.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
             worker.wait()
             grader_support._wait_for_processes(all_descendants)
         grade_thread.join(timeout_s + 7)

@@ -136,12 +136,12 @@ def _terminate_processes(processes):
     for group_id in groups:
         try:
             os.killpg(group_id, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
     for process in reversed(list(unique.values())):
         try:
             os.kill(process["pid"], signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
     return sorted(unique)
 
@@ -162,8 +162,11 @@ def _stop_process_tree(worker):
     process_ids = _terminate_processes(descendants)
     try:
         os.killpg(worker.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    except (ProcessLookupError, PermissionError):
+        try:
+            os.kill(worker.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
     worker.communicate()
     return _wait_for_processes(process_ids)
 
@@ -293,9 +296,8 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                     websocket.connect_to_server()
                 else:
                     remote_websockets.append(request_url)
-                    websocket.close(code=1008, reason="Remote WebSockets are blocked")
 
-            context.route_web_socket("**/*", local_websocket_only)
+            context.route_web_socket(lambda _request_url: True, local_websocket_only)
 
             try:
                 page.goto(url, wait_until="load", timeout=7000)
@@ -449,7 +451,7 @@ def _sample(page, sample_page, reference_animations=None):
     sample["displayedPixels"] = rendered["displayedPixels"]
     sample["animationStates"] = animation_states
     sample["canvasContribution"] = [
-        shown is not None and baseline is not None and shown != baseline
+        shown is not None and baseline is not None and _color_distance(shown, baseline) > 2
         for shown, baseline in zip(rendered["displayedPixels"], rendered["baselinePixels"])
     ]
     channels = [channel for color in sample["displayedPixels"] if color is not None for channel in color]

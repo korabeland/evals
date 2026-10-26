@@ -452,10 +452,11 @@ def _sample(page, sample_page, reference_animations=None):
         {"screenshot": screenshot, "baselineScreenshot": baseline_screenshot, "positions": positions, "viewport": viewport},
     )
     sample["displayedPixels"] = rendered["displayedPixels"]
+    bitmap_alpha = sample.pop("bitmapAlpha")
     sample["animationStates"] = animation_states
     sample["canvasContribution"] = [
-        shown is not None and baseline is not None and _color_distance(shown, baseline) > 2
-        for shown, baseline in zip(rendered["displayedPixels"], rendered["baselinePixels"])
+        alpha > 0 and shown is not None and baseline is not None and _color_distance(shown, baseline) > 2
+        for alpha, shown, baseline in zip(bitmap_alpha, rendered["displayedPixels"], rendered["baselinePixels"])
     ]
     channels = [channel for color in sample["displayedPixels"] if color is not None for channel in color]
     mean = sum(channels) / max(1, len(channels))
@@ -584,11 +585,14 @@ _BITMAP_SAMPLE = """quad => {
   try { ctx = canvas.getContext('2d'); } catch (_) {}
   if (!ctx) return {ok:false};
   const positions = [];
+  const bitmapAlpha = [];
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   const step = Math.max(1, Math.floor(Math.sqrt(canvas.width * canvas.height / 12000)));
   for (let y=0; y<canvas.height; y+=step) for (let x=0; x<canvas.width; x+=step) {
     positions.push(mapPoint((x+0.5)/canvas.width,(y+0.5)/canvas.height));
+    bitmapAlpha.push(pixels[(y*canvas.width+x)*4+3]);
   }
-  return {ok:true,positions,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
+  return {ok:true,positions,bitmapAlpha,viewport:[innerWidth,innerHeight],columns:Math.ceil(canvas.width/step),rows:Math.ceil(canvas.height/step)};
 }"""
 
 

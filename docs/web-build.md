@@ -22,12 +22,5 @@ python3 -m playwright install chromium
 The test suite installs that dependency and browser in CI. Tests use only
 checked-in fixtures and stub models; they never call a model service.
 
-Use a separate results file for every web-build run and report:
-
-```sh
-python3 cli.py run --model MODEL --harness HARNESS --pack web-build --results playground-results.csv
-python3 cli.py report --results playground-results.csv
-```
-
-This keeps web-build rows out of `results.csv`. Do not append rows to either
-results file when changing the pack; overnight model runs happen separately.
+For separate results files and their run, report, and publish commands, see the
+[nightly results guide](nightly-results.md).

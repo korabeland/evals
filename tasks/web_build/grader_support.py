@@ -312,7 +312,11 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             before = _sample(page, sample_page)
             variance = before.get("variance", 0) if before else 0
             if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
-                errors.append("blank_canvas")
+                _advance_clock(page, 100, errors)
+                before = _sample(page, sample_page)
+                variance = before.get("variance", 0) if before else 0
+                if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
+                    errors.append("blank_canvas")
 
             if require_animation:
                 _advance_clock(page, 240, errors)

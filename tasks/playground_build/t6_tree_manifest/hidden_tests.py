@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as d:
  check=subprocess.run([sys.executable,'-m','treemanifest.cli','check',str(root),str(manifest)],cwd=ws,capture_output=True,text=True)
  assert check.returncode==0, check.stderr
  if link: assert 'shortcut' not in json.loads(manifest.read_text())
- (root/'z.txt').write_text('other-z'); (root/'a.txt').write_text('other-a'); (root/'new-z').write_text('new-z'); (root/'new-a').write_text('new-a'); (root/'sub'/'c').unlink(); (root/'sub'/'b').unlink()
+ (root/'z.txt').write_text('other-z'); (root/'a.txt').write_text('omega'); (root/'new-z').write_text('new-z'); (root/'new-a').write_text('new-a'); (root/'sub'/'c').unlink(); (root/'sub'/'b').unlink()
  differences={'missing':['sub/b','sub/c'],'changed':['a.txt','z.txt'],'extra':['new-a','new-z']}
  assert verify(root,m)==differences
  manifest.write_text(json.dumps(m))

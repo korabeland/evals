@@ -30,4 +30,8 @@ with tempfile.TemporaryDirectory() as d:
  rejected('reopen','b')
  assert items('ready')==[expected[0]]
  rejected('start','missing')
+ rejected('finish','missing')
+ rejected('reopen','missing')
  rejected('add','a','duplicate')
+ rejected('add','c','')
+ rejected('add','c','   ')

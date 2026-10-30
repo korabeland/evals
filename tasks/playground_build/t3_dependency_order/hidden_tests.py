@@ -17,5 +17,11 @@ with tempfile.TemporaryDirectory() as d:
  source.write_text(json.dumps(dynamic))
  r=subprocess.run([sys.executable,'-m','deporder.cli',str(source),str(out)],cwd=ws,capture_output=True,text=True)
  assert r.returncode==0 and out.read_text()=='b\na\nc\n'
- source.write_text('{'); r=subprocess.run([sys.executable,'-m','deporder.cli',str(source),str(out)],cwd=ws,capture_output=True,text=True)
- assert r.returncode!=0 and r.stderr and out.read_text()=='b\na\nc\n'
+ expected='b\na\nc\n'
+ for graph in [{'a':['missing']},{'a':['b'],'b':['a']}]:
+  source.write_text(json.dumps(graph))
+  r=subprocess.run([sys.executable,'-m','deporder.cli',str(source),str(out)],cwd=ws,capture_output=True,text=True)
+  assert r.returncode!=0 and r.stderr and out.read_text()==expected
+ source.write_text('{')
+ r=subprocess.run([sys.executable,'-m','deporder.cli',str(source),str(out)],cwd=ws,capture_output=True,text=True)
+ assert r.returncode!=0 and r.stderr and out.read_text()==expected

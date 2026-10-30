@@ -5,7 +5,7 @@ from .normalize import HEADER, normalize
 
 def read(path):
     with open(path,newline='',encoding='utf-8') as f:
-        reader=csv.DictReader(f)
+        reader=csv.DictReader(f,strict=True)
         if reader.fieldnames!=HEADER: raise ValueError('invalid headers')
         rows=[]
         for row in reader:

@@ -10,3 +10,8 @@ with tempfile.TemporaryDirectory() as d:
  with out.open(newline='') as f: assert list(csv.reader(f))==[['email','name','amount'],['a@example.com','Alice S','7.00'],['b@example.com','Bob','1.00'],['c@example.com','Cara','0.00']]
  before=out.read_bytes(); right.write_text('email,name,amount\nx@example.com,X,2.123\n')
  r=run(); assert r.returncode!=0 and r.stderr and out.read_bytes()==before
+ for side in ('left','right'):
+  left.write_text('email,name,amount\ny@example.com,Y,1\n')
+  right.write_text('email,name,amount\ny@example.com,Y,1\n')
+  (left if side=='left' else right).write_text('email,name,amount\nx@example.com,X,"1')
+  r=run(); assert r.returncode!=0 and r.stderr and out.read_bytes()==before

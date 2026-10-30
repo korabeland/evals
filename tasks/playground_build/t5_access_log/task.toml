@@ -1,0 +1,6 @@
+id = "t5_access_log"
+prompt = "prompt.md"
+artifacts = ["accesslog/parser.py", "accesslog/report.py", "accesslog/cli.py", "accesslog/__init__.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = []

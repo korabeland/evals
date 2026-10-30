@@ -1,0 +1,6 @@
+id = "t4_work_queue"
+prompt = "prompt.md"
+artifacts = ["workqueue/model.py", "workqueue/store.py", "workqueue/service.py", "workqueue/cli.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = []

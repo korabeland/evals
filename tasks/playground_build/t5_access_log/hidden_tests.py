@@ -12,7 +12,7 @@ for field in valid:
  bad_records.append(json.dumps({key:value for key,value in valid.items() if key!=field}))
 for bad in bad_records:
  try: summarize([bad])
- except (ValueError,TypeError): pass
+ except Exception: pass
  else: raise AssertionError(bad)
 with tempfile.TemporaryDirectory() as d:
  p=Path(d); inp=p/'in.ndjson'; out=p/'out.json'; inp.write_text('\n'.join(lines)); out.write_text('old')

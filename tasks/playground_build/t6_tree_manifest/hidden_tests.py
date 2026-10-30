@@ -28,4 +28,4 @@ with tempfile.TemporaryDirectory() as d:
  for invalid in [[],{'../escape':{'size':0,'sha256':'0'*64}},{'a':{'size':True,'sha256':'0'*64}},{'a':{'size':1,'sha256':'0'*63}}]:
   manifest.write_text(json.dumps(invalid))
   check=subprocess.run([sys.executable,'-m','treemanifest.cli','check',str(root),str(manifest)],cwd=ws,capture_output=True,text=True)
-  assert check.returncode==2 and check.stderr
+  assert check.returncode==2

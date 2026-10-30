@@ -803,10 +803,21 @@ def run(
                     )
                 if request_timeout is not None:
                     row["condition"] += f";mini-request-timeout={request_timeout}"
-                if t1_agent_timeout_s is not None:
-                    row["condition"] += f";t1-agent-timeout={t1_agent_timeout_s}"
-                if t2_agent_timeout_s is not None:
-                    row["condition"] += f";t2-agent-timeout={t2_agent_timeout_s}"
+                if pack == "coding-python-ladder":
+                    t1_timeout = next(
+                        timeout
+                        for task_id, timeout in agent_timeouts.items()
+                        if task_id.startswith("t1_")
+                    )
+                    t2_timeout = next(
+                        timeout
+                        for task_id, timeout in agent_timeouts.items()
+                        if task_id.startswith("t2_")
+                    )
+                    row["condition"] += (
+                        f";t1-agent-timeout={t1_timeout}"
+                        f";t2-agent-timeout={t2_timeout}"
+                    )
                 if thinking_override is not None:
                     row["condition"] += f";thinking={thinking_override}"
                 sampling_metadata = {

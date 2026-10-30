@@ -2,7 +2,7 @@
 
 The smoke pack is coding-python version 2. Historical version 1 rows remain unchanged and reports never pool the versions. Version 2 closes the calculator preservation, word-count edge-case, hard-coded CSV and password mutation gaps.
 
-Coding-python-ladder version 1 contains three T1 tasks and three T2 tasks. The tasks are original. T1 checks parser rules, room allocation and a CSV CLI. T2 checks persistent reservations, a compatible multi-file rename and two implementations of an event journal. The graders and their fixtures stay outside the agent workspace. The standard pass gives T1 a 240-second agent cap and T2 a 600-second cap. Each smoke task also declares its own cap. Grader timeouts remain separate.
+Coding-python-ladder version 1 contains three T1 tasks and three T2 tasks. The tasks are original. T1 checks parser rules, room allocation and a CSV CLI. T2 checks persistent reservations, a compatible multi-file rename and two implementations of an event journal. The graders and their fixtures stay outside the agent workspace. Each task declares its agent cap; the standard pass currently gives both T1 and T2 a 600-second cap. Grader timeouts remain separate.
 
 Run tests from the repository root:
 
@@ -51,7 +51,7 @@ For example, give Ornith 1200 seconds per T1 task:
 
     python3 cli.py run --model ornith-1.5-9b --harness pi --pack coding-python-ladder --reps 3 --long-time-pass --long-time-limit 1200
 
-Rows record the actual limit in sampling_params.agent_timeouts and condition's agent-limit entry. Reports keep different limits separate.
+Rows record the actual limits in sampling_params.agent_timeouts and condition, including the T1 and T2 caps. Reports keep different limits separate.
 
 For a temporary T1/T2 deadline experiment, use `--t1-agent-timeout-s SECONDS` and `--t2-agent-timeout-s SECONDS`. These change only the runner's agent deadline; task files and grader limits remain unchanged. They require the ladder pack and may raise or lower the task's normal agent limit. With `--long-time-pass`, the T1 override takes precedence over `--long-time-limit`; T2 overrides are refused because that pass selects T1 only.
 

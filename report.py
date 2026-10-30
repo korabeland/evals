@@ -294,7 +294,11 @@ def _blank(value, fmt: str = "{}") -> str:
 
 
 def tier_for(row):
-    match = re.match(r"t([0-4])_", row.get("task") or "")
+    match = (
+        re.match(r"t([0-4])_", row.get("task") or "")
+        if row.get("task_pack") == "coding-python-ladder"
+        else None
+    )
     return (
         "T" + match.group(1)
         if match

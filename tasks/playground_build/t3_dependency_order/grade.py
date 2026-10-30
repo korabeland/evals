@@ -1,6 +1,16 @@
-import json, subprocess, sys
+import json
+import subprocess
+import sys
 from pathlib import Path
-ws=Path(sys.argv[1]).resolve(); files=["deporder/graph.py","deporder/lockfile.py","deporder/cli.py","deporder/__init__.py"]
-if any(not (ws/f).is_file() for f in files): print(json.dumps({"status":"fail","failure_reason":"no_artifact"}))
+
+ws = Path(sys.argv[1]).resolve()
+files = ["deporder/graph.py", "deporder/lockfile.py", "deporder/cli.py", "deporder/__init__.py"]
+if any(not (ws / name).is_file() for name in files):
+    print(json.dumps({"status": "fail", "failure_reason": "no_artifact"}))
 else:
- r=subprocess.run([sys.executable,str(Path(__file__).with_name("hidden_tests.py")),str(ws)],cwd=ws,capture_output=True,text=True,timeout=30); (ws/"grader_stdout.txt").write_text(r.stdout+r.stderr); print(json.dumps({"status":"pass" if r.returncode==0 else "fail","failure_reason":"" if r.returncode==0 else "wrong_answer"}))
+    completion = "__eval_hidden_checks_completed__"
+    bootstrap = f"import runpy,sys; sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__'); print({completion!r})"
+    result = subprocess.run([sys.executable, "-c", bootstrap, str(Path(__file__).with_name("hidden_tests.py")), str(ws)], cwd=ws, capture_output=True, text=True)
+    completed = result.returncode == 0 and result.stdout.splitlines()[-1:] == [completion]
+    (ws / "hidden_tests.log").write_text(result.stdout + result.stderr)
+    print(json.dumps({"status": "pass" if completed else "fail", "failure_reason": "" if completed else "wrong_answer"}))

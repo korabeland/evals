@@ -7,9 +7,10 @@ with tempfile.TemporaryDirectory() as d:
     assert run("list").returncode == 0
     assert run("add", "2026-02-03", "food", "12.50", "lunch").returncode == 0
     assert run("add", "2026-02-04", "travel", "3", "bus").returncode == 0
+    assert run("add", "2026-02-05", "food", "2", "snack").returncode == 0
     rows = json.loads(run("list").stdout)
-    assert rows == [{"id": 1, "date": "2026-02-03", "category": "food", "amount": "12.50", "note": "lunch"}, {"id": 2, "date": "2026-02-04", "category": "travel", "amount": "3.00", "note": "bus"}]
-    assert json.loads(run("summary").stdout) == {"food": "12.50", "travel": "3.00"}
+    assert rows == [{"id": 1, "date": "2026-02-03", "category": "food", "amount": "12.50", "note": "lunch"}, {"id": 2, "date": "2026-02-04", "category": "travel", "amount": "3.00", "note": "bus"}, {"id": 3, "date": "2026-02-05", "category": "food", "amount": "2.00", "note": "snack"}]
+    assert json.loads(run("summary").stdout) == {"food": "14.50", "travel": "3.00"}
     before = p.read_bytes()
     for args in [("add", "2026-02-30", "food", "1", "bad"), ("add", "2026-02-05", "", "1", "bad"), ("add", "2026-02-05", "food", "0", "bad"), ("add", "2026-02-05", "food", "1.234", "bad")]:
         r = run(*args); assert r.returncode == 2 and r.stderr and p.read_bytes() == before

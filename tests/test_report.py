@@ -129,6 +129,34 @@ def test_four_cells_correct_fractions_and_f2_ordering(tmp_path):
     assert "0/2 (0%)" in lines[i_b_qwen]
 
 
+def test_playground_task_ids_aggregate_as_one_pack(tmp_path):
+    log_path = tmp_path / "results.csv"
+    task_ids = [
+        "t1_expense_ledger",
+        "t2_csv_reconcile",
+        "t3_dependency_order",
+        "t4_work_queue",
+        "t5_access_log",
+        "t6_tree_manifest",
+    ]
+    for index, task_id in enumerate(task_ids):
+        resultslog.append(
+            log_path,
+            _row(
+                task_pack="playground-build",
+                task_pack_version="1",
+                task=task_id,
+                status="pass" if index < 4 else "fail",
+            ),
+        )
+
+    payload = json.loads(_run_report(log_path, fmt="json"))
+    assert len(payload["cells"]) == 1
+    assert payload["cells"][0]["tier"] == "bench"
+    assert payload["cells"][0]["passes"] == 4
+    assert payload["cells"][0]["valid_runs"] == 6
+
+
 def test_ae2_local_and_cloud_cells_blank_where_na(tmp_path):
     log_path = tmp_path / "results.csv"
 

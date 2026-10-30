@@ -737,7 +737,7 @@ def run(
         if key_env and not os.environ.get(key_env):
             print(f"skip {name}: missing {key_env}", flush=True)
             continue
-        if entry.backend != "local" and any(
+        if pack == "coding-python-ladder" and entry.backend != "local" and any(
             t.id.startswith(("t3_", "t4_")) for t in tasks
         ):
             print(f"skip {name}: private T3/T4 tasks are local only", flush=True)

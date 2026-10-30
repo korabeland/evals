@@ -14,11 +14,12 @@ def read(path):
         return rows
 def merge(left,right):
     data={}
-    for row in read(left): data[row['email']]=row
-    for row in read(right):
-        old=data.get(row['email'])
-        if old: row={'email':row['email'],'name':row['name'] or old['name'],'amount':old['amount']+row['amount']}
-        data[row['email']]=row
+    for rows, prefer_name in ((read(left), False), (read(right), True)):
+        for row in rows:
+            old=data.get(row['email'])
+            if old:
+                row={'email':row['email'],'name':row['name'] if prefer_name and row['name'] else old['name'],'amount':old['amount']+row['amount']}
+            data[row['email']]=row
     return [data[k] for k in sorted(data)]
 def merge_files(left,right,output):
     rows=merge(left,right); p=Path(output); p.parent.mkdir(parents=True,exist_ok=True); fd,name=tempfile.mkstemp(dir=p.parent,text=True)

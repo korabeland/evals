@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import config
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PACK = ROOT / "tasks" / "playground_build"
@@ -61,3 +62,21 @@ def test_each_grader_accepts_reference_and_rejects_empty_or_partial_workspace(tm
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
         assert _grade(task_dir.name, partial)["status"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("task", "module"),
+    [
+        ("t3_dependency_order", "deporder/graph.py"),
+        ("t5_access_log", "accesslog/report.py"),
+        ("t6_tree_manifest", "treemanifest/manifest.py"),
+    ],
+)
+def test_early_zero_exit_from_imported_submission_does_not_pass(tmp_path, task, module):
+    workspace = tmp_path / task
+    shutil.copytree(FIXTURES / task, workspace)
+    (workspace / module).write_text("import sys\nsys.exit(0)\n")
+
+    verdict = _grade(task, workspace)
+
+    assert verdict == {"status": "fail", "failure_reason": "wrong_answer"}

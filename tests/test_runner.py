@@ -1192,6 +1192,56 @@ def test_tier_timeout_and_thinking_overrides_are_recorded(rig, monkeypatch):
         assert "thinking=off" in row["condition"]
 
 
+def test_tier_timeouts_from_pack_defaults_are_recorded(rig, monkeypatch):
+    import shutil
+
+    pack_dir = rig.tasks_dir / "toy_pack"
+    ladder_dir = rig.tasks_dir / "coding_python_ladder"
+    pack_dir.rename(ladder_dir)
+    (ladder_dir / "pack.toml").write_text('id = "coding-python-ladder"\nversion = "1"\n')
+    task_dir = ladder_dir / "toy_task"
+    task_dir.rename(ladder_dir / "t1_toy")
+    t1_dir = ladder_dir / "t1_toy"
+    (t1_dir / "task.toml").write_text(
+        (t1_dir / "task.toml").read_text().replace('id = "toy"', 'id = "t1_toy"')
+        + "agent_timeout_s = 50\n"
+    )
+    shutil.copytree(t1_dir, ladder_dir / "t2_toy")
+    (ladder_dir / "t2_toy" / "task.toml").write_text(
+        (ladder_dir / "t2_toy" / "task.toml")
+        .read_text()
+        .replace('id = "t1_toy"', 'id = "t2_toy"')
+        .replace("agent_timeout_s = 50", "agent_timeout_s = 70")
+    )
+    script = write_script(
+        rig.tmp_path, "ready.py", 'open("output.txt","w").write("READY")\n'
+    )
+    rig.adapters["ready"] = fake_adapter(script)
+    monkeypatch.setattr(
+        runner,
+        "_runtime_settings",
+        lambda entry, _upstream: (
+            {"context_length": None, "temperature": entry.temperature, "thinking": False},
+            {},
+            [],
+        ),
+    )
+
+    assert runner.run(
+        ["toy-model"],
+        ["ready"],
+        "coding-python-ladder",
+        models_toml=rig.models_toml,
+        tasks_dir=rig.tasks_dir,
+        results_path=rig.results_path,
+    ) == 0
+
+    rows = resultslog.read(rig.results_path)
+    assert [row["task"] for row in rows] == ["t1_toy", "t2_toy"]
+    for row in rows:
+        assert ";t1-agent-timeout=50;t2-agent-timeout=70" in row["condition"]
+
+
 def test_requested_conditions_survive_runtime_settings_failure(rig, monkeypatch):
     import shutil
 

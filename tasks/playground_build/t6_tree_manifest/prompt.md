@@ -1,0 +1,3 @@
+Build a local file-tree manifest tool in `treemanifest/`. Expose `build(root)` to return a mapping from each relative POSIX file path to its byte size and SHA-256 hex digest. Ignore directories and never follow symlinks. Expose `verify(root, manifest)` to return sorted lists named `missing`, `changed`, and `extra`.
+
+The CLI is `python -m treemanifest.cli create ROOT MANIFEST.json` or `check ROOT MANIFEST.json`. Create writes deterministic JSON. Check exits 0 only when the tree matches, otherwise exits 1 and prints the mismatch lists. Invalid manifest input exits 2. The manifest file itself is not part of the scanned tree unless it is under ROOT. Use only the standard library; do not access the network.

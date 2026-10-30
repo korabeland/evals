@@ -1,0 +1,6 @@
+id = "t3_dependency_order"
+prompt = "prompt.md"
+artifacts = ["deporder/graph.py", "deporder/lockfile.py", "deporder/cli.py", "deporder/__init__.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = []

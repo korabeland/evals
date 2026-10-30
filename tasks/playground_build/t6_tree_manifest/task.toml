@@ -1,0 +1,6 @@
+id = "t6_tree_manifest"
+prompt = "prompt.md"
+artifacts = ["treemanifest/manifest.py", "treemanifest/verify.py", "treemanifest/cli.py", "treemanifest/__init__.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = []

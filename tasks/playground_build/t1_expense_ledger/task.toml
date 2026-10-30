@@ -1,0 +1,6 @@
+id = "t1_expense_ledger"
+prompt = "prompt.md"
+artifacts = ["ledger/model.py", "ledger/storage.py", "ledger/service.py", "ledger/cli.py"]
+timeout_s = 180
+agent_timeout_s = 600
+seeds = []

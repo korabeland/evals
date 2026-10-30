@@ -1,0 +1,12 @@
+import subprocess, sys, tempfile
+from pathlib import Path
+ws=Path(sys.argv[1])
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d); left=p/'left.csv'; right=p/'right.csv'; out=p/'out.csv'
+ left.write_text('email,name,amount\n A@EXAMPLE.COM , Alice  Smith ,2.5\nb@example.com,Bob,1.00\n')
+ right.write_text('email,name,amount\na@example.com,Alice S,3.25\nc@example.com,Cara,0\n')
+ def run(): return subprocess.run([sys.executable,'-m','reconcile.cli',str(left),str(right),str(out)],cwd=ws,capture_output=True,text=True)
+ r=run(); assert r.returncode==0, r.stderr
+ assert out.read_text()=='email,name,amount\na@example.com,Alice S,5.75\nb@example.com,Bob,1.00\nc@example.com,Cara,0.00\n'
+ before=out.read_bytes(); right.write_text('email,name,amount\nx@example.com,X,2.123\n')
+ r=run(); assert r.returncode!=0 and r.stderr and out.read_bytes()==before

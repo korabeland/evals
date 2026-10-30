@@ -1,0 +1,3 @@
+Build a persistent command line work queue in four modules under `workqueue/`. Commands use `python -m workqueue.cli DB`: `add ID TITLE`, `start ID`, `finish ID`, `reopen ID`, `list`, and `ready`.
+
+Each item has `id`, `title`, and status `todo`, `doing`, or `done`. New items start as `todo`. Only todo items can start, only doing items can finish, and only done items can reopen. Duplicate IDs, unknown IDs, blank titles, and invalid transitions must fail without changing the JSON database. `list` prints all items sorted by ID; `ready` prints only todo items in that order. Errors go to stderr with a nonzero exit code. State must survive separate invocations. Use the standard library only, no network.

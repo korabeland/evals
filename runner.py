@@ -241,12 +241,22 @@ def _run_harness(
                     pass  # a killed writer may leave an incomplete last line
         submitted = next((e["time"] for e in events if e["event"] == "submitted"), None)
         ended = time.time()
-        (ws / "mini_process.json").write_text(json.dumps({
-            "pid": proc.pid, "started": process_started, "process_exit": ended,
-            "outcome": outcome, "returncode": proc.returncode,
-            "submitted": submitted,
-            "submission_to_exit_s": ended - submitted if submitted is not None else None,
-        }, indent=2))
+        (ws / "mini_process.json").write_text(
+            json.dumps(
+                {
+                    "pid": proc.pid,
+                    "started": process_started,
+                    "process_exit": ended,
+                    "outcome": outcome,
+                    "returncode": proc.returncode,
+                    "submitted": submitted,
+                    "submission_to_exit_s": ended - submitted
+                    if submitted is not None
+                    else None,
+                },
+                indent=2,
+            )
+        )
 
     stdout_path = ws / "harness_stdout.txt"
     stderr_path = ws / "harness_stderr.txt"
@@ -265,7 +275,11 @@ def _run_harness(
         try:
             proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            if mini and hasattr(signal, "SIGUSR1") and (ws / "mini_lifecycle.jsonl").exists():
+            if (
+                mini
+                and hasattr(signal, "SIGUSR1")
+                and (ws / "mini_lifecycle.jsonl").exists()
+            ):
                 try:
                     os.kill(proc.pid, signal.SIGUSR1)
                     time.sleep(0.05)  # let the diagnostic signal flush before SIGKILL
@@ -664,7 +678,9 @@ def run(
             ("--t2-agent-timeout-s", t2_agent_timeout_s),
         ):
             if value is not None and (type(value) is not int or value <= 0):
-                raise config.ConfigError(f"{option} must be a positive integer number of seconds")
+                raise config.ConfigError(
+                    f"{option} must be a positive integer number of seconds"
+                )
         if thinking_override not in (None, "on", "off"):
             raise config.ConfigError("--thinking must be on or off")
         registry = config.load_models(models_toml)
@@ -704,8 +720,12 @@ def run(
                 raise config.ConfigError(
                     "--t2-agent-timeout-s cannot be used with --long-time-pass, which runs T1 only"
                 )
-        if (t1_agent_timeout_s is not None or t2_agent_timeout_s is not None) and pack != "coding-python-ladder":
-            raise config.ConfigError("--t1-agent-timeout-s and --t2-agent-timeout-s require coding-python-ladder")
+        if (
+            t1_agent_timeout_s is not None or t2_agent_timeout_s is not None
+        ) and pack != "coding-python-ladder":
+            raise config.ConfigError(
+                "--t1-agent-timeout-s and --t2-agent-timeout-s require coding-python-ladder"
+            )
         if mini_request_timeout_s is not None and any(
             name != "mini-swe-agent" for name in harnesses
         ):
@@ -737,8 +757,10 @@ def run(
         if key_env and not os.environ.get(key_env):
             print(f"skip {name}: missing {key_env}", flush=True)
             continue
-        if pack == "coding-python-ladder" and entry.backend != "local" and any(
-            t.id.startswith(("t3_", "t4_")) for t in tasks
+        if (
+            pack == "coding-python-ladder"
+            and entry.backend != "local"
+            and any(t.id.startswith(("t3_", "t4_")) for t in tasks)
         ):
             print(f"skip {name}: private T3/T4 tasks are local only", flush=True)
             continue
@@ -769,8 +791,16 @@ def run(
     try:
         for i, (model_name, harness_name, task_obj, rep) in enumerate(cells, start=1):
             entry = registry[model_name]
-            runtime_entry = replace(entry, thinking=thinking_override) if thinking_override else entry
-            request_timeout = (mini_request_timeout_s or 120) if harness_name == "mini-swe-agent" else None
+            runtime_entry = (
+                replace(entry, thinking=thinking_override)
+                if thinking_override
+                else entry
+            )
+            request_timeout = (
+                (mini_request_timeout_s or 120)
+                if harness_name == "mini-swe-agent"
+                else None
+            )
             row = {
                 "run_id": run_id,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -793,7 +823,9 @@ def run(
                 mini_retry_policy = (
                     "single-attempt-v1" if harness_name == "mini-swe-agent" else None
                 )
-                row["condition"] = condition(runtime_entry) if condition else f"protocol={protocol}"
+                row["condition"] = (
+                    condition(runtime_entry) if condition else f"protocol={protocol}"
+                )
                 if mini_retry_policy is not None:
                     row["condition"] += f";mini-retry-policy={mini_retry_policy}"
                 if long_time_pass:
@@ -815,8 +847,7 @@ def run(
                         if task_id.startswith("t2_")
                     )
                     row["condition"] += (
-                        f";t1-agent-timeout={t1_timeout}"
-                        f";t2-agent-timeout={t2_timeout}"
+                        f";t1-agent-timeout={t1_timeout};t2-agent-timeout={t2_timeout}"
                     )
                 if thinking_override is not None:
                     row["condition"] += f";thinking={thinking_override}"
@@ -824,12 +855,32 @@ def run(
                     "protocol": protocol,
                     "agent_timeouts": agent_timeouts,
                     "mini_request_timeout_s": request_timeout,
-                    **({"mini_retry_policy": mini_retry_policy} if mini_retry_policy else {}),
+                    **(
+                        {"mini_retry_policy": mini_retry_policy}
+                        if mini_retry_policy
+                        else {}
+                    ),
                     "overrides": {
-                        **({"mini_request_timeout_s": mini_request_timeout_s} if mini_request_timeout_s is not None else {}),
-                        **({"t1_agent_timeout_s": t1_agent_timeout_s} if t1_agent_timeout_s is not None else {}),
-                        **({"t2_agent_timeout_s": t2_agent_timeout_s} if t2_agent_timeout_s is not None else {}),
-                        **({"thinking": thinking_override} if thinking_override is not None else {}),
+                        **(
+                            {"mini_request_timeout_s": mini_request_timeout_s}
+                            if mini_request_timeout_s is not None
+                            else {}
+                        ),
+                        **(
+                            {"t1_agent_timeout_s": t1_agent_timeout_s}
+                            if t1_agent_timeout_s is not None
+                            else {}
+                        ),
+                        **(
+                            {"t2_agent_timeout_s": t2_agent_timeout_s}
+                            if t2_agent_timeout_s is not None
+                            else {}
+                        ),
+                        **(
+                            {"thinking": thinking_override}
+                            if thinking_override is not None
+                            else {}
+                        ),
                     },
                     "requested": {
                         "context_length": entry.context_length,
@@ -853,7 +904,9 @@ def run(
                 proxy.stop()
                 proxy = LoggingProxy(upstream, PROXY_PORT, extra_headers=headers)
                 proxy.start()
-                settings, defaults, setting_notes = _runtime_settings(runtime_entry, upstream)
+                settings, defaults, setting_notes = _runtime_settings(
+                    runtime_entry, upstream
+                )
                 proxy.request_settings = settings
                 proxy.applied_settings = set()
                 proxy.unsupported_settings = (
@@ -898,7 +951,9 @@ def run(
                 proxy.metrics.reset()
                 if harness_name == "mini-swe-agent":
                     proxy.retain_mini_evidence(ws, task_obj.prompt_text)
-                argv, env = adapter.command(task_obj.prompt_text, runtime_entry, proxy_url)
+                argv, env = adapter.command(
+                    task_obj.prompt_text, runtime_entry, proxy_url
+                )
                 if harness_name == "mini-swe-agent":
                     env["EVAL_MINI_REQUEST_TIMEOUT_S"] = str(request_timeout)
                 if task_obj.id == "write_tests":

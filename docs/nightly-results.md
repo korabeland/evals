@@ -1,14 +1,13 @@
 # Publish nightly results
 
-Use a separate CSV when a run belongs to another evaluation set, such as
-Playground-aligned web-page tasks. This keeps those measurements separate from
-the original `results.csv` baselines. Pass the same repository-relative path to
-each command:
+Use `playground-results.csv` for Playground task packs. This keeps those
+measurements separate from the original `results.csv` baselines. Pass the same
+repository-relative path to each command:
 
 ```sh
-python3 cli.py run --model MODEL --harness HARNESS --pack PACK --results results-playground.csv
-python3 cli.py report --results results-playground.csv
-python3 cli.py publish-results --results results-playground.csv
+python3 cli.py run --model MODEL --harness HARNESS --pack PACK --results playground-results.csv
+python3 cli.py report --results playground-results.csv
+python3 cli.py publish-results --results playground-results.csv
 ```
 
 Without `--results`, commands continue to use `results.csv`.

@@ -58,6 +58,13 @@ context_length = 64000
 max_tokens = 49152
 thinking = "on"
 
+["laguna-xs.2"]          # MLX nvfp4, separate 64k eval copy of Ollama's Laguna XS.2 build
+tag = "laguna-xs.2:nvfp4-64k"
+backend = "local"
+context_length = 64000
+max_tokens = 49152
+thinking = "on"
+
 ["qwen3.6-27b-coding-64k"] # MLX nvfp4, separate 64k eval copy of qwen3.6:27b-coding-nvfp4 (dense 27B)
 tag = "qwen3.6:27b-coding-nvfp4-64k"
 backend = "local"

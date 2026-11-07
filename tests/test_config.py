@@ -55,6 +55,18 @@ def test_35b_reply_cap_matches_recorded_completion_range():
     assert models["qwen3.6-35b-a3b"].max_tokens == 49152
 
 
+def test_laguna_xs2_registry_entry():
+    models = load_models(runner.MODELS_TOML)
+
+    laguna = models["laguna-xs.2"]
+    assert laguna.tag == "laguna-xs.2:nvfp4-64k"
+    assert laguna.backend == "local"
+    assert laguna.context_length == 64000
+    assert laguna.max_tokens == 49152
+    assert laguna.thinking == "on"
+    assert models["lfm2.5-8b"].thinking == "off"
+
+
 def test_load_models_rejects_host_alias(tmp_path):
     models_toml = tmp_path / "models.toml"
     models_toml.write_text(

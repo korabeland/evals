@@ -64,6 +64,7 @@ def test_laguna_xs2_registry_entry():
     assert laguna.context_length == 64000
     assert laguna.max_tokens == 49152
     assert laguna.thinking == "on"
+    assert models["lfm2.5-8b"].thinking == "off"
 
 
 def test_load_models_rejects_host_alias(tmp_path):

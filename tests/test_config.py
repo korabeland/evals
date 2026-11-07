@@ -59,7 +59,7 @@ def test_laguna_xs2_registry_entry():
     models = load_models(runner.MODELS_TOML)
 
     laguna = models["laguna-xs.2"]
-    assert laguna.tag == "laguna-xs.2:nvfp4"
+    assert laguna.tag == "laguna-xs.2:nvfp4-64k"
     assert laguna.backend == "local"
     assert laguna.context_length == 64000
     assert laguna.max_tokens == 49152

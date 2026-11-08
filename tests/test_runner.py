@@ -149,8 +149,6 @@ def rig(tmp_path, monkeypatch):
     upstream (so digest/memory side-channels fail fast and blank), tracked
     workspaces, and an injectable fake-adapter registry."""
     adapters = {}
-    real_sandbox_command = runner.sandboxing.command
-    monkeypatch.setattr(runner.sandboxing, "command", lambda argv, env, ws, name: argv)
     StubProxy.instances.clear()
     monkeypatch.setattr(runner, "get_adapter", lambda name: adapters[name])
     monkeypatch.setattr(runner, "LoggingProxy", StubProxy)
@@ -194,7 +192,6 @@ def rig(tmp_path, monkeypatch):
         tasks_dir=make_pack(tmp_path),
         models_toml=make_models_toml(tmp_path),
         results_path=tmp_path / "results.csv",
-        real_sandbox_command=real_sandbox_command,
     )
     yield rig
     for ws in created:  # tidy up any kept-on-fail workspaces
@@ -216,8 +213,7 @@ def run_rig(rig, harnesses, reps=1, task=None, keep_passing_workspaces=False):
 
 
 @pytest.mark.skipif(not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec")
-def test_sandbox_denials_are_kept_in_result_notes(rig, monkeypatch):
-    monkeypatch.setattr(runner.sandboxing, "command", rig.real_sandbox_command)
+def test_sandbox_denials_are_kept_in_result_notes(rig, real_sandbox_launcher):
     fake_home = Path(__file__).resolve().parent / f".sandbox-home-{uuid.uuid4().hex}"
     desktop = fake_home / "Desktop"
     desktop.mkdir(parents=True)

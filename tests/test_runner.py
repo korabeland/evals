@@ -300,6 +300,30 @@ def test_long_sandbox_denial_keeps_error_head_in_result_notes(rig):
     assert len(note) <= len("sandbox denied write: ") + 240
 
 
+def test_repeated_sandbox_denials_keep_error_heads_and_count_omissions(rig):
+    script = write_script(
+        rig.tmp_path,
+        "repeated_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "for _ in range(9):\n"
+        "    print('EPERM: operation not permitted')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    note = resultslog.read(rig.results_path)[0]["notes"]
+    assert "EPERM: operation not permitted" in note
+    assert "more denials" in note
+    assert len(note) <= len("sandbox denied write: ") + 240
+
+
 def test_submitted_harness_that_stays_alive_remains_timeout(rig, monkeypatch):
     manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
     manifest.write_text(manifest.read_text() + "agent_timeout_s = 2\n")

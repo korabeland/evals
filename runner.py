@@ -364,32 +364,37 @@ def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
     if not lines:
         return ""
 
-    # Preserve a small amount for every recorded denial. Most runs have one;
-    # if there are many, the per-line budget keeps the result field bounded.
-    budget = max(1, (limit - len(lines) + 1) // len(lines))
+    def shorten(line: str, budget: int) -> str | None:
+        if len(line) <= budget:
+            return line
+        match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
+        if not match:
+            return None
+        head, quote, denied_path, closing_quote = match.groups()
+        available = budget - len(head) - len(quote) - len(closing_quote) - 3
+        if available < 2:
+            return None
+        left = (available + 1) // 2
+        right = available - left
+        return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
+
     shortened = []
     for line in lines:
-        if len(line) <= budget:
-            shortened.append(line)
-            continue
+        remaining_count = len(lines) - len(shortened) - 1
+        summary = f"(+{remaining_count} more denials)" if remaining_count else ""
+        separator = "\n" if shortened else ""
+        reserve = len(f"\n{summary}") if summary else 0
+        budget = limit - len("\n".join(shortened)) - len(separator) - reserve
+        kept = shorten(line, budget)
+        if kept is not None:
+            shortened.append(kept)
 
-        # Python's OSError ends with a quoted path. Elide its middle while
-        # retaining the errno/message and both ends of the path.
-        match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
-        if match:
-            head, quote, denied_path, closing_quote = match.groups()
-            available = budget - len(head) - len(quote) - len(closing_quote) - 3
-            if available > 1:
-                left = (available + 1) // 2
-                right = available - left
-                line = f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
-            else:
-                line = f"{head}{quote}{closing_quote}"
-        else:
-            line = line[:budget]
-        shortened.append(line)
-
-    return "\n".join(shortened)[:limit]
+    omitted = len(lines) - len(shortened)
+    summary = f"(+{omitted} more denials)" if omitted else ""
+    result = "\n".join(shortened)
+    if summary:
+        result = f"{result}\n{summary}" if result else summary
+    return result[:limit]
 
 
 def _trim_transcript(ws: Path) -> None:

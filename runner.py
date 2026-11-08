@@ -368,15 +368,31 @@ def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
         if len(line) <= budget:
             return line
         match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
-        if not match:
+        if match:
+            head, quote, denied_path, closing_quote = match.groups()
+            available = budget - len(head) - len(quote) - len(closing_quote) - 3
+            if available >= 2:
+                left = (available + 1) // 2
+                right = available - left
+                return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
+
+        lowered = line.casefold()
+        phrase = "operation not permitted"
+        phrase_end = lowered.find(phrase)
+        if phrase_end < 0:
             return None
-        head, quote, denied_path, closing_quote = match.groups()
-        available = budget - len(head) - len(quote) - len(closing_quote) - 3
-        if available < 2:
+        phrase_end += len(phrase)
+        starts = [
+            lowered.rfind(marker, 0, phrase_end - len(phrase))
+            for marker in ("eperm:", "[errno")
+        ]
+        starts = [start for start in starts if start >= 0]
+        start = max(starts) if starts else phrase_end - len(phrase)
+        head = line[start:phrase_end]
+        available = budget - len(head) - 3
+        if available < 1:
             return None
-        left = (available + 1) // 2
-        right = available - left
-        return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
+        return f"{head}...{line[-available:]}"
 
     shortened = []
     for line in lines:

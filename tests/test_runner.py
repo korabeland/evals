@@ -324,6 +324,41 @@ def test_repeated_sandbox_denials_keep_error_heads_and_count_omissions(rig):
     assert len(note) <= len("sandbox denied write: ") + 240
 
 
+@pytest.mark.parametrize(
+    "record_prefix",
+    [
+        "EPERM: operation not permitted: ",
+        '{"error":"EPERM: operation not permitted: ',
+    ],
+    ids=["plain", "json"],
+)
+def test_long_non_python_sandbox_denials_preserve_error_head(rig, record_prefix):
+    long_path = "deep-directory/" * 80 + "Desktop/outside.txt"
+    record = record_prefix + long_path
+    if record_prefix.startswith("{"):
+        record += '"}'
+    script = write_script(
+        rig.tmp_path,
+        "long_non_python_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        f"print({record!r})\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    note = resultslog.read(rig.results_path)[0]["notes"]
+    assert "EPERM: operation not permitted" in note
+    assert "Desktop/outside.txt" in note
+    assert len(note) <= len("sandbox denied write: ") + 240
+
+
 def test_submitted_harness_that_stays_alive_remains_timeout(rig, monkeypatch):
     manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
     manifest.write_text(manifest.read_text() + "agent_timeout_s = 2\n")

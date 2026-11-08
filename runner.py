@@ -358,6 +358,61 @@ def _read_tail(path: Path, limit: int) -> str:
         return stream.read(limit).decode(errors="replace")
 
 
+def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
+    """Keep denial message heads in result notes, shortening long paths."""
+    lines = [line for line in path.read_text().splitlines() if line]
+    if not lines:
+        return ""
+
+    def shorten(line: str, budget: int) -> str | None:
+        if len(line) <= budget:
+            return line
+        match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
+        if match:
+            head, quote, denied_path, closing_quote = match.groups()
+            available = budget - len(head) - len(quote) - len(closing_quote) - 3
+            if available >= 2:
+                left = (available + 1) // 2
+                right = available - left
+                return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
+
+        phrase = "operation not permitted"
+        phrase_match = re.search(phrase, line, re.IGNORECASE)
+        if not phrase_match:
+            return None
+        phrase_start = phrase_match.start()
+        starts = []
+        for marker in ("eperm:", "[errno"):
+            matches = list(re.finditer(re.escape(marker), line[:phrase_start], re.IGNORECASE))
+            if matches:
+                starts.append(matches[-1].start())
+        starts = [start for start in starts if start >= 0]
+        start = max(starts) if starts else phrase_start
+        head = line[start:phrase_match.end()]
+        available = budget - len(head) - 3
+        if available < 1:
+            return None
+        return f"{head}...{line[-available:]}"
+
+    shortened = []
+    for line in lines:
+        remaining_count = len(lines) - len(shortened) - 1
+        summary = f"(+{remaining_count} more denials)" if remaining_count else ""
+        separator = "\n" if shortened else ""
+        reserve = len(f"\n{summary}") if summary else 0
+        budget = limit - len("\n".join(shortened)) - len(separator) - reserve
+        kept = shorten(line, budget)
+        if kept is not None:
+            shortened.append(kept)
+
+    omitted = len(lines) - len(shortened)
+    summary = f"(+{omitted} more denials)" if omitted else ""
+    result = "\n".join(shortened)
+    if summary:
+        result = f"{result}\n{summary}" if result else summary
+    return result[:limit]
+
+
 def _trim_transcript(ws: Path) -> None:
     """Shrink a kept failed run's harness_stdout.txt; never raises.
 
@@ -1089,7 +1144,7 @@ def run(
                 row["failure_reason"] = verdict.failure_reason
                 sandbox_denials = ws / "sandbox_denials.txt"
                 denied = (
-                    _read_tail(sandbox_denials, 240).strip()
+                    _sandbox_denial_notes(sandbox_denials)
                     if sandbox_denials.exists()
                     else ""
                 )

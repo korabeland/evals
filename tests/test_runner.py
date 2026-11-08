@@ -328,7 +328,7 @@ def test_repeated_sandbox_denials_keep_error_heads_and_count_omissions(rig):
     "record_prefix",
     [
         "EPERM: operation not permitted: ",
-        '{"error":"EPERM: operation not permitted: ',
+        '{"error":"Straße EPERM: operation not permitted: ',
     ],
     ids=["plain", "json"],
 )

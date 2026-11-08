@@ -376,19 +376,19 @@ def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
                 right = available - left
                 return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
 
-        lowered = line.casefold()
         phrase = "operation not permitted"
-        phrase_end = lowered.find(phrase)
-        if phrase_end < 0:
+        phrase_match = re.search(phrase, line, re.IGNORECASE)
+        if not phrase_match:
             return None
-        phrase_end += len(phrase)
-        starts = [
-            lowered.rfind(marker, 0, phrase_end - len(phrase))
-            for marker in ("eperm:", "[errno")
-        ]
+        phrase_start = phrase_match.start()
+        starts = []
+        for marker in ("eperm:", "[errno"):
+            matches = list(re.finditer(re.escape(marker), line[:phrase_start], re.IGNORECASE))
+            if matches:
+                starts.append(matches[-1].start())
         starts = [start for start in starts if start >= 0]
-        start = max(starts) if starts else phrase_end - len(phrase)
-        head = line[start:phrase_end]
+        start = max(starts) if starts else phrase_start
+        head = line[start:phrase_match.end()]
         available = budget - len(head) - 3
         if available < 1:
             return None

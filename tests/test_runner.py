@@ -20,6 +20,7 @@ import textwrap
 import threading
 import time
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -209,6 +210,38 @@ def run_rig(rig, harnesses, reps=1, task=None, keep_passing_workspaces=False):
         results_path=rig.results_path,
         keep_passing_workspaces=keep_passing_workspaces,
     )
+
+
+def test_sandbox_denials_are_kept_in_result_notes(rig):
+    fake_home = Path(__file__).resolve().parent / f".sandbox-home-{uuid.uuid4().hex}"
+    desktop = fake_home / "Desktop"
+    desktop.mkdir(parents=True)
+    try:
+        script = write_script(
+            rig.tmp_path,
+            "sandbox_attempt.py",
+            f"from pathlib import Path\n"
+            f"Path('output.txt').write_text('READY')\n"
+            f"try:\n"
+            f"    Path({str(desktop / 'outside.txt')!r}).write_text('blocked')\n"
+            f"except OSError as exc:\n"
+            f"    print(exc, file=__import__('sys').stderr)\n",
+        )
+        env = dict(os.environ)
+        env["HOME"] = str(fake_home)
+        rig.adapters["pi"] = types.SimpleNamespace(
+            command=lambda prompt, entry, proxy_url: ([sys.executable, str(script)], env),
+            version=lambda: "fake 1.0",
+        )
+
+        assert run_rig(rig, ["pi"]) == 0
+        row = resultslog.read(rig.results_path)[0]
+        assert row["status"] == "pass"
+        assert "sandbox denied write:" in row["notes"]
+        assert "Operation not permitted" in row["notes"]
+        assert not (desktop / "outside.txt").exists()
+    finally:
+        shutil.rmtree(fake_home, ignore_errors=True)
 
 
 def test_submitted_harness_that_stays_alive_remains_timeout(rig, monkeypatch):

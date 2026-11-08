@@ -39,6 +39,7 @@ import grading
 import ollamaapi
 import resultslog
 import workspace
+import sandboxing
 from grading import Verdict
 from harnesses import get_adapter
 from proxy import LoggingProxy
@@ -226,6 +227,7 @@ def _run_harness(
     the half-written artifacts.
     """
     mini = (ws / "mini_prompt.txt").exists()
+    harness_name = env.get("EVAL_HARNESS_NAME")
     process_started = time.time()
 
     def record_exit(proc, outcome):
@@ -260,10 +262,24 @@ def _run_harness(
 
     stdout_path = ws / "harness_stdout.txt"
     stderr_path = ws / "harness_stderr.txt"
+
+    def record_sandbox_denials() -> None:
+        lines = []
+        for output_path in (stderr_path, stdout_path):
+            try:
+                lines.extend(
+                    line for line in output_path.read_text(errors="replace").splitlines()
+                    if "Operation not permitted" in line
+                )
+            except OSError:
+                continue
+        if lines:
+            (ws / "sandbox_denials.txt").write_text("\n".join(lines) + "\n")
+
     with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
         try:
             proc = subprocess.Popen(
-                argv,
+                sandboxing.command(argv, env, ws, harness_name),
                 env=env,
                 cwd=ws,
                 stdout=out,
@@ -286,6 +302,7 @@ def _run_harness(
                 except ProcessLookupError:
                     pass
             grading.kill_process_group(proc)
+            record_sandbox_denials()
             record_exit(proc, "timeout")
             return "timeout", ""
         except KeyboardInterrupt:
@@ -298,8 +315,10 @@ def _run_harness(
             # proxy); the loop's `except Exception` deliberately lets
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
+            record_sandbox_denials()
             record_exit(proc, "interrupted")
             raise
+    record_sandbox_denials()
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
         if lifecycle.exists():
@@ -972,6 +991,7 @@ def run(
                     poller.start()
                 try:
                     started = time.monotonic()
+                    env["EVAL_HARNESS_NAME"] = harness_name
                     outcome, detail = _run_harness(
                         argv,
                         env,
@@ -1056,12 +1076,20 @@ def run(
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason
+                sandbox_denials = ws / "sandbox_denials.txt"
+                denied = (
+                    sandbox_denials.read_text(errors="replace").strip()
+                    if sandbox_denials.exists()
+                    else ""
+                )
                 kept = workspace.cleanup(
                     ws, verdict.status == "pass", keep_passed=keep_passing_workspaces
                 )
                 notes_parts = []
                 if kept is not None:
                     notes_parts.append(str(kept))
+                if denied:
+                    notes_parts.append(f"sandbox denied write: {denied[-240:]}")
                 if snap.get("errored_calls"):
                     notes_parts.append(
                         f"proxy: {snap['errored_calls']} call(s) errored"

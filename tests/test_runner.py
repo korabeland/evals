@@ -273,6 +273,33 @@ def test_node_style_sandbox_denial_is_kept_in_result_notes(rig):
     assert "EPERM: operation not permitted" in row["notes"]
 
 
+def test_long_sandbox_denial_keeps_error_head_in_result_notes(rig):
+    long_path = "/private/tmp/" + "deep-directory/" * 80 + "Desktop/outside.txt"
+    denial = f"[Errno 1] Operation not permitted: '{long_path}'"
+    script = write_script(
+        rig.tmp_path,
+        "long_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        f"print({denial!r}, file=__import__('sys').stderr)\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    note = row["notes"]
+    assert note.startswith("sandbox denied write: [Errno 1] Operation not permitted")
+    assert "..." in note
+    assert "Desktop/outside.txt" in note
+    assert len(note) <= len("sandbox denied write: ") + 240
+
+
 def test_submitted_harness_that_stays_alive_remains_timeout(rig, monkeypatch):
     manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
     manifest.write_text(manifest.read_text() + "agent_timeout_s = 2\n")

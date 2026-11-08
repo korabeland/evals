@@ -358,6 +358,40 @@ def _read_tail(path: Path, limit: int) -> str:
         return stream.read(limit).decode(errors="replace")
 
 
+def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
+    """Keep denial message heads in result notes, shortening long paths."""
+    lines = [line for line in path.read_text().splitlines() if line]
+    if not lines:
+        return ""
+
+    # Preserve a small amount for every recorded denial. Most runs have one;
+    # if there are many, the per-line budget keeps the result field bounded.
+    budget = max(1, (limit - len(lines) + 1) // len(lines))
+    shortened = []
+    for line in lines:
+        if len(line) <= budget:
+            shortened.append(line)
+            continue
+
+        # Python's OSError ends with a quoted path. Elide its middle while
+        # retaining the errno/message and both ends of the path.
+        match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
+        if match:
+            head, quote, denied_path, closing_quote = match.groups()
+            available = budget - len(head) - len(quote) - len(closing_quote) - 3
+            if available > 1:
+                left = (available + 1) // 2
+                right = available - left
+                line = f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
+            else:
+                line = f"{head}{quote}{closing_quote}"
+        else:
+            line = line[:budget]
+        shortened.append(line)
+
+    return "\n".join(shortened)[:limit]
+
+
 def _trim_transcript(ws: Path) -> None:
     """Shrink a kept failed run's harness_stdout.txt; never raises.
 
@@ -1089,7 +1123,7 @@ def run(
                 row["failure_reason"] = verdict.failure_reason
                 sandbox_denials = ws / "sandbox_denials.txt"
                 denied = (
-                    _read_tail(sandbox_denials, 240).strip()
+                    _sandbox_denial_notes(sandbox_denials)
                     if sandbox_denials.exists()
                     else ""
                 )

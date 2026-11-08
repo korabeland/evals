@@ -268,7 +268,7 @@ def _run_harness(
         for output_path in (stderr_path, stdout_path):
             try:
                 lines.extend(
-                    line for line in output_path.read_text(errors="replace").splitlines()
+                    line for line in _read_tail(output_path, TRANSCRIPT_TAIL_BYTES).splitlines()
                     if "Operation not permitted" in line
                 )
             except OSError:
@@ -333,7 +333,7 @@ def _run_harness(
     record_exit(proc, "ok" if not proc.returncode else "nonzero_exit")
     if not proc.returncode:
         return "ok", ""
-    detail = f"exit code {proc.returncode}: {stderr_path.read_text(errors='replace')[-250:].strip()}"
+    detail = f"exit code {proc.returncode}: {_read_tail(stderr_path, 250).strip()}"
     return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 
 
@@ -345,6 +345,14 @@ PARTIAL_EVENT_TYPES = frozenset({"message_update", "tool_execution_update"})
 TRANSCRIPT_TAIL_BYTES = (
     64 * 1024
 )  # raw tail kept so a mid-stream crash stays diagnosable
+
+
+def _read_tail(path: Path, limit: int) -> str:
+    with path.open("rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(max(0, size - limit))
+        return stream.read(limit).decode(errors="replace")
 
 
 def _trim_transcript(ws: Path) -> None:
@@ -1078,7 +1086,7 @@ def run(
                 row["failure_reason"] = verdict.failure_reason
                 sandbox_denials = ws / "sandbox_denials.txt"
                 denied = (
-                    sandbox_denials.read_text(errors="replace").strip()
+                    _read_tail(sandbox_denials, 240).strip()
                     if sandbox_denials.exists()
                     else ""
                 )
@@ -1089,7 +1097,7 @@ def run(
                 if kept is not None:
                     notes_parts.append(str(kept))
                 if denied:
-                    notes_parts.append(f"sandbox denied write: {denied[-240:]}")
+                    notes_parts.append(f"sandbox denied write: {denied}")
                 if snap.get("errored_calls"):
                     notes_parts.append(
                         f"proxy: {snap['errored_calls']} call(s) errored"

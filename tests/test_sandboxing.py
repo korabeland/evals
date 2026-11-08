@@ -1,4 +1,5 @@
 import os
+import pytest
 import shutil
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import config
 import runner
 
 
+@pytest.mark.skipif(not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec")
 def test_every_registered_harness_runs_with_write_confinement(tmp_path):
     fake_home = Path(__file__).resolve().parent / f".sandbox-home-{uuid.uuid4().hex}"
     desktop = fake_home / "Desktop"

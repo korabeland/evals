@@ -10,8 +10,12 @@ import config
 import runner
 
 
-@pytest.mark.skipif(not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec")
-def test_every_registered_harness_runs_with_write_confinement(tmp_path, real_sandbox_launcher):
+@pytest.mark.skipif(
+    not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec"
+)
+def test_every_registered_harness_runs_with_write_confinement(
+    tmp_path, real_sandbox_launcher
+):
     fake_home = Path(__file__).resolve().parent / f".sandbox-home-{uuid.uuid4().hex}"
     desktop = fake_home / "Desktop"
     fake_home.mkdir()
@@ -50,7 +54,10 @@ def test_every_registered_harness_runs_with_write_confinement(tmp_path, real_san
                 "        print(f'{key}: {exc}', file=sys.stderr)\n"
             )
             outcome, detail = runner._run_harness(
-                [sys.executable, "-c", script], env, ws, 10,
+                [sys.executable, "-c", script],
+                env,
+                ws,
+                10,
             )
 
             assert outcome == "ok", f"{harness_name}: {detail}"

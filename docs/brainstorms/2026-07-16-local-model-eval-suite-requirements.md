@@ -260,7 +260,7 @@ Ollama Cloud use is credit-metered, so a blank cost must not be interpreted as f
 ### Deferred to Planning
 
 - ~~[Affects R6][Technical] Exact grading mechanism per coding task~~ — RESOLVED 2026-07-17: behavioral grading (run the code) with hand-written assertion tests, stdlib-only Python, against a declared artifact path. Full detail in the new "Grading mechanism" section below.
-- ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17: fresh system-temp dir per run (keep-on-fail); metrics via a logging proxy in front of Ollama, sequential runs. Full detail in the new "Isolation & metrics" section below.
+- ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17, updated 2026-11-08. See "Isolation & metrics" above for the current isolation and metrics contracts.
 - ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.
 - ~~[Affects R11][Technical] Cost computation source for cloud models~~: see "Cloud backends & cost" for the current decision.

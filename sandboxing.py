@@ -17,7 +17,10 @@ def _harness_state_paths(harness_name: str | None, env: dict[str, str]) -> list[
         "pi": ("PI_CODING_AGENT_DIR",),
         "claude-code": ("CLAUDE_CONFIG_DIR",),
         "opencode": (
-            "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
             "XDG_STATE_HOME",
         ),
         "mini-swe-agent": ("MSWEA_GLOBAL_CONFIG_DIR",),
@@ -41,7 +44,9 @@ def _harness_state_paths(harness_name: str | None, env: dict[str, str]) -> list[
     return paths
 
 
-def profile(workspace: str | Path, env: dict[str, str], harness_name: str | None = None) -> str:
+def profile(
+    workspace: str | Path, env: dict[str, str], harness_name: str | None = None
+) -> str:
     """Allow reads and network, but permit writes only to approved roots."""
     roots = [Path(workspace), Path(tempfile.gettempdir())]
     roots.extend(_harness_state_paths(harness_name, env))
@@ -59,7 +64,9 @@ def profile(workspace: str | Path, env: dict[str, str], harness_name: str | None
 
 
 def command(
-    argv: list[str], env: dict[str, str], workspace: str | Path,
+    argv: list[str],
+    env: dict[str, str],
+    workspace: str | Path,
     harness_name: str | None = None,
 ) -> list[str]:
     """Prefix a harness command with the built-in macOS sandbox."""

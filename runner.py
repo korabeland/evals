@@ -268,7 +268,10 @@ def _run_harness(
         for output_path in (stderr_path, stdout_path):
             try:
                 lines.extend(
-                    line for line in _read_tail(output_path, TRANSCRIPT_TAIL_BYTES).splitlines()
+                    line
+                    for line in _read_tail(
+                        output_path, TRANSCRIPT_TAIL_BYTES
+                    ).splitlines()
                     if "operation not permitted" in line.casefold()
                 )
             except OSError:

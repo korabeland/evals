@@ -20,6 +20,7 @@ import textwrap
 import threading
 import time
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -211,24 +212,91 @@ def run_rig(rig, harnesses, reps=1, task=None, keep_passing_workspaces=False):
     )
 
 
+@pytest.mark.skipif(
+    not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec"
+)
+def test_sandbox_denials_are_kept_in_result_notes(rig, real_sandbox_launcher):
+    fake_home = Path(__file__).resolve().parent / f".sandbox-home-{uuid.uuid4().hex}"
+    desktop = fake_home / "Desktop"
+    desktop.mkdir(parents=True)
+    try:
+        script = write_script(
+            rig.tmp_path,
+            "sandbox_attempt.py",
+            f"from pathlib import Path\n"
+            f"Path('output.txt').write_text('READY')\n"
+            f"try:\n"
+            f"    Path({str(desktop / 'outside.txt')!r}).write_text('blocked')\n"
+            f"except OSError as exc:\n"
+            f"    print(exc, file=__import__('sys').stderr)\n",
+        )
+        env = dict(os.environ)
+        env["HOME"] = str(fake_home)
+        rig.adapters["pi"] = types.SimpleNamespace(
+            command=lambda prompt, entry, proxy_url: (
+                [sys.executable, str(script)],
+                env,
+            ),
+            version=lambda: "fake 1.0",
+        )
+
+        assert run_rig(rig, ["pi"]) == 0
+        row = resultslog.read(rig.results_path)[0]
+        assert row["status"] == "pass"
+        assert "sandbox denied write:" in row["notes"]
+        assert "Operation not permitted" in row["notes"]
+        assert not (desktop / "outside.txt").exists()
+    finally:
+        shutil.rmtree(fake_home, ignore_errors=True)
+
+
+def test_node_style_sandbox_denial_is_kept_in_result_notes(rig):
+    script = write_script(
+        rig.tmp_path,
+        "node_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "print('EPERM: operation not permitted')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "pass"
+    assert "sandbox denied write:" in row["notes"]
+    assert "EPERM: operation not permitted" in row["notes"]
+
+
 def test_submitted_harness_that_stays_alive_remains_timeout(rig, monkeypatch):
     manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
     manifest.write_text(manifest.read_text() + "agent_timeout_s = 2\n")
-    script = write_script(rig.tmp_path, "submitted_sleep.py", """
+    script = write_script(
+        rig.tmp_path,
+        "submitted_sleep.py",
+        """
 import json, time
 from pathlib import Path
 Path('output.txt').write_text('READY')
 Path('mini_lifecycle.jsonl').write_text(json.dumps({'event':'submitted','time':time.time()})+'\\n')
 print('Submitted', flush=True)
 time.sleep(60)
-""")
+""",
+    )
     rig.adapters["mini-swe-agent"] = fake_adapter(script)
 
     def retain(self, ws, prompt):
         (ws / "mini_prompt.txt").write_text(prompt)
 
     monkeypatch.setattr(StubProxy, "retain_mini_evidence", retain, raising=False)
-    monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda self: None, raising=False)
+    monkeypatch.setattr(
+        StubProxy, "finish_mini_evidence", lambda self: None, raising=False
+    )
     assert run_rig(rig, ["mini-swe-agent"]) == 0
     row = resultslog.read(rig.results_path)[0]
     assert row["status"] == "fail" and row["failure_reason"] == "timeout"
@@ -694,7 +762,8 @@ def test_pi_prepare_regenerates_when_cap_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "models.json")
     monkeypatch.setattr(pi, "_ensured", set())
     monkeypatch.setattr(
-        pi, "ensure_provider_entry",
+        pi,
+        "ensure_provider_entry",
         lambda path, url, tag, max_tokens: calls.append(max_tokens),
     )
     entry = config.ModelEntry(
@@ -1143,14 +1212,23 @@ def test_tier_timeout_and_thinking_overrides_are_recorded(rig, monkeypatch):
     pack_dir = rig.tasks_dir / "toy_pack"
     ladder_dir = rig.tasks_dir / "coding_python_ladder"
     pack_dir.rename(ladder_dir)
-    (ladder_dir / "pack.toml").write_text('id = "coding-python-ladder"\nversion = "1"\n')
+    (ladder_dir / "pack.toml").write_text(
+        'id = "coding-python-ladder"\nversion = "1"\n'
+    )
     task_dir = ladder_dir / "toy_task"
     task_dir.rename(ladder_dir / "t1_toy")
     task_dir = ladder_dir / "t1_toy"
-    manifest = (task_dir / "task.toml").read_text().replace('id = "toy"', 'id = "t1_toy"')
+    manifest = (
+        (task_dir / "task.toml").read_text().replace('id = "toy"', 'id = "t1_toy"')
+    )
     (task_dir / "task.toml").write_text(manifest + "agent_timeout_s = 50\n")
     shutil.copytree(task_dir, ladder_dir / "t2_toy")
-    manifest = (ladder_dir / "t2_toy" / "task.toml").read_text().replace('id = "t1_toy"', 'id = "t2_toy"').replace("agent_timeout_s = 50", "agent_timeout_s = 70")
+    manifest = (
+        (ladder_dir / "t2_toy" / "task.toml")
+        .read_text()
+        .replace('id = "t1_toy"', 'id = "t2_toy"')
+        .replace("agent_timeout_s = 50", "agent_timeout_s = 70")
+    )
     (ladder_dir / "t2_toy" / "task.toml").write_text(manifest)
     script = write_script(
         rig.tmp_path, "ready.py", 'open("output.txt","w").write("READY")\n'
@@ -1160,22 +1238,29 @@ def test_tier_timeout_and_thinking_overrides_are_recorded(rig, monkeypatch):
         runner,
         "_runtime_settings",
         lambda entry, _upstream: (
-            {"context_length": None, "temperature": entry.temperature, "thinking": False},
+            {
+                "context_length": None,
+                "temperature": entry.temperature,
+                "thinking": False,
+            },
             {},
             [],
         ),
     )
-    assert runner.run(
-        ["toy-model"],
-        ["ready"],
-        "coding-python-ladder",
-        models_toml=rig.models_toml,
-        tasks_dir=rig.tasks_dir,
-        results_path=rig.results_path,
-        t1_agent_timeout_s=10,
-        t2_agent_timeout_s=20,
-        thinking_override="off",
-    ) == 0
+    assert (
+        runner.run(
+            ["toy-model"],
+            ["ready"],
+            "coding-python-ladder",
+            models_toml=rig.models_toml,
+            tasks_dir=rig.tasks_dir,
+            results_path=rig.results_path,
+            t1_agent_timeout_s=10,
+            t2_agent_timeout_s=20,
+            thinking_override="off",
+        )
+        == 0
+    )
     rows = resultslog.read(rig.results_path)
     assert [row["task"] for row in rows] == ["t1_toy", "t2_toy"]
     for row in rows:
@@ -1198,7 +1283,9 @@ def test_tier_timeouts_from_pack_defaults_are_recorded(rig, monkeypatch):
     pack_dir = rig.tasks_dir / "toy_pack"
     ladder_dir = rig.tasks_dir / "coding_python_ladder"
     pack_dir.rename(ladder_dir)
-    (ladder_dir / "pack.toml").write_text('id = "coding-python-ladder"\nversion = "1"\n')
+    (ladder_dir / "pack.toml").write_text(
+        'id = "coding-python-ladder"\nversion = "1"\n'
+    )
     task_dir = ladder_dir / "toy_task"
     task_dir.rename(ladder_dir / "t1_toy")
     t1_dir = ladder_dir / "t1_toy"
@@ -1221,20 +1308,27 @@ def test_tier_timeouts_from_pack_defaults_are_recorded(rig, monkeypatch):
         runner,
         "_runtime_settings",
         lambda entry, _upstream: (
-            {"context_length": None, "temperature": entry.temperature, "thinking": False},
+            {
+                "context_length": None,
+                "temperature": entry.temperature,
+                "thinking": False,
+            },
             {},
             [],
         ),
     )
 
-    assert runner.run(
-        ["toy-model"],
-        ["ready"],
-        "coding-python-ladder",
-        models_toml=rig.models_toml,
-        tasks_dir=rig.tasks_dir,
-        results_path=rig.results_path,
-    ) == 0
+    assert (
+        runner.run(
+            ["toy-model"],
+            ["ready"],
+            "coding-python-ladder",
+            models_toml=rig.models_toml,
+            tasks_dir=rig.tasks_dir,
+            results_path=rig.results_path,
+        )
+        == 0
+    )
 
     rows = resultslog.read(rig.results_path)
     assert [row["task"] for row in rows] == ["t1_toy", "t2_toy"]
@@ -1248,7 +1342,9 @@ def test_requested_conditions_survive_runtime_settings_failure(rig, monkeypatch)
     pack_dir = rig.tasks_dir / "toy_pack"
     ladder_dir = rig.tasks_dir / "coding_python_ladder"
     pack_dir.rename(ladder_dir)
-    (ladder_dir / "pack.toml").write_text('id = "coding-python-ladder"\nversion = "1"\n')
+    (ladder_dir / "pack.toml").write_text(
+        'id = "coding-python-ladder"\nversion = "1"\n'
+    )
     task_dir = ladder_dir / "toy_task"
     task_dir.rename(ladder_dir / "t1_toy")
     t1_dir = ladder_dir / "t1_toy"
@@ -1273,18 +1369,21 @@ def test_requested_conditions_survive_runtime_settings_failure(rig, monkeypatch)
         "_runtime_settings",
         lambda *_args: (_ for _ in ()).throw(RuntimeError("capabilities unavailable")),
     )
-    assert runner.run(
-        ["toy-model"],
-        ["mini-swe-agent"],
-        "coding-python-ladder",
-        models_toml=rig.models_toml,
-        tasks_dir=rig.tasks_dir,
-        results_path=rig.results_path,
-        mini_request_timeout_s=360,
-        t1_agent_timeout_s=720,
-        t2_agent_timeout_s=1080,
-        thinking_override="off",
-    ) == 0
+    assert (
+        runner.run(
+            ["toy-model"],
+            ["mini-swe-agent"],
+            "coding-python-ladder",
+            models_toml=rig.models_toml,
+            tasks_dir=rig.tasks_dir,
+            results_path=rig.results_path,
+            mini_request_timeout_s=360,
+            t1_agent_timeout_s=720,
+            t2_agent_timeout_s=1080,
+            thinking_override="off",
+        )
+        == 0
+    )
     rows = resultslog.read(rig.results_path)
     assert len(rows) == 2
     for row in rows:
@@ -1316,19 +1415,26 @@ def test_mini_request_timeout_is_sent_and_recorded(
         'import os\nopen("timeout.txt", "w").write(os.environ["EVAL_MINI_REQUEST_TIMEOUT_S"])\nopen("output.txt", "w").write("READY")\n',
     )
     rig.adapters["mini-swe-agent"] = fake_adapter(script)
-    monkeypatch.setattr(StubProxy, "retain_mini_evidence", lambda self, ws, prompt: None, raising=False)
-    monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda self: None, raising=False)
+    monkeypatch.setattr(
+        StubProxy, "retain_mini_evidence", lambda self, ws, prompt: None, raising=False
+    )
+    monkeypatch.setattr(
+        StubProxy, "finish_mini_evidence", lambda self: None, raising=False
+    )
     kwargs = {"mini_request_timeout_s": requested_timeout} if requested_timeout else {}
-    assert runner.run(
-        ["toy-model"],
-        ["mini-swe-agent"],
-        "toy-pack",
-        models_toml=rig.models_toml,
-        tasks_dir=rig.tasks_dir,
-        results_path=rig.results_path,
-        keep_passing_workspaces=True,
-        **kwargs,
-    ) == 0
+    assert (
+        runner.run(
+            ["toy-model"],
+            ["mini-swe-agent"],
+            "toy-pack",
+            models_toml=rig.models_toml,
+            tasks_dir=rig.tasks_dir,
+            results_path=rig.results_path,
+            keep_passing_workspaces=True,
+            **kwargs,
+        )
+        == 0
+    )
     row = resultslog.read(rig.results_path)[0]
     metadata = json.loads(row["sampling_params"])
     assert metadata["mini_request_timeout_s"] == effective_timeout
@@ -1337,33 +1443,48 @@ def test_mini_request_timeout_is_sent_and_recorded(
     assert (rig.created[0] / "timeout.txt").read_text() == str(effective_timeout)
 
 
-def test_mini_request_timeout_is_a_scored_failure_with_retry_policy_marker(rig, monkeypatch):
+def test_mini_request_timeout_is_a_scored_failure_with_retry_policy_marker(
+    rig, monkeypatch
+):
     rig.adapters["mini-swe-agent"] = fake_adapter("unused")
-    monkeypatch.setattr(StubProxy, "retain_mini_evidence", lambda *args: None, raising=False)
-    monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda *args: None, raising=False)
+    monkeypatch.setattr(
+        StubProxy, "retain_mini_evidence", lambda *args: None, raising=False
+    )
+    monkeypatch.setattr(
+        StubProxy, "finish_mini_evidence", lambda *args: None, raising=False
+    )
     monkeypatch.setattr(runner, "_run_harness", lambda *args: ("request_timeout", ""))
 
     assert run_rig(rig, ["mini-swe-agent"]) == 0
     row = resultslog.read(rig.results_path)[0]
     metadata = json.loads(row["sampling_params"])
     assert (row["status"], row["failure_reason"]) == ("fail", "request_timeout")
-    assert row["condition"] == "protocol=3;mini-retry-policy=single-attempt-v1;mini-request-timeout=120"
+    assert (
+        row["condition"]
+        == "protocol=3;mini-retry-policy=single-attempt-v1;mini-request-timeout=120"
+    )
     assert metadata["protocol"] == 3
     assert metadata["mini_retry_policy"] == "single-attempt-v1"
 
 
 def test_mini_request_timeout_rejects_other_harnesses_before_starting(rig, capsys):
     rig.adapters["ready"] = fake_adapter(write_script(rig.tmp_path, "ready.py", ""))
-    assert runner.run(
-        ["toy-model"],
-        ["ready"],
-        "toy-pack",
-        models_toml=rig.models_toml,
-        tasks_dir=rig.tasks_dir,
-        results_path=rig.results_path,
-        mini_request_timeout_s=5,
-    ) == 1
-    assert "applies only when every selected harness is mini-swe-agent" in capsys.readouterr().err
+    assert (
+        runner.run(
+            ["toy-model"],
+            ["ready"],
+            "toy-pack",
+            models_toml=rig.models_toml,
+            tasks_dir=rig.tasks_dir,
+            results_path=rig.results_path,
+            mini_request_timeout_s=5,
+        )
+        == 1
+    )
+    assert (
+        "applies only when every selected harness is mini-swe-agent"
+        in capsys.readouterr().err
+    )
     assert not rig.results_path.exists()
     assert not StubProxy.instances
 
@@ -1416,7 +1537,10 @@ def test_accepted_model_response_preserves_scored_outcome(
     assert row["failure_reason"] == (outcome if expected == "fail" else None)
 
 
-@pytest.mark.parametrize("failure", ["upstream connection failed: refused", "upstream HTTP 500: Server Error"])
+@pytest.mark.parametrize(
+    "failure",
+    ["upstream connection failed: refused", "upstream HTTP 500: Server Error"],
+)
 def test_mini_upstream_error_after_completed_reply_remains_infrastructure_error(
     rig, monkeypatch, failure
 ):
@@ -1428,8 +1552,12 @@ def test_mini_upstream_error_after_completed_reply_remains_infrastructure_error(
         upstream_error=failure,
     )
     monkeypatch.setattr(StubMetrics, "snapshot", lambda self: snapshot)
-    monkeypatch.setattr(StubProxy, "retain_mini_evidence", lambda *args: None, raising=False)
-    monkeypatch.setattr(StubProxy, "finish_mini_evidence", lambda *args: None, raising=False)
+    monkeypatch.setattr(
+        StubProxy, "retain_mini_evidence", lambda *args: None, raising=False
+    )
+    monkeypatch.setattr(
+        StubProxy, "finish_mini_evidence", lambda *args: None, raising=False
+    )
     rig.adapters["mini-swe-agent"] = fake_adapter("unused")
     monkeypatch.setattr(runner, "_run_harness", lambda *args: ("request_timeout", ""))
 

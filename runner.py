@@ -39,6 +39,7 @@ import grading
 import ollamaapi
 import resultslog
 import workspace
+import sandboxing
 from grading import Verdict
 from harnesses import get_adapter
 from proxy import LoggingProxy
@@ -226,6 +227,7 @@ def _run_harness(
     the half-written artifacts.
     """
     mini = (ws / "mini_prompt.txt").exists()
+    harness_name = env.get("EVAL_HARNESS_NAME")
     process_started = time.time()
 
     def record_exit(proc, outcome):
@@ -260,10 +262,27 @@ def _run_harness(
 
     stdout_path = ws / "harness_stdout.txt"
     stderr_path = ws / "harness_stderr.txt"
+
+    def record_sandbox_denials() -> None:
+        lines = []
+        for output_path in (stderr_path, stdout_path):
+            try:
+                lines.extend(
+                    line
+                    for line in _read_tail(
+                        output_path, TRANSCRIPT_TAIL_BYTES
+                    ).splitlines()
+                    if "operation not permitted" in line.casefold()
+                )
+            except OSError:
+                continue
+        if lines:
+            (ws / "sandbox_denials.txt").write_text("\n".join(lines) + "\n")
+
     with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
         try:
             proc = subprocess.Popen(
-                argv,
+                sandboxing.command(argv, env, ws, harness_name),
                 env=env,
                 cwd=ws,
                 stdout=out,
@@ -286,6 +305,7 @@ def _run_harness(
                 except ProcessLookupError:
                     pass
             grading.kill_process_group(proc)
+            record_sandbox_denials()
             record_exit(proc, "timeout")
             return "timeout", ""
         except KeyboardInterrupt:
@@ -298,8 +318,10 @@ def _run_harness(
             # proxy); the loop's `except Exception` deliberately lets
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
+            record_sandbox_denials()
             record_exit(proc, "interrupted")
             raise
+    record_sandbox_denials()
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
         if lifecycle.exists():
@@ -314,7 +336,7 @@ def _run_harness(
     record_exit(proc, "ok" if not proc.returncode else "nonzero_exit")
     if not proc.returncode:
         return "ok", ""
-    detail = f"exit code {proc.returncode}: {stderr_path.read_text(errors='replace')[-250:].strip()}"
+    detail = f"exit code {proc.returncode}: {_read_tail(stderr_path, 250).strip()}"
     return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 
 
@@ -326,6 +348,14 @@ PARTIAL_EVENT_TYPES = frozenset({"message_update", "tool_execution_update"})
 TRANSCRIPT_TAIL_BYTES = (
     64 * 1024
 )  # raw tail kept so a mid-stream crash stays diagnosable
+
+
+def _read_tail(path: Path, limit: int) -> str:
+    with path.open("rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(max(0, size - limit))
+        return stream.read(limit).decode(errors="replace")
 
 
 def _trim_transcript(ws: Path) -> None:
@@ -972,6 +1002,7 @@ def run(
                     poller.start()
                 try:
                     started = time.monotonic()
+                    env["EVAL_HARNESS_NAME"] = harness_name
                     outcome, detail = _run_harness(
                         argv,
                         env,
@@ -1056,12 +1087,20 @@ def run(
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason
+                sandbox_denials = ws / "sandbox_denials.txt"
+                denied = (
+                    _read_tail(sandbox_denials, 240).strip()
+                    if sandbox_denials.exists()
+                    else ""
+                )
                 kept = workspace.cleanup(
                     ws, verdict.status == "pass", keep_passed=keep_passing_workspaces
                 )
                 notes_parts = []
                 if kept is not None:
                     notes_parts.append(str(kept))
+                if denied:
+                    notes_parts.append(f"sandbox denied write: {denied}")
                 if snap.get("errored_calls"):
                     notes_parts.append(
                         f"proxy: {snap['errored_calls']} call(s) errored"

@@ -119,18 +119,18 @@ Infrastructure exits remain errors with their reason retained. Proven upstream o
 
 ## Isolation & metrics
 
-Resolved 2026-07-17 (grilling session). Settles the R3 sandboxing + metric-extraction question. Verified against the live Ollama API on this machine.
+Resolved 2026-07-17 (grilling session), updated 2026-11-08 for harness write confinement. The metric-extraction details were verified against the live Ollama API on this machine.
 
 **What isolation must guarantee (scoped deliberately):**
 
 - **(i) No cross-run contamination** — hard requirement; the same task runs many times (R14 repetitions, sweeps) and one run's leftover files must never fake another's result.
-- **(ii) No *accidental* host-file writes** — a confused relative path must land on scratch, not your real repos. Cheap mitigation, not hard enforcement.
-- **Out of scope for v1:** defending against *deliberate* absolute-path escape (the models are sometimes wrong, not adversarial), and git-diff baselines (grading asserts against a declared artifact path, so no tree-diff is needed). The Pi caveat, an agent writing to a self-invented sibling directory, is an accidental misplacement caught by the [artifact contract](#grading-mechanism). It does not justify OS-level sandboxing.
+- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace, system temp, and the selected harness's required state or configuration folders.
+- **Reads and network remain open.** The sandbox confines writes; it does not restrict what a harness can read or where it can connect.
 
 **Sandboxing mechanism:**
 
-- **A fresh system-temp dir per run** (`tempfile.mkdtemp()`), used as the harness's working directory. System temp keeps it safely off your repo tree (satisfies accidental-(ii)); a new dir per run satisfies (i). Not git worktrees (their change-detection value is moot under artifact-path grading) and not containers (heavier than the threat warrants) — the plainest thing that works (R13).
-- **Keep-on-fail lifecycle:** delete the workspace on `pass`; on `fail`/`error`, leave it and record its path in `notes`. Failures are the only runs worth inspecting, and the workspace is the only place the *why* lives (the log records that it failed, not the half-written files). Passing runs vanish so a 150-workspace sweep doesn't accumulate.
+- **A fresh system-temp dir per run** (`tempfile.mkdtemp()`), used as the harness's working directory. The harness process runs under macOS `sandbox-exec`: reads and network keep their current behavior, while writes are denied by default and allowed only inside the run workspace, system temp, and required harness state or configuration folders (for example `~/.qwen`). The grader and eval runner stay outside the sandbox. Refused writes are kept in the harness stderr log and summarized in the result row's notes, including for passing runs.
+- **Keep-on-fail lifecycle:** delete the workspace on `pass`; on `fail`/`error`, leave it and record its path in `notes`. Refused-write summaries stay in the append-only result row even when a passing workspace is deleted.
 - **Seeding:** a task declares its input files (e.g. `input.csv` for a filter task); the runner copies them into the fresh workspace before the harness starts. This lives in the harness-neutral task definition, never in an adapter.
 
 **Metric extraction — a logging proxy at the serving layer, not per-harness output parsing:**
@@ -260,7 +260,7 @@ Ollama Cloud use is credit-metered, so a blank cost must not be interpreted as f
 ### Deferred to Planning
 
 - ~~[Affects R6][Technical] Exact grading mechanism per coding task~~ — RESOLVED 2026-07-17: behavioral grading (run the code) with hand-written assertion tests, stdlib-only Python, against a declared artifact path. Full detail in the new "Grading mechanism" section below.
-- ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17: fresh system-temp dir per run (keep-on-fail); metrics via a logging proxy in front of Ollama, sequential runs. Full detail in the new "Isolation & metrics" section below.
+- ~~[Affects R3][Technical] How harness runs are sandboxed (temp dirs vs. git worktrees) and how per-run token counts are extracted~~ — RESOLVED 2026-07-17, updated 2026-11-08. See "Isolation & metrics" above for the current isolation and metrics contracts.
 - ~~[Affects R9][Technical] Log storage format (single CSV vs. SQLite)~~ — RESOLVED 2026-07-17: single append-only **CSV** with aggregation in code. Full rule and schema in the new "Results log format" section below.
 - [Affects R7][Needs research] Whether the reference repo's benchmark scripts run as-is against the current Ollama API version or need touch-ups.
 - ~~[Affects R11][Technical] Cost computation source for cloud models~~: see "Cloud backends & cost" for the current decision.

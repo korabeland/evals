@@ -270,7 +270,62 @@ def test_node_style_sandbox_denial_is_kept_in_result_notes(rig):
     row = resultslog.read(rig.results_path)[0]
     assert row["status"] == "pass"
     assert "sandbox denied write:" in row["notes"]
-    assert "EPERM: operation not permitted" in row["notes"]
+    assert "EPERM: Operation not permitted" in row["notes"]
+
+
+def test_run_temp_environment_is_inside_workspace(rig):
+    script = write_script(
+        rig.tmp_path,
+        "run_temp_environment.py",
+        "import os, tempfile\n"
+        "from pathlib import Path\n"
+        "root = Path.cwd().resolve()\n"
+        "tmp = Path(os.environ['TMPDIR']).resolve()\n"
+        "assert Path(os.environ['TEMP']).resolve() == tmp\n"
+        "assert Path(os.environ['TMP']).resolve() == tmp\n"
+        "assert tmp.is_relative_to(root)\n"
+        "assert Path(tempfile.gettempdir()).resolve() == tmp\n"
+        "with tempfile.NamedTemporaryFile() as f:\n"
+        "    assert Path(f.name).parent.resolve() == tmp\n"
+        "Path('output.txt').write_text('READY')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "pass"
+
+
+def test_pi_json_line_sandbox_denial_note_keeps_only_kind_and_path(rig):
+    script = write_script(
+        rig.tmp_path,
+        "pi_json_sandbox_attempt.py",
+        "import json\n"
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "denial = \"PermissionError: [Errno 1] Operation not permitted: '/tmp/test_ledger.json'\"\n"
+        "print(json.dumps({'type': 'message', 'text': denial + '\\n' + ('x' * 20000)}))\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    note = resultslog.read(rig.results_path)[0]["notes"]
+    assert note == (
+        "sandbox denied write: PermissionError: [Errno 1] Operation not permitted: "
+        "'/tmp/test_ledger.json'"
+    )
 
 
 def test_long_sandbox_denial_keeps_error_head_in_result_notes(rig):
@@ -319,7 +374,7 @@ def test_repeated_sandbox_denials_keep_error_heads_and_count_omissions(rig):
 
     assert run_rig(rig, ["pi"]) == 0
     note = resultslog.read(rig.results_path)[0]["notes"]
-    assert "EPERM: operation not permitted" in note
+    assert "EPERM: Operation not permitted" in note
     assert "more denials" in note
     assert len(note) <= len("sandbox denied write: ") + 240
 
@@ -354,7 +409,7 @@ def test_long_non_python_sandbox_denials_preserve_error_head(rig, record_prefix)
 
     assert run_rig(rig, ["pi"]) == 0
     note = resultslog.read(rig.results_path)[0]["notes"]
-    assert "EPERM: operation not permitted" in note
+    assert "EPERM: Operation not permitted" in note
     assert "Desktop/outside.txt" in note
     assert len(note) <= len("sandbox denied write: ") + 240
 

@@ -359,53 +359,58 @@ def _read_tail(path: Path, limit: int) -> str:
 
 
 def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
-    """Keep denial message heads in result notes, shortening long paths."""
-    lines = [line for line in path.read_text().splitlines() if line]
-    if not lines:
+    """Keep only sandbox denial kinds and paths in result notes."""
+    text = path.read_text()
+    if not text:
         return ""
 
-    def shorten(line: str, budget: int) -> str | None:
-        if len(line) <= budget:
-            return line
-        match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
-        if match:
-            head, quote, denied_path, closing_quote = match.groups()
-            available = budget - len(head) - len(quote) - len(closing_quote) - 3
-            if available >= 2:
-                left = (available + 1) // 2
-                right = available - left
-                return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
+    # Transcripts can be plain text or one large JSON line. Extract matches
+    # across the whole text so JSON framing and escaped quotes do not leak
+    # into the result note.
+    denial = re.compile(
+        r"(?:(?P<kind>PermissionError:\s*)?(?P<errno>\[Errno\s+\d+\]\s*)?|"
+        r"(?P<eperm>EPERM:\s*))Operation not permitted"
+        r"(?::\s*(?:(?P<quote>['\"])(?P<path>.*?)(?P=quote)|"
+        r"(?P<bare_path>[^'\"\r\n]+?)(?=['\"\r\n]|$)))?",
+        re.IGNORECASE,
+    )
+    extracted = []
+    for match in denial.finditer(text):
+        prefix = (match.group("kind") or "") + (match.group("errno") or "")
+        prefix += match.group("eperm") or ""
+        phrase = f"{prefix}Operation not permitted"
+        denied_path = match.group("path") or match.group("bare_path")
+        extracted.append(
+            f"{phrase}: '{denied_path}'" if denied_path is not None else phrase
+        )
+    if not extracted:
+        return ""
 
-        phrase = "operation not permitted"
-        phrase_match = re.search(phrase, line, re.IGNORECASE)
-        if not phrase_match:
-            return None
-        phrase_start = phrase_match.start()
-        starts = []
-        for marker in ("eperm:", "[errno"):
-            matches = list(re.finditer(re.escape(marker), line[:phrase_start], re.IGNORECASE))
-            if matches:
-                starts.append(matches[-1].start())
-        starts = [start for start in starts if start >= 0]
-        start = max(starts) if starts else phrase_start
-        head = line[start:phrase_match.end()]
-        available = budget - len(head) - 3
-        if available < 1:
-            return None
-        return f"{head}...{line[-available:]}"
-
+    # Retain the historical bounded note size and omission summary.
     shortened = []
-    for line in lines:
-        remaining_count = len(lines) - len(shortened) - 1
+    for line in extracted:
+        remaining_count = len(extracted) - len(shortened) - 1
         summary = f"(+{remaining_count} more denials)" if remaining_count else ""
-        separator = "\n" if shortened else ""
         reserve = len(f"\n{summary}") if summary else 0
+        separator = "\n" if shortened else ""
         budget = limit - len("\n".join(shortened)) - len(separator) - reserve
-        kept = shorten(line, budget)
-        if kept is not None:
-            shortened.append(kept)
+        if len(line) > budget:
+            match = re.match(r"^(.*?:\s+)'(.*)'$", line)
+            if match:
+                head, denied_path = match.groups()
+                available = budget - len(head) - 5
+                if available >= 2:
+                    left = (available + 1) // 2
+                    right = available - left
+                    line = f"{head}'{denied_path[:left]}...{denied_path[-right:]}'"
+                else:
+                    line = ""
+            else:
+                line = ""
+        if line:
+            shortened.append(line)
 
-    omitted = len(lines) - len(shortened)
+    omitted = len(extracted) - len(shortened)
     summary = f"(+{omitted} more denials)" if omitted else ""
     result = "\n".join(shortened)
     if summary:
@@ -1051,6 +1056,10 @@ def run(
                 argv, env = adapter.command(
                     task_obj.prompt_text, runtime_entry, proxy_url
                 )
+                run_temp = ws / "tmp"
+                run_temp.mkdir()
+                for key in ("TMPDIR", "TEMP", "TMP"):
+                    env[key] = str(run_temp)
                 if harness_name == "mini-swe-agent":
                     env["EVAL_MINI_REQUEST_TIMEOUT_S"] = str(request_timeout)
                 if task_obj.id == "write_tests":

@@ -20,11 +20,13 @@ def test_every_registered_harness_runs_with_write_confinement(
     desktop = fake_home / "Desktop"
     fake_home.mkdir()
     desktop.mkdir()
-    temp_probe = Path(tempfile.gettempdir()) / f"eval-sandbox-{uuid.uuid4().hex}"
+    temp_probe = Path("/tmp") / f"eval-sandbox-{uuid.uuid4().hex}"
     try:
         for harness_name in config.HARNESSES:
             ws = tmp_path / harness_name.replace("-", "_")
             ws.mkdir()
+            run_temp = ws / "tmp"
+            run_temp.mkdir()
             env = dict(os.environ)
             harness_home = (
                 ws / "harness-home" if harness_name == "opencode" else fake_home
@@ -40,14 +42,17 @@ def test_every_registered_harness_runs_with_write_confinement(
                     "TEST_HOME": str(fake_home / "outside.txt"),
                     "TEST_LINK": str(symlink_escape / "linked-outside.txt"),
                     "TEST_TEMP": str(temp_probe),
+                    "TMPDIR": str(run_temp),
+                    "TEMP": str(run_temp),
+                    "TMP": str(run_temp),
                 }
             )
             script = (
-                "import os, pathlib, sys\n"
+                "import os, pathlib, sys, tempfile\n"
                 "pathlib.Path(os.environ['TEST_RUN']).write_text('allowed')\n"
-                "pathlib.Path(os.environ['TEST_TEMP']).write_text('allowed')\n"
-                "pathlib.Path(os.environ['TEST_TEMP']).unlink()\n"
-                "for key in ('TEST_DESKTOP', 'TEST_HOME', 'TEST_LINK'):\n"
+                "assert pathlib.Path(tempfile.gettempdir()).resolve() == pathlib.Path(os.environ['TMPDIR']).resolve()\n"
+                "with tempfile.NamedTemporaryFile() as f: pathlib.Path(f.name).write_text('allowed')\n"
+                "for key in ('TEST_DESKTOP', 'TEST_HOME', 'TEST_LINK', 'TEST_TEMP'):\n"
                 "    try:\n"
                 "        pathlib.Path(os.environ[key]).write_text('blocked')\n"
                 "    except OSError as exc:\n"
@@ -62,6 +67,7 @@ def test_every_registered_harness_runs_with_write_confinement(
 
             assert outcome == "ok", f"{harness_name}: {detail}"
             assert (ws / "inside.txt").read_text() == "allowed"
+            assert not list(run_temp.iterdir())
             assert not temp_probe.exists()
             assert not (desktop / "outside.txt").exists()
             assert not (fake_home / "outside.txt").exists()
@@ -70,6 +76,7 @@ def test_every_registered_harness_runs_with_write_confinement(
             assert "TEST_DESKTOP" in denials
             assert "TEST_HOME" in denials
             assert "TEST_LINK" in denials
+            assert "TEST_TEMP" in denials
     finally:
         shutil.rmtree(fake_home, ignore_errors=True)
         temp_probe.unlink(missing_ok=True)

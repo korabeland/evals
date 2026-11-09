@@ -102,9 +102,10 @@ def test_long_time_pass_records_limits_and_separates_report(rig, monkeypatch):
         (path / 'grade.py').write_text((pack_dir / 'toy_task' / 'grade.py').read_text())
     rig.adapters['fake'] = fake_adapter(write_script(rig.tmp_path,'pass.py',''))
     limits = []
-    def harness(argv, env, ws, timeout, codes):
+    def harness(argv, env, ws, timeout, codes, on_process_exit):
         limits.append(timeout)
         (ws / 'output.txt').write_text('READY')
+        on_process_exit('ok')
         return 'ok', ''
     monkeypatch.setattr(runner, '_run_harness', harness)
     kwargs = dict(models_toml=rig.models_toml, tasks_dir=rig.tasks_dir, results_path=rig.results_path)
@@ -216,8 +217,9 @@ def test_mlx_limit_reaches_backend_without_claiming_application(path):
 
 def test_timeout_stays_timeout_even_without_tools(rig, monkeypatch):
     rig.adapters['pi'] = fake_adapter(write_script(rig.tmp_path,'noop.py',''))
-    def timeout(argv, env, ws, limit, codes):
+    def timeout(argv, env, ws, limit, codes, on_process_exit):
         (ws / 'harness_stdout.txt').write_text('{"type":"agent_end"}\n')
+        on_process_exit('timeout')
         return 'timeout',''
     monkeypatch.setattr(runner,'_run_harness',timeout)
     assert run_rig(rig,['pi']) == 0

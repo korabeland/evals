@@ -235,7 +235,7 @@ def _run_harness(
     harness_name = env.get("EVAL_HARNESS_NAME")
     process_started = time.time()
 
-    def record_exit(proc, outcome):
+    def record_exit(proc, outcome, ended=None):
         if not mini:
             return
         events = []
@@ -247,7 +247,7 @@ def _run_harness(
                 except ValueError:
                     pass  # a killed writer may leave an incomplete last line
         submitted = next((e["time"] for e in events if e["event"] == "submitted"), None)
-        ended = time.time()
+        ended = time.time() if ended is None else ended
         (ws / "mini_process.json").write_text(
             json.dumps(
                 {
@@ -306,10 +306,11 @@ def _run_harness(
                 except ProcessLookupError:
                     pass
             grading.kill_process_group(proc)
+            ended = time.time()
             if on_process_exit is not None:
-                on_process_exit()
+                on_process_exit("timeout")
+            record_exit(proc, "timeout", ended)
             record_sandbox_denials()
-            record_exit(proc, "timeout")
             return "timeout", ""
         except KeyboardInterrupt:
             # The 2am scenario: the harness runs in its own session
@@ -321,12 +322,13 @@ def _run_harness(
             # proxy); the loop's `except Exception` deliberately lets
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
+            ended = time.time()
+            if on_process_exit is not None:
+                on_process_exit("interrupted")
+            record_exit(proc, "interrupted", ended)
             record_sandbox_denials()
-            record_exit(proc, "interrupted")
             raise
-    if on_process_exit is not None:
-        on_process_exit()
-    record_sandbox_denials()
+    request_timeout = False
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
         if lifecycle.exists():
@@ -336,9 +338,22 @@ def _run_harness(
                 except ValueError:
                     continue
                 if event.get("event") == "request_timeout":
-                    record_exit(proc, "request_timeout")
-                    return "request_timeout", ""
-    record_exit(proc, "ok" if not proc.returncode else "nonzero_exit")
+                    request_timeout = True
+                    break
+    ended = time.time()
+    outcome = (
+        "request_timeout"
+        if request_timeout
+        else "ok"
+        if not proc.returncode
+        else "nonzero_exit"
+    )
+    if on_process_exit is not None:
+        on_process_exit(outcome)
+    record_exit(proc, outcome, ended)
+    record_sandbox_denials()
+    if request_timeout:
+        return "request_timeout", ""
     if not proc.returncode:
         return "ok", ""
     detail = f"exit code {proc.returncode}: {_read_tail(stderr_path, 250).strip()}"
@@ -1210,8 +1225,10 @@ def run(
                     started = time.monotonic()
                     process_ended = []
 
-                    def mark_process_exit():
+                    def mark_process_exit(exit_outcome):
                         process_ended.append(time.monotonic())
+                        if exit_outcome in ("timeout", "request_timeout", "interrupted"):
+                            proxy.cancel_in_flight()
 
                     env["EVAL_HARNESS_NAME"] = harness_name
                     outcome, detail = _run_harness(
@@ -1222,7 +1239,7 @@ def run(
                         getattr(adapter, "model_failure_exit_codes", ()),
                         mark_process_exit,
                     )
-                    if outcome == "timeout":
+                    if outcome in ("timeout", "request_timeout") and not process_ended:
                         proxy.cancel_in_flight()
                     if harness_name == "mini-swe-agent":
                         proxy.finish_mini_evidence()

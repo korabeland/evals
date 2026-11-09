@@ -98,7 +98,7 @@ def test_nvidia_defaults_and_free_tier_requirement(tmp_path, monkeypatch, capsys
     assert 'free_tier=true' in capsys.readouterr().err
 
 
-def test_nvidia_fake_upstream_auth_digest_and_result_row(tmp_path, monkeypatch):
+def test_nvidia_fake_upstream_result_row(tmp_path, monkeypatch):
     import json
     import config
     import resultslog
@@ -106,15 +106,10 @@ def test_nvidia_fake_upstream_auth_digest_and_result_row(tmp_path, monkeypatch):
     from test_proxy import stub_upstream, free_port
 
     def responder(handler):
-        if handler.command == 'GET' and handler.path == '/v1/models':
-            payload = json.dumps({
-                'data': [{'id': 'openai/gpt-oss-120b', 'digest': 'fake-model-digest'}]
-            }).encode()
-        else:
-            payload = json.dumps({
-                'choices': [{'message': {'content': 'ok'}}],
-                'usage': {'prompt_tokens': 4, 'completion_tokens': 2},
-            }).encode()
+        payload = json.dumps({
+            'choices': [{'message': {'content': 'ok'}}],
+            'usage': {'prompt_tokens': 4, 'completion_tokens': 2},
+        }).encode()
         handler.send_response(200)
         handler.send_header('Content-Type', 'application/json')
         handler.send_header('Content-Length', str(len(payload)))
@@ -160,11 +155,11 @@ open('output.txt', 'w').write('READY')
     assert row['status'] == 'pass'
     assert row['backend_type'] == 'cloud'
     assert row['backend_name'] == 'nvidia'
-    assert row['model_digest'] == 'fake-model-digest'
-    assert received[0]['path'] == '/v1/models'
+    assert row['model_digest'] is None
+    assert json.loads(row['sampling_params'])['sampling_source'] == 'provider-defaults'
+    assert len(received) == 1
+    assert received[0]['path'] == '/v1/chat/completions'
     assert received[0]['headers']['Authorization'] == 'Bearer fake-nvidia-key'
-    assert received[1]['path'] == '/v1/chat/completions'
-    assert received[1]['headers']['Authorization'] == 'Bearer fake-nvidia-key'
 
 
 def test_nvidia_missing_key_skips_without_network(tmp_path, monkeypatch, capsys):

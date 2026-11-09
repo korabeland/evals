@@ -59,28 +59,19 @@ MIN_DECODE_SPLIT_S = 0.1  # below this, the TTFB split is noise (see _metric_fie
 API_TIMEOUT_S = 3.0  # per-request cap on the tags/ps side-channel calls
 
 
-def _digest_map(
-    upstream: str, headers: dict | None = None, backend: str = "local"
-) -> dict[str, str]:
-    """Model name -> provider digest from the route's model catalog.
+def _digest_map(upstream: str, headers: dict | None = None) -> dict[str, str]:
+    """Model name -> digest from the Ollama model catalog.
 
     Digests pin exactly which model blob produced a row (a re-pulled tag is
     a different model). An unreachable Ollama just means blank digests — it
-    must never fail the sweep. NVIDIA's OpenAI-compatible catalog is /v1/models.
+    must never fail the sweep.
     """
     try:
-        url = upstream + ("/v1/models" if backend == "nvidia" else "/api/tags")
         data = ollamaapi.fetch_json(
-            url,
+            upstream + "/api/tags",
             timeout=API_TIMEOUT_S,
             **({"headers": headers} if headers else {}),
         )
-        if backend == "nvidia":
-            return {
-                m["id"]: m.get("digest", "")
-                for m in data.get("data", [])
-                if isinstance(m, dict) and "id" in m
-            }
         return {
             m["name"]: m.get("digest", "")
             for m in data.get("models", [])
@@ -999,7 +990,10 @@ def run(
                 upstream = _upstream_for(entry)
                 headers = _request_headers(entry)
                 row["model_digest"] = _lookup_digest(
-                    _digest_map(upstream, headers, entry.backend), entry.tag
+                    _digest_map(upstream, headers)
+                    if entry.backend != "nvidia"
+                    else {},
+                    entry.tag,
                 )
                 # Recreate the proxy between cells, never redirect a live request.
                 proxy.stop()
@@ -1034,6 +1028,8 @@ def run(
                         else "unavailable"
                         if "model-capabilities=unavailable" in setting_notes
                         else "ollama-model-parameters"
+                        if entry.backend == "local"
+                        else "provider-defaults"
                     ),
                     unsupported=sorted(proxy.unsupported_settings),
                 )

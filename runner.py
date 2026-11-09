@@ -215,7 +215,12 @@ class _MemoryPoller:
 
 
 def _run_harness(
-    argv: list[str], env: dict, ws: Path, timeout_s: float, model_failure_exit_codes=()
+    argv: list[str],
+    env: dict,
+    ws: Path,
+    timeout_s: float,
+    model_failure_exit_codes=(),
+    on_process_exit=None,
 ) -> tuple[str, str]:
     """Run the harness subprocess in the workspace. Returns (outcome, detail).
 
@@ -301,6 +306,8 @@ def _run_harness(
                 except ProcessLookupError:
                     pass
             grading.kill_process_group(proc)
+            if on_process_exit is not None:
+                on_process_exit()
             record_sandbox_denials()
             record_exit(proc, "timeout")
             return "timeout", ""
@@ -317,6 +324,8 @@ def _run_harness(
             record_sandbox_denials()
             record_exit(proc, "interrupted")
             raise
+    if on_process_exit is not None:
+        on_process_exit()
     record_sandbox_denials()
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
@@ -1199,6 +1208,11 @@ def run(
                     poller.start()
                 try:
                     started = time.monotonic()
+                    process_ended = []
+
+                    def mark_process_exit():
+                        process_ended.append(time.monotonic())
+
                     env["EVAL_HARNESS_NAME"] = harness_name
                     outcome, detail = _run_harness(
                         argv,
@@ -1206,12 +1220,14 @@ def run(
                         ws,
                         agent_timeouts[task_obj.id],
                         getattr(adapter, "model_failure_exit_codes", ()),
+                        mark_process_exit,
                     )
                     if outcome == "timeout":
                         proxy.cancel_in_flight()
                     if harness_name == "mini-swe-agent":
                         proxy.finish_mini_evidence()
-                    elapsed = time.monotonic() - started
+                    ended = process_ended[0] if process_ended else time.monotonic()
+                    elapsed = ended - started
                 finally:
                     peak_mb = poller.stop() if poller else None
 

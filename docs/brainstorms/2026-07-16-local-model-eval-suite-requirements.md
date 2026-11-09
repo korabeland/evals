@@ -119,12 +119,12 @@ Infrastructure exits remain errors with their reason retained. Proven upstream o
 
 ## Isolation & metrics
 
-Resolved 2026-07-17 (grilling session), updated 2026-11-08 for harness write confinement. The metric-extraction details were verified against the live Ollama API on this machine.
+Resolved 2026-07-17 (grilling session), updated 2026-11-09 for harness write confinement. The metric-extraction details were verified against the live Ollama API on this machine.
 
 **What isolation must guarantee (scoped deliberately):**
 
 - **(i) No cross-run contamination** — hard requirement; the same task runs many times (R14 repetitions, sweeps) and one run's leftover files must never fake another's result.
-- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace, system temp, and the selected harness's required state or configuration folders.
+- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace and the selected harness's required state or configuration folders.
 - **Reads and network remain open.** The sandbox confines writes; it does not restrict what a harness can read or where it can connect.
 
 **Sandboxing mechanism:**

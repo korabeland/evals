@@ -267,13 +267,9 @@ def _run_harness(
         lines = []
         for output_path in (stderr_path, stdout_path):
             try:
-                lines.extend(
-                    line
-                    for line in _read_tail(
-                        output_path, TRANSCRIPT_TAIL_BYTES
-                    ).splitlines()
-                    if "operation not permitted" in line.casefold()
-                )
+                with output_path.open(errors="replace") as stream:
+                    for line in stream:
+                        lines.extend(_extract_sandbox_denials(line))
             except OSError:
                 continue
         if lines:
@@ -364,25 +360,7 @@ def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
     if not text:
         return ""
 
-    # Transcripts can be plain text or one large JSON line. Extract matches
-    # across the whole text so JSON framing and escaped quotes do not leak
-    # into the result note.
-    denial = re.compile(
-        r"(?:(?P<kind>PermissionError:\s*)?(?P<errno>\[Errno\s+\d+\]\s*)?|"
-        r"(?P<eperm>EPERM:\s*))Operation not permitted"
-        r"(?::\s*(?:(?P<quote>['\"])(?P<path>.*?)(?P=quote)|"
-        r"(?P<bare_path>[^'\"\r\n]+?)(?=['\"\r\n]|$)))?",
-        re.IGNORECASE,
-    )
-    extracted = []
-    for match in denial.finditer(text):
-        prefix = (match.group("kind") or "") + (match.group("errno") or "")
-        prefix += match.group("eperm") or ""
-        phrase = f"{prefix}Operation not permitted"
-        denied_path = match.group("path") or match.group("bare_path")
-        extracted.append(
-            f"{phrase}: '{denied_path}'" if denied_path is not None else phrase
-        )
+    extracted = _extract_sandbox_denials(text)
     if not extracted:
         return ""
 
@@ -416,6 +394,52 @@ def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
     if summary:
         result = f"{result}\n{summary}" if result else summary
     return result[:limit]
+
+
+def _extract_sandbox_denials(text: str) -> list[str]:
+    """Extract denial phrases and paths from plain or JSON transcript text."""
+    decoded = []
+    for line in text.splitlines() or [text]:
+        try:
+            value = json.loads(line)
+        except (ValueError, TypeError):
+            decoded.append(line)
+            continue
+
+        def strings(item):
+            if isinstance(item, str):
+                decoded.append(item)
+            elif isinstance(item, dict):
+                for child in item.values():
+                    strings(child)
+            elif isinstance(item, list):
+                for child in item:
+                    strings(child)
+
+        strings(value)
+    text = "\n".join(decoded)
+    phrase = re.compile(
+        r"(?P<prefix>PermissionError:\s*\[Errno\s+\d+\]\s*|"
+        r"PermissionError:\s*|\[Errno\s+\d+\]\s*|EPERM:\s*)?"
+        r"Operation not permitted", re.IGNORECASE
+    )
+    paths = re.compile(r"(?P<quoted>['\"])(?P<qpath>/[^'\"\r\n]+)(?P=quoted)|(?P<bare>/[^\s,:;'\"\r\n]+)")
+    extracted = []
+    for match in phrase.finditer(text):
+        # Search both sides of the phrase on this error record. This covers
+        # Python errors, touch-style messages, and Node's trailing operation.
+        start = text.rfind("\n", 0, match.start()) + 1
+        end = text.find("\n", match.end())
+        if end < 0:
+            end = len(text)
+        record = text[start:end]
+        candidates = list(paths.finditer(record))
+        path = next((m.group("qpath") or m.group("bare") for m in candidates), None)
+        prefix = match.group("prefix") or ""
+        prefix = re.sub(r"operation not permitted", "", prefix, flags=re.IGNORECASE)
+        denial = f"{prefix}Operation not permitted"
+        extracted.append(f"{denial}: '{path}'" if path else denial)
+    return extracted
 
 
 def _trim_transcript(ws: Path) -> None:

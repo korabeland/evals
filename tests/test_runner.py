@@ -328,6 +328,55 @@ def test_pi_json_line_sandbox_denial_note_keeps_only_kind_and_path(rig):
     )
 
 
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("EPERM: operation not permitted, open '/tmp/x'", "EPERM: Operation not permitted: '/tmp/x'"),
+        ("touch: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
+    ],
+)
+def test_sandbox_denial_notes_extract_paths_around_error_phrase(rig, message, expected):
+    script = write_script(
+        rig.tmp_path,
+        "path_position_sandbox_attempt.py",
+        "import json\n"
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        f"print(json.dumps({{'text': {message!r}}}))\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == f"sandbox denied write: {expected}"
+
+
+def test_pi_long_json_line_keeps_early_sandbox_denial(rig):
+    script = write_script(
+        rig.tmp_path,
+        "long_json_sandbox_attempt.py",
+        "import json\n"
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "print(json.dumps({'text': \"EPERM: operation not permitted, open '/tmp/early.tmp'\" + 'x' * 70000}))\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: EPERM: Operation not permitted: '/tmp/early.tmp'"
+    )
+
+
 def test_long_sandbox_denial_keeps_error_head_in_result_notes(rig):
     long_path = "/private/tmp/" + "deep-directory/" * 80 + "Desktop/outside.txt"
     denial = f"[Errno 1] Operation not permitted: '{long_path}'"

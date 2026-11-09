@@ -416,31 +416,41 @@ def _extract_sandbox_denials(text: str) -> list[str]:
 
         return re.sub(r"\\(u[0-9a-fA-F]{4}|[\"\\/bfnrt])", replace, value)
 
-    def incomplete_json_value(line: str) -> str | None:
+    def incomplete_json_values(line: str) -> list[str]:
         if not line.lstrip().startswith("{"):
-            return None
-        value_start = re.search(r'"(?:\\.|[^"\\])*"\s*:\s*"', line)
-        if value_start is None:
-            return None
-        content = []
-        index = value_start.end()
+            return []
+        values = []
+        index = 0
         while index < len(line):
-            char = line[index]
-            if char == '"':
-                break
-            if char == "\\" and index + 1 < len(line):
-                content.extend(line[index : index + 2])
-                index += 2
-            else:
-                content.append(char)
+            if line[index] != '"':
                 index += 1
-        return unescape_json_fragment("".join(content))
+                continue
+            index += 1
+            content = []
+            closed = False
+            while index < len(line):
+                char = line[index]
+                if char == '"':
+                    index += 1
+                    closed = True
+                    break
+                if char == "\\" and index + 1 < len(line):
+                    content.extend(line[index : index + 2])
+                    index += 2
+                else:
+                    content.append(char)
+                    index += 1
+            values.append(unescape_json_fragment("".join(content)))
+            if not closed:
+                break
+        return values
 
     for line in text.splitlines() or [text]:
         try:
             value = json.loads(line)
         except (ValueError, TypeError):
-            decoded.append(incomplete_json_value(line) or line)
+            values = incomplete_json_values(line)
+            decoded.extend(values if values else [line])
             continue
 
         def strings(item):

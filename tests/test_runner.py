@@ -404,6 +404,28 @@ def test_truncated_json_denial_decodes_escaped_path_quotes(rig):
     )
 
 
+def test_truncated_pi_json_finds_denial_in_later_field(rig):
+    script = write_script(
+        rig.tmp_path,
+        "truncated_pi_json_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "import sys\n"
+        "sys.stdout.write(r'{\"type\":\"tool_execution_end\",\"result\":\"touch: /tmp/x: Operation not permitted')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: Operation not permitted: '/tmp/x'"
+    )
+
+
 def test_plain_sandbox_denial_preserves_literal_backslashes(rig):
     script = write_script(
         rig.tmp_path,

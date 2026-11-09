@@ -98,7 +98,7 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
         if (
             not isinstance(tag, str)
             or not tag
-            or backend not in {"local", "ollama-cloud", "openrouter", "metered"}
+            or backend not in {"local", "ollama-cloud", "openrouter", "nvidia", "metered"}
         ):
             raise ConfigError(f"{path}: entry {name!r} has invalid tag or backend")
         if type(fields.get("free_tier", False)) is not bool:

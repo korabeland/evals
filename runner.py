@@ -60,11 +60,11 @@ API_TIMEOUT_S = 3.0  # per-request cap on the tags/ps side-channel calls
 
 
 def _digest_map(upstream: str, headers: dict | None = None) -> dict[str, str]:
-    """name -> digest from GET /api/tags.
+    """Model name -> digest from the Ollama model catalog.
 
     Digests pin exactly which model blob produced a row (a re-pulled tag is
     a different model). An unreachable Ollama just means blank digests — it
-    must never fail the sweep, because cloud-only sweeps have no local Ollama.
+    must never fail the sweep.
     """
     try:
         data = ollamaapi.fetch_json(
@@ -573,6 +573,8 @@ def _credential_env(entry):
         return entry.api_key_env
     if entry.backend == "openrouter":
         return "OPENROUTER_API_KEY"
+    if entry.backend == "nvidia":
+        return "NVIDIA_API_KEY"
     if entry.backend != "local" and entry.upstream:
         return "OLLAMA_API_KEY"
     return None
@@ -581,6 +583,15 @@ def _credential_env(entry):
 def _request_headers(entry):
     key_env = _credential_env(entry)
     return {"Authorization": "Bearer " + os.environ[key_env]} if key_env else None
+
+
+def _upstream_for(entry):
+    if entry.upstream:
+        return entry.upstream
+    return {
+        "openrouter": "https://openrouter.ai/api",
+        "nvidia": "https://integrate.api.nvidia.com",
+    }.get(entry.backend, PROXY_UPSTREAM)
 
 
 def _runtime_settings(entry, upstream):
@@ -976,14 +987,13 @@ def run(
                     "pass": "long-time-t1" if long_time_pass else "standard",
                 }
                 row["sampling_params"] = json.dumps(sampling_metadata, sort_keys=True)
-                upstream = entry.upstream or (
-                    "https://openrouter.ai/api"
-                    if entry.backend == "openrouter"
-                    else PROXY_UPSTREAM
-                )
+                upstream = _upstream_for(entry)
                 headers = _request_headers(entry)
                 row["model_digest"] = _lookup_digest(
-                    _digest_map(upstream, headers), entry.tag
+                    _digest_map(upstream, headers)
+                    if entry.backend != "nvidia"
+                    else {},
+                    entry.tag,
                 )
                 # Recreate the proxy between cells, never redirect a live request.
                 proxy.stop()
@@ -1018,6 +1028,8 @@ def run(
                         else "unavailable"
                         if "model-capabilities=unavailable" in setting_notes
                         else "ollama-model-parameters"
+                        if entry.backend == "local"
+                        else "provider-defaults"
                     ),
                     unsupported=sorted(proxy.unsupported_settings),
                 )

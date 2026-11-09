@@ -5,16 +5,17 @@
 # it's just how you refer to the entry from the command line.
 #
 # Fields:
-#   tag             (required) full Ollama tag, incl. quantization if any.
-#   backend         (required) "local" | "ollama-cloud" | "openrouter"
+#   tag             (required) full model tag or provider model ID.
+#   backend         (required) "local" | "ollama-cloud" | "openrouter" | "nvidia" | "metered" (disabled)
 #   upstream        optional base URL, before /v1; replaces unsupported host.
 #                   Ollama Cloud: https://ollama.com
 #                   OpenRouter: https://openrouter.ai/api (default for that backend)
+#                   NVIDIA Build: https://integrate.api.nvidia.com (default for that backend)
 #   api_key_env     optional environment variable containing the API key.
-#                   Defaults: OPENROUTER_API_KEY for OpenRouter;
+#                   Defaults: OPENROUTER_API_KEY for OpenRouter, NVIDIA_API_KEY for NVIDIA Build,
 #                   OLLAMA_API_KEY for remote Ollama. Missing keys skip the model.
 #   free_tier       must be true for every cloud run. This is your declaration
-#                   that the Ollama model is included in your free allowance.
+#                   that the provider model is included in your free allowance.
 #                   OpenRouter additionally requires a tag ending in :free.
 #                   The suite does not buy credits or create credentials.
 #   context_length  optional positive context limit, sent as native num_ctx.
@@ -43,6 +44,12 @@
 # Apple-Silicon-native) over the gguf/llama.cpp twin. `format` in
 # `ollama show` / /api/tags tells you which is which. e.g. use
 # qwen3.6-35b-a3b:latest (MLX) rather than qwen3.6-35b-a3b:gguf-backup.
+
+# NVIDIA Build free route. Uncomment only after the operator stores NVIDIA_API_KEY.
+# ["gpt-oss-120b-nvidia"]
+# tag = "openai/gpt-oss-120b"
+# backend = "nvidia"
+# free_tier = true
 
 # The two standing daily models (pinned Forever in GPU via keep-alive) —
 # both MLX. Anything else evaluated on this machine runs alongside their

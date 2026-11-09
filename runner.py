@@ -416,11 +416,31 @@ def _extract_sandbox_denials(text: str) -> list[str]:
 
         return re.sub(r"\\(u[0-9a-fA-F]{4}|[\"\\/bfnrt])", replace, value)
 
+    def incomplete_json_value(line: str) -> str | None:
+        if not line.lstrip().startswith("{"):
+            return None
+        value_start = re.search(r'"(?:\\.|[^"\\])*"\s*:\s*"', line)
+        if value_start is None:
+            return None
+        content = []
+        index = value_start.end()
+        while index < len(line):
+            char = line[index]
+            if char == '"':
+                break
+            if char == "\\" and index + 1 < len(line):
+                content.extend(line[index : index + 2])
+                index += 2
+            else:
+                content.append(char)
+                index += 1
+        return unescape_json_fragment("".join(content))
+
     for line in text.splitlines() or [text]:
         try:
             value = json.loads(line)
         except (ValueError, TypeError):
-            decoded.append(unescape_json_fragment(line))
+            decoded.append(incomplete_json_value(line) or line)
             continue
 
         def strings(item):

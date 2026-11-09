@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 
@@ -48,7 +47,7 @@ def profile(
     workspace: str | Path, env: dict[str, str], harness_name: str | None = None
 ) -> str:
     """Allow reads and network, but permit writes only to approved roots."""
-    roots = [Path(workspace), Path(tempfile.gettempdir())]
+    roots = [Path(workspace)]
     roots.extend(_harness_state_paths(harness_name, env))
     unique_roots = sorted({path.resolve() for path in roots}, key=str)
     rules = [

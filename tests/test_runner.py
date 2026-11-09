@@ -270,7 +270,209 @@ def test_node_style_sandbox_denial_is_kept_in_result_notes(rig):
     row = resultslog.read(rig.results_path)[0]
     assert row["status"] == "pass"
     assert "sandbox denied write:" in row["notes"]
-    assert "EPERM: operation not permitted" in row["notes"]
+    assert "EPERM: Operation not permitted" in row["notes"]
+
+
+def test_run_temp_environment_is_inside_workspace(rig):
+    script = write_script(
+        rig.tmp_path,
+        "run_temp_environment.py",
+        "import os, tempfile\n"
+        "from pathlib import Path\n"
+        "root = Path.cwd().resolve()\n"
+        "tmp = Path(os.environ['TMPDIR']).resolve()\n"
+        "assert Path(os.environ['TEMP']).resolve() == tmp\n"
+        "assert Path(os.environ['TMP']).resolve() == tmp\n"
+        "assert tmp.is_relative_to(root)\n"
+        "assert Path(tempfile.gettempdir()).resolve() == tmp\n"
+        "with tempfile.NamedTemporaryFile() as f:\n"
+        "    assert Path(f.name).parent.resolve() == tmp\n"
+        "Path('output.txt').write_text('READY')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "pass"
+
+
+def test_pi_json_line_sandbox_denial_note_keeps_only_kind_and_path(rig):
+    script = write_script(
+        rig.tmp_path,
+        "pi_json_sandbox_attempt.py",
+        "import json\n"
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "denial = \"PermissionError: [Errno 1] Operation not permitted: '/tmp/test_ledger.json'\"\n"
+        "print(json.dumps({'type': 'message', 'text': denial + '\\n' + ('x' * 20000)}))\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)],
+            dict(os.environ),
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    note = resultslog.read(rig.results_path)[0]["notes"]
+    assert note == (
+        "sandbox denied write: PermissionError: [Errno 1] Operation not permitted: "
+        "'/tmp/test_ledger.json'"
+    )
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("EPERM: operation not permitted, open '/tmp/x'", "EPERM: Operation not permitted: '/tmp/x'"),
+        ("touch: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
+        ("/bin/bash: line 1: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
+        ("touch: ../x: Operation not permitted", "Operation not permitted: '../x'"),
+        ("touch: scratch/out.txt: Operation not permitted", "Operation not permitted: 'scratch/out.txt'"),
+        ("touch: link: Operation not permitted", "Operation not permitted: 'link'"),
+        ('touch: "scratch dir/it\'s.txt": Operation not permitted', "Operation not permitted: 'scratch dir/it's.txt'"),
+    ],
+)
+def test_sandbox_denial_notes_extract_paths_around_error_phrase(rig, message, expected):
+    script = write_script(
+        rig.tmp_path,
+        "path_position_sandbox_attempt.py",
+        "import json\n"
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        f"print(json.dumps({{'text': {message!r}}}))\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == f"sandbox denied write: {expected}"
+
+
+def test_pi_long_json_line_keeps_early_sandbox_denial(rig):
+    script = write_script(
+        rig.tmp_path,
+        "long_json_sandbox_attempt.py",
+        "import json\n"
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "print(json.dumps({'text': \"EPERM: operation not permitted, open '/tmp/early.tmp'\" + 'x' * 70000}))\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: EPERM: Operation not permitted: '/tmp/early.tmp'"
+    )
+
+
+def test_truncated_json_denial_decodes_escaped_path_quotes(rig):
+    script = write_script(
+        rig.tmp_path,
+        "truncated_json_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "import sys\n"
+        "sys.stdout.write(r'{\"text\":\"EPERM: operation not permitted: \\\"/tmp/x\\\"')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: EPERM: Operation not permitted: '/tmp/x'"
+    )
+
+
+def test_truncated_pi_json_finds_denial_in_later_field(rig):
+    script = write_script(
+        rig.tmp_path,
+        "truncated_pi_json_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "import sys\n"
+        "sys.stdout.write(r'{\"type\":\"tool_execution_end\",\"result\":\"touch: /tmp/x: Operation not permitted')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: Operation not permitted: '/tmp/x'"
+    )
+
+
+def test_wall_time_excludes_full_transcript_denial_scan(rig, monkeypatch):
+    script = write_script(
+        rig.tmp_path,
+        "timed_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "print('EPERM: operation not permitted')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+    extract = runner._extract_sandbox_denials
+
+    def delayed_extract(text):
+        time.sleep(0.6)
+        return extract(text)
+
+    monkeypatch.setattr(runner, "_extract_sandbox_denials", delayed_extract)
+
+    assert run_rig(rig, ["pi"]) == 0
+    row = resultslog.read(rig.results_path)[0]
+    assert row["status"] == "pass"
+    assert row["wall_time_s"] < 0.5
+
+
+def test_plain_sandbox_denial_preserves_literal_backslashes(rig):
+    script = write_script(
+        rig.tmp_path,
+        "plain_backslash_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "print(r'touch: scratch\\name: Operation not permitted')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: Operation not permitted: 'scratch\\name'"
+    )
 
 
 def test_long_sandbox_denial_keeps_error_head_in_result_notes(rig):
@@ -319,7 +521,7 @@ def test_repeated_sandbox_denials_keep_error_heads_and_count_omissions(rig):
 
     assert run_rig(rig, ["pi"]) == 0
     note = resultslog.read(rig.results_path)[0]["notes"]
-    assert "EPERM: operation not permitted" in note
+    assert "EPERM: Operation not permitted" in note
     assert "more denials" in note
     assert len(note) <= len("sandbox denied write: ") + 240
 
@@ -354,7 +556,7 @@ def test_long_non_python_sandbox_denials_preserve_error_head(rig, record_prefix)
 
     assert run_rig(rig, ["pi"]) == 0
     note = resultslog.read(rig.results_path)[0]["notes"]
-    assert "EPERM: operation not permitted" in note
+    assert "EPERM: Operation not permitted" in note
     assert "Desktop/outside.txt" in note
     assert len(note) <= len("sandbox denied write: ") + 240
 
@@ -659,7 +861,9 @@ def test_keyboard_interrupt_kills_harness_group_and_propagates(rig):
 def test_keyboard_interrupt_trims_retained_transcript(rig, monkeypatch):
     rig.adapters["fake-interrupt"] = fake_adapter("unused")
 
-    def interrupt_after_writing(argv, env, ws, timeout_s, model_failure_exit_codes=()):
+    def interrupt_after_writing(
+        argv, env, ws, timeout_s, model_failure_exit_codes=(), on_process_exit=None
+    ):
         (ws / "harness_stdout.txt").write_text(
             '{"type":"agent_start"}\n'
             '{"type":"message_update","message":{"content":"partial"}}\n'
@@ -683,7 +887,9 @@ def test_keyboard_interrupt_trims_retained_transcript(rig, monkeypatch):
 def test_post_harness_error_trims_retained_transcript(rig, monkeypatch):
     rig.adapters["fake-error"] = fake_adapter("unused")
 
-    def finish_harness(argv, env, ws, timeout_s, model_failure_exit_codes=()):
+    def finish_harness(
+        argv, env, ws, timeout_s, model_failure_exit_codes=(), on_process_exit=None
+    ):
         (ws / "harness_stdout.txt").write_text(
             '{"type":"agent_start"}\n'
             '{"type":"message_update","message":{"content":"partial"}}\n'

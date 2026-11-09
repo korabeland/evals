@@ -215,7 +215,12 @@ class _MemoryPoller:
 
 
 def _run_harness(
-    argv: list[str], env: dict, ws: Path, timeout_s: float, model_failure_exit_codes=()
+    argv: list[str],
+    env: dict,
+    ws: Path,
+    timeout_s: float,
+    model_failure_exit_codes=(),
+    on_process_exit=None,
 ) -> tuple[str, str]:
     """Run the harness subprocess in the workspace. Returns (outcome, detail).
 
@@ -230,7 +235,7 @@ def _run_harness(
     harness_name = env.get("EVAL_HARNESS_NAME")
     process_started = time.time()
 
-    def record_exit(proc, outcome):
+    def record_exit(proc, outcome, ended=None):
         if not mini:
             return
         events = []
@@ -242,7 +247,7 @@ def _run_harness(
                 except ValueError:
                     pass  # a killed writer may leave an incomplete last line
         submitted = next((e["time"] for e in events if e["event"] == "submitted"), None)
-        ended = time.time()
+        ended = time.time() if ended is None else ended
         (ws / "mini_process.json").write_text(
             json.dumps(
                 {
@@ -267,13 +272,9 @@ def _run_harness(
         lines = []
         for output_path in (stderr_path, stdout_path):
             try:
-                lines.extend(
-                    line
-                    for line in _read_tail(
-                        output_path, TRANSCRIPT_TAIL_BYTES
-                    ).splitlines()
-                    if "operation not permitted" in line.casefold()
-                )
+                with output_path.open(errors="replace") as stream:
+                    for line in stream:
+                        lines.extend(_extract_sandbox_denials(line))
             except OSError:
                 continue
         if lines:
@@ -305,8 +306,11 @@ def _run_harness(
                 except ProcessLookupError:
                     pass
             grading.kill_process_group(proc)
+            ended = time.time()
+            if on_process_exit is not None:
+                on_process_exit("timeout")
+            record_exit(proc, "timeout", ended)
             record_sandbox_denials()
-            record_exit(proc, "timeout")
             return "timeout", ""
         except KeyboardInterrupt:
             # The 2am scenario: the harness runs in its own session
@@ -318,10 +322,13 @@ def _run_harness(
             # proxy); the loop's `except Exception` deliberately lets
             # KeyboardInterrupt through.
             grading.kill_process_group(proc)
+            ended = time.time()
+            if on_process_exit is not None:
+                on_process_exit("interrupted")
+            record_exit(proc, "interrupted", ended)
             record_sandbox_denials()
-            record_exit(proc, "interrupted")
             raise
-    record_sandbox_denials()
+    request_timeout = False
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
         if lifecycle.exists():
@@ -331,9 +338,22 @@ def _run_harness(
                 except ValueError:
                     continue
                 if event.get("event") == "request_timeout":
-                    record_exit(proc, "request_timeout")
-                    return "request_timeout", ""
-    record_exit(proc, "ok" if not proc.returncode else "nonzero_exit")
+                    request_timeout = True
+                    break
+    ended = time.time()
+    outcome = (
+        "request_timeout"
+        if request_timeout
+        else "ok"
+        if not proc.returncode
+        else "nonzero_exit"
+    )
+    if on_process_exit is not None:
+        on_process_exit(outcome)
+    record_exit(proc, outcome, ended)
+    record_sandbox_denials()
+    if request_timeout:
+        return "request_timeout", ""
     if not proc.returncode:
         return "ok", ""
     detail = f"exit code {proc.returncode}: {_read_tail(stderr_path, 250).strip()}"
@@ -359,58 +379,188 @@ def _read_tail(path: Path, limit: int) -> str:
 
 
 def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
-    """Keep denial message heads in result notes, shortening long paths."""
-    lines = [line for line in path.read_text().splitlines() if line]
-    if not lines:
+    """Keep only sandbox denial kinds and paths in result notes."""
+    extracted = [line for line in path.read_text().splitlines() if line]
+    if not extracted:
         return ""
 
-    def shorten(line: str, budget: int) -> str | None:
-        if len(line) <= budget:
-            return line
-        match = re.match(r"^(.*?:\s+)(['\"])(.*)(['\"])$", line)
-        if match:
-            head, quote, denied_path, closing_quote = match.groups()
-            available = budget - len(head) - len(quote) - len(closing_quote) - 3
-            if available >= 2:
-                left = (available + 1) // 2
-                right = available - left
-                return f"{head}{quote}{denied_path[:left]}...{denied_path[-right:]}{closing_quote}"
-
-        phrase = "operation not permitted"
-        phrase_match = re.search(phrase, line, re.IGNORECASE)
-        if not phrase_match:
-            return None
-        phrase_start = phrase_match.start()
-        starts = []
-        for marker in ("eperm:", "[errno"):
-            matches = list(re.finditer(re.escape(marker), line[:phrase_start], re.IGNORECASE))
-            if matches:
-                starts.append(matches[-1].start())
-        starts = [start for start in starts if start >= 0]
-        start = max(starts) if starts else phrase_start
-        head = line[start:phrase_match.end()]
-        available = budget - len(head) - 3
-        if available < 1:
-            return None
-        return f"{head}...{line[-available:]}"
-
+    # Retain the historical bounded note size and omission summary.
     shortened = []
-    for line in lines:
-        remaining_count = len(lines) - len(shortened) - 1
+    for line in extracted:
+        remaining_count = len(extracted) - len(shortened) - 1
         summary = f"(+{remaining_count} more denials)" if remaining_count else ""
-        separator = "\n" if shortened else ""
         reserve = len(f"\n{summary}") if summary else 0
+        separator = "\n" if shortened else ""
         budget = limit - len("\n".join(shortened)) - len(separator) - reserve
-        kept = shorten(line, budget)
-        if kept is not None:
-            shortened.append(kept)
+        if len(line) > budget:
+            match = re.match(r"^(.*?:\s+)'(.*)'$", line)
+            if match:
+                head, denied_path = match.groups()
+                available = budget - len(head) - 5
+                if available >= 2:
+                    left = (available + 1) // 2
+                    right = available - left
+                    line = f"{head}'{denied_path[:left]}...{denied_path[-right:]}'"
+                else:
+                    line = ""
+            else:
+                line = ""
+        if line:
+            shortened.append(line)
 
-    omitted = len(lines) - len(shortened)
+    omitted = len(extracted) - len(shortened)
     summary = f"(+{omitted} more denials)" if omitted else ""
     result = "\n".join(shortened)
     if summary:
         result = f"{result}\n{summary}" if result else summary
     return result[:limit]
+
+
+def _extract_sandbox_denials(text: str) -> list[str]:
+    """Extract denial phrases and paths from plain or JSON transcript text."""
+    decoded = []
+
+    def unescape_json_fragment(value: str) -> str:
+        escapes = {
+            '"': '"',
+            "\\": "\\",
+            "/": "/",
+            "b": "\b",
+            "f": "\f",
+            "n": "\n",
+            "r": "\r",
+            "t": "\t",
+        }
+
+        def replace(match):
+            escaped = match.group(1)
+            if escaped.startswith("u"):
+                return chr(int(escaped[1:], 16))
+            return escapes[escaped]
+
+        return re.sub(r"\\(u[0-9a-fA-F]{4}|[\"\\/bfnrt])", replace, value)
+
+    def incomplete_json_values(line: str) -> list[str]:
+        if not line.lstrip().startswith("{"):
+            return []
+        values = []
+        index = 0
+        while index < len(line):
+            if line[index] != '"':
+                index += 1
+                continue
+            index += 1
+            content = []
+            closed = False
+            while index < len(line):
+                char = line[index]
+                if char == '"':
+                    index += 1
+                    closed = True
+                    break
+                if char == "\\" and index + 1 < len(line):
+                    content.extend(line[index : index + 2])
+                    index += 2
+                else:
+                    content.append(char)
+                    index += 1
+            values.append(unescape_json_fragment("".join(content)))
+            if not closed:
+                break
+        return values
+
+    for line in text.splitlines() or [text]:
+        try:
+            value = json.loads(line)
+        except (ValueError, TypeError):
+            values = incomplete_json_values(line)
+            decoded.extend(values if values else [line])
+            continue
+
+        def strings(item):
+            if isinstance(item, str):
+                decoded.append(item)
+            elif isinstance(item, dict):
+                for child in item.values():
+                    strings(child)
+            elif isinstance(item, list):
+                for child in item:
+                    strings(child)
+
+        strings(value)
+    text = "\n".join(decoded)
+    phrase = re.compile(
+        r"(?P<prefix>PermissionError:\s*\[Errno\s+\d+\]\s*|"
+        r"PermissionError:\s*|\[Errno\s+\d+\]\s*|EPERM:\s*)?"
+        r"Operation not permitted",
+        re.IGNORECASE,
+    )
+    quoted_path = re.compile(
+        r"'(?P<single_path>[^'\r\n]*)'|\"(?P<double_path>[^\"\r\n]*)\""
+    )
+    extracted = []
+    for match in phrase.finditer(text):
+        # Search both sides of the phrase on this error record. This covers
+        # Python errors, touch-style messages, and Node's trailing operation.
+        start = text.rfind("\n", 0, match.start()) + 1
+        end = text.find("\n", match.end())
+        if end < 0:
+            end = len(text)
+        record = text[start:end]
+        local_start = match.start() - start
+        local_end = match.end() - start
+        candidates = [
+            (
+                candidate.start(),
+                candidate.end(),
+                candidate.group("single_path") or candidate.group("double_path"),
+            )
+            for candidate in quoted_path.finditer(record)
+        ]
+
+        before = record[:local_start].rstrip()
+        if before.endswith(":"):
+            before = before[:-1].rstrip()
+        before_path = before.rsplit(":", 1)[-1].strip()
+        if before_path and before_path[:1] not in ("'", '"'):
+            if "/" in before_path or before_path.startswith(".") or before.count(":") >= 1:
+                candidates.append((local_start - len(before_path), local_start, before_path))
+
+        after = record[local_end:]
+        after_lead = after.lstrip()
+        after_match = re.match(
+            r"\s*[:,]?\s*(?:(?:open|write|read|unlink|rename|mkdir|stat)\s+)?(.+?)\s*$",
+            after,
+            re.IGNORECASE,
+        )
+        if after_match and after_match.group(1):
+            after_path = after_match.group(1).strip()
+            if after_path[:1] in ("'", '"'):
+                after_path = ""
+            else:
+                after_path = after_path.rstrip(".,;:")
+                has_path_suffix = after_lead.startswith((":", ",")) or re.match(
+                    r"(?:open|write|read|unlink|rename|mkdir|stat)\s+",
+                    after_lead,
+                    re.IGNORECASE,
+                )
+                if after_path and has_path_suffix:
+                    offset = local_end + after.find(after_match.group(1))
+                    candidates.append((offset, offset + len(after_path), after_path))
+
+        nearest = min(
+            candidates,
+            key=lambda candidate: min(
+                abs(candidate[0] - local_start), abs(candidate[1] - local_end)
+            ),
+            default=None,
+        )
+        path = nearest[2] if nearest else None
+        prefix = match.group("prefix") or ""
+        prefix = re.sub(r"operation not permitted", "", prefix, flags=re.IGNORECASE)
+        denial = f"{prefix}Operation not permitted"
+        extracted.append(f"{denial}: '{path}'" if path else denial)
+    return extracted
 
 
 def _trim_transcript(ws: Path) -> None:
@@ -1051,6 +1201,10 @@ def run(
                 argv, env = adapter.command(
                     task_obj.prompt_text, runtime_entry, proxy_url
                 )
+                run_temp = ws / "tmp"
+                run_temp.mkdir()
+                for key in ("TMPDIR", "TEMP", "TMP"):
+                    env[key] = str(run_temp)
                 if harness_name == "mini-swe-agent":
                     env["EVAL_MINI_REQUEST_TIMEOUT_S"] = str(request_timeout)
                 if task_obj.id == "write_tests":
@@ -1069,6 +1223,13 @@ def run(
                     poller.start()
                 try:
                     started = time.monotonic()
+                    process_ended = []
+
+                    def mark_process_exit(exit_outcome):
+                        process_ended.append(time.monotonic())
+                        if exit_outcome in ("timeout", "request_timeout", "interrupted"):
+                            proxy.cancel_in_flight()
+
                     env["EVAL_HARNESS_NAME"] = harness_name
                     outcome, detail = _run_harness(
                         argv,
@@ -1076,12 +1237,14 @@ def run(
                         ws,
                         agent_timeouts[task_obj.id],
                         getattr(adapter, "model_failure_exit_codes", ()),
+                        mark_process_exit,
                     )
-                    if outcome == "timeout":
+                    if outcome in ("timeout", "request_timeout") and not process_ended:
                         proxy.cancel_in_flight()
                     if harness_name == "mini-swe-agent":
                         proxy.finish_mini_evidence()
-                    elapsed = time.monotonic() - started
+                    ended = process_ended[0] if process_ended else time.monotonic()
+                    elapsed = ended - started
                 finally:
                     peak_mb = poller.stop() if poller else None
 

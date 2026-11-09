@@ -6,7 +6,7 @@
 #
 # Fields:
 #   tag             (required) full model tag or provider model ID.
-#   backend         (required) "local" | "ollama-cloud" | "openrouter" | "nvidia"
+#   backend         (required) "local" | "ollama-cloud" | "openrouter" | "nvidia" | "metered" (disabled)
 #   upstream        optional base URL, before /v1; replaces unsupported host.
 #                   Ollama Cloud: https://ollama.com
 #                   OpenRouter: https://openrouter.ai/api (default for that backend)

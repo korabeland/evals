@@ -73,10 +73,14 @@ def test_every_registered_harness_runs_with_write_confinement(
             assert not (fake_home / "outside.txt").exists()
             assert not (fake_home / "linked-outside.txt").exists()
             denials = (ws / "sandbox_denials.txt").read_text()
-            assert "TEST_DESKTOP" in denials
-            assert "TEST_HOME" in denials
-            assert "TEST_LINK" in denials
-            assert "TEST_TEMP" in denials
+            assert denials.count("Operation not permitted") >= 4
+            for denied_path in (
+                desktop / "outside.txt",
+                fake_home / "outside.txt",
+                symlink_escape / "linked-outside.txt",
+                temp_probe,
+            ):
+                assert str(denied_path) in denials
     finally:
         shutil.rmtree(fake_home, ignore_errors=True)
         temp_probe.unlink(missing_ok=True)

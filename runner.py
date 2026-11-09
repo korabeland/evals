@@ -423,7 +423,10 @@ def _extract_sandbox_denials(text: str) -> list[str]:
         r"PermissionError:\s*|\[Errno\s+\d+\]\s*|EPERM:\s*)?"
         r"Operation not permitted", re.IGNORECASE
     )
-    paths = re.compile(r"(?P<quoted>['\"])(?P<qpath>/[^'\"\r\n]+)(?P=quoted)|(?P<bare>/[^\s,:;'\"\r\n]+)")
+    paths = re.compile(
+        r"(?P<quote>['\"])(?P<quoted>(?:/|\.{1,2}/)[^'\"\r\n]+)(?P=quote)|"
+        r"(?P<bare>(?:/|\.{1,2}/)[^\s,:;'\"\r\n]+)"
+    )
     extracted = []
     for match in phrase.finditer(text):
         # Search both sides of the phrase on this error record. This covers
@@ -434,7 +437,19 @@ def _extract_sandbox_denials(text: str) -> list[str]:
             end = len(text)
         record = text[start:end]
         candidates = list(paths.finditer(record))
-        path = next((m.group("qpath") or m.group("bare") for m in candidates), None)
+        nearest = min(
+            candidates,
+            key=lambda candidate: min(
+                abs(candidate.start() - (match.start() - start)),
+                abs(candidate.end() - (match.end() - start)),
+            ),
+            default=None,
+        )
+        path = (
+            (nearest.group("quoted") or nearest.group("bare"))
+            if nearest
+            else None
+        )
         prefix = match.group("prefix") or ""
         prefix = re.sub(r"operation not permitted", "", prefix, flags=re.IGNORECASE)
         denial = f"{prefix}Operation not permitted"

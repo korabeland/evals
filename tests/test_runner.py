@@ -333,6 +333,8 @@ def test_pi_json_line_sandbox_denial_note_keeps_only_kind_and_path(rig):
     [
         ("EPERM: operation not permitted, open '/tmp/x'", "EPERM: Operation not permitted: '/tmp/x'"),
         ("touch: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
+        ("/bin/bash: line 1: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
+        ("touch: ../x: Operation not permitted", "Operation not permitted: '../x'"),
     ],
 )
 def test_sandbox_denial_notes_extract_paths_around_error_phrase(rig, message, expected):

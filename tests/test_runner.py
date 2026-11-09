@@ -335,6 +335,9 @@ def test_pi_json_line_sandbox_denial_note_keeps_only_kind_and_path(rig):
         ("touch: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
         ("/bin/bash: line 1: /tmp/x: Operation not permitted", "Operation not permitted: '/tmp/x'"),
         ("touch: ../x: Operation not permitted", "Operation not permitted: '../x'"),
+        ("touch: scratch/out.txt: Operation not permitted", "Operation not permitted: 'scratch/out.txt'"),
+        ("touch: link: Operation not permitted", "Operation not permitted: 'link'"),
+        ('touch: "scratch dir/it\'s.txt": Operation not permitted', "Operation not permitted: 'scratch dir/it's.txt'"),
     ],
 )
 def test_sandbox_denial_notes_extract_paths_around_error_phrase(rig, message, expected):
@@ -376,6 +379,28 @@ def test_pi_long_json_line_keeps_early_sandbox_denial(rig):
     assert run_rig(rig, ["pi"]) == 0
     assert resultslog.read(rig.results_path)[0]["notes"] == (
         "sandbox denied write: EPERM: Operation not permitted: '/tmp/early.tmp'"
+    )
+
+
+def test_truncated_json_denial_decodes_escaped_path_quotes(rig):
+    script = write_script(
+        rig.tmp_path,
+        "truncated_json_sandbox_attempt.py",
+        "from pathlib import Path\n"
+        "Path('output.txt').write_text('READY')\n"
+        "import sys\n"
+        "sys.stdout.write(r'{\"text\":\"EPERM: operation not permitted: \\\"/tmp/x\\\"')\n",
+    )
+    rig.adapters["pi"] = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(script)], dict(os.environ)
+        ),
+        version=lambda: "fake 1.0",
+    )
+
+    assert run_rig(rig, ["pi"]) == 0
+    assert resultslog.read(rig.results_path)[0]["notes"] == (
+        "sandbox denied write: EPERM: Operation not permitted: '/tmp/x'"
     )
 
 

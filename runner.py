@@ -356,11 +356,7 @@ def _read_tail(path: Path, limit: int) -> str:
 
 def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
     """Keep only sandbox denial kinds and paths in result notes."""
-    text = path.read_text()
-    if not text:
-        return ""
-
-    extracted = _extract_sandbox_denials(text)
+    extracted = [line for line in path.read_text().splitlines() if line]
     if not extracted:
         return ""
 
@@ -399,11 +395,32 @@ def _sandbox_denial_notes(path: Path, limit: int = 240) -> str:
 def _extract_sandbox_denials(text: str) -> list[str]:
     """Extract denial phrases and paths from plain or JSON transcript text."""
     decoded = []
+
+    def unescape_json_fragment(value: str) -> str:
+        escapes = {
+            '"': '"',
+            "\\": "\\",
+            "/": "/",
+            "b": "\b",
+            "f": "\f",
+            "n": "\n",
+            "r": "\r",
+            "t": "\t",
+        }
+
+        def replace(match):
+            escaped = match.group(1)
+            if escaped.startswith("u"):
+                return chr(int(escaped[1:], 16))
+            return escapes[escaped]
+
+        return re.sub(r"\\(u[0-9a-fA-F]{4}|[\"\\/bfnrt])", replace, value)
+
     for line in text.splitlines() or [text]:
         try:
             value = json.loads(line)
         except (ValueError, TypeError):
-            decoded.append(line)
+            decoded.append(unescape_json_fragment(line))
             continue
 
         def strings(item):
@@ -421,11 +438,11 @@ def _extract_sandbox_denials(text: str) -> list[str]:
     phrase = re.compile(
         r"(?P<prefix>PermissionError:\s*\[Errno\s+\d+\]\s*|"
         r"PermissionError:\s*|\[Errno\s+\d+\]\s*|EPERM:\s*)?"
-        r"Operation not permitted", re.IGNORECASE
+        r"Operation not permitted",
+        re.IGNORECASE,
     )
-    paths = re.compile(
-        r"(?P<quote>['\"])(?P<quoted>(?:/|\.{1,2}/)[^'\"\r\n]+)(?P=quote)|"
-        r"(?P<bare>(?:/|\.{1,2}/)[^\s,:;'\"\r\n]+)"
+    quoted_path = re.compile(
+        r"'(?P<single_path>[^'\r\n]*)'|\"(?P<double_path>[^\"\r\n]*)\""
     )
     extracted = []
     for match in phrase.finditer(text):
@@ -436,20 +453,55 @@ def _extract_sandbox_denials(text: str) -> list[str]:
         if end < 0:
             end = len(text)
         record = text[start:end]
-        candidates = list(paths.finditer(record))
+        local_start = match.start() - start
+        local_end = match.end() - start
+        candidates = [
+            (
+                candidate.start(),
+                candidate.end(),
+                candidate.group("single_path") or candidate.group("double_path"),
+            )
+            for candidate in quoted_path.finditer(record)
+        ]
+
+        before = record[:local_start].rstrip()
+        if before.endswith(":"):
+            before = before[:-1].rstrip()
+        before_path = before.rsplit(":", 1)[-1].strip()
+        if before_path and before_path[:1] not in ("'", '"'):
+            if "/" in before_path or before_path.startswith(".") or before.count(":") >= 1:
+                candidates.append((local_start - len(before_path), local_start, before_path))
+
+        after = record[local_end:]
+        after_lead = after.lstrip()
+        after_match = re.match(
+            r"\s*[:,]?\s*(?:(?:open|write|read|unlink|rename|mkdir|stat)\s+)?(.+?)\s*$",
+            after,
+            re.IGNORECASE,
+        )
+        if after_match and after_match.group(1):
+            after_path = after_match.group(1).strip()
+            if after_path[:1] in ("'", '"'):
+                after_path = ""
+            else:
+                after_path = after_path.rstrip(".,;:")
+                has_path_suffix = after_lead.startswith((":", ",")) or re.match(
+                    r"(?:open|write|read|unlink|rename|mkdir|stat)\s+",
+                    after_lead,
+                    re.IGNORECASE,
+                )
+                if after_path and has_path_suffix:
+                    offset = local_end + after.find(after_match.group(1))
+                    candidates.append((offset, offset + len(after_path), after_path))
+
         nearest = min(
             candidates,
             key=lambda candidate: min(
-                abs(candidate.start() - (match.start() - start)),
-                abs(candidate.end() - (match.end() - start)),
+                abs(candidate[0] - local_start), abs(candidate[1] - local_end)
             ),
             default=None,
         )
-        path = (
-            (nearest.group("quoted") or nearest.group("bare"))
-            if nearest
-            else None
-        )
+        path = nearest[2] if nearest else None
         prefix = match.group("prefix") or ""
         prefix = re.sub(r"operation not permitted", "", prefix, flags=re.IGNORECASE)
         denial = f"{prefix}Operation not permitted"

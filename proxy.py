@@ -301,6 +301,15 @@ def _extract_usage(body):
     return found
 
 
+def _extract_ollama_speed(body):
+    """Return the final native Ollama generation counts, when present."""
+    found = None
+    for obj in _response_objects(body):
+        if "eval_count" in obj and "eval_duration" in obj:
+            found = (obj["eval_count"], obj["eval_duration"])
+    return found
+
+
 def _model_output_from_obj(obj):
     if not isinstance(obj, dict) or obj.get("error") or obj.get("type") == "error":
         return False
@@ -1024,10 +1033,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # or /v1/models probe is not a model call and must not dilute the
         # calls/wall-time sums ("record nothing").
         usage = _extract_usage(tee)  # bytearray decodes directly; no copy
+        ollama_speed = _extract_ollama_speed(tee)
         if hasattr(self, "_evidence_id") and resp.status == 200:
             self._evidence_usage = usage
         if usage is not None and resp.status == 200:
-            proxy.metrics.add_call(usage[0], usage[1], wall, ttfb, generation=gen)
+            proxy.metrics.add_call(
+                usage[0], usage[1], wall, ttfb, generation=gen,
+                eval_count=ollama_speed[0] if ollama_speed else None,
+                eval_duration_ns=ollama_speed[1] if ollama_speed else None,
+            )
 
         try:
             # Terminal zero-length chunk ends the chunked body.

@@ -162,7 +162,7 @@ def call(
 NDJSON_LINES = [
     b'{"model":"m","message":{"role":"assistant","content":"He"},"done":false}\n',
     b'{"model":"m","message":{"role":"assistant","content":"llo"},"done":false}\n',
-    b'{"model":"m","done":true,"prompt_eval_count":11,"eval_count":42}\n',
+    b'{"model":"m","done":true,"prompt_eval_count":11,"eval_count":42,"eval_duration":2000000000}\n',
 ]
 NDJSON_BODY = b"".join(NDJSON_LINES)
 
@@ -182,6 +182,8 @@ def test_native_ndjson_chunked_stream():
             assert snap["calls"] == 1
             assert snap["prompt_tokens"] == 11
             assert snap["completion_tokens"] == 42
+            assert snap["ollama_eval_count"] == 42
+            assert snap["ollama_eval_duration_ns"] == 2_000_000_000
             assert snap["errored_calls"] == 0
             assert snap["wall_time_s"] > 0
 

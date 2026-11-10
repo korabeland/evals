@@ -61,6 +61,7 @@ COLUMNS: list[str] = [
     # Benchmark / ops
     "condition",
     "notes",
+    "ollama_tokens_per_sec",
 ]
 
 _COLUMN_SET = set(COLUMNS)
@@ -81,6 +82,7 @@ _FLOAT_COLUMNS = {
     "prefill_tokens_per_sec",
     "decode_tokens_per_sec",
     "cost_usd",
+    "ollama_tokens_per_sec",
 }
 
 

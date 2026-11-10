@@ -165,6 +165,8 @@ class RunMetrics:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.wall_time_s = 0.0  # sum of per-call durations
+        self.ollama_eval_count = 0
+        self.ollama_eval_duration_ns = 0
         self.first_token_latencies = []  # per-call TTFB, seconds
         self.errored_calls = 0
         self.model_responses = 0
@@ -180,7 +182,8 @@ class RunMetrics:
             return self.generation
 
     def add_call(
-        self, prompt_tokens, completion_tokens, wall_time_s, ttfb_s, generation=None
+        self, prompt_tokens, completion_tokens, wall_time_s, ttfb_s, generation=None,
+        eval_count=None, eval_duration_ns=None,
     ):
         with self._lock:
             if generation is not None and generation != self.generation:
@@ -189,6 +192,9 @@ class RunMetrics:
             self.prompt_tokens += prompt_tokens
             self.completion_tokens += completion_tokens
             self.wall_time_s += wall_time_s
+            if eval_count is not None and eval_duration_ns is not None:
+                self.ollama_eval_count += eval_count
+                self.ollama_eval_duration_ns += eval_duration_ns
             if ttfb_s is not None:  # None only if the body was empty
                 self.first_token_latencies.append(ttfb_s)
 
@@ -214,6 +220,8 @@ class RunMetrics:
                 "prompt_tokens": self.prompt_tokens,
                 "completion_tokens": self.completion_tokens,
                 "wall_time_s": self.wall_time_s,
+                "ollama_eval_count": self.ollama_eval_count,
+                "ollama_eval_duration_ns": self.ollama_eval_duration_ns,
                 "first_token_latencies": list(self.first_token_latencies),
                 "errored_calls": self.errored_calls,
                 "model_responses": self.model_responses,
@@ -569,6 +577,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 time.monotonic() - start,
                 first,
                 generation=gen,
+                eval_count=last.get("eval_count"),
+                eval_duration_ns=last.get("eval_duration"),
             )
             self.wfile.write(b"0\r\n\r\n")
         except (

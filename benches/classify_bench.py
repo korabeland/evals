@@ -16,7 +16,7 @@ from pathlib import Path
 import config
 import ollamaapi
 import resultslog
-from benches import base_row, execution_route
+from benches import base_row, execution_route, native_speed_fields
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTER_ITEMS = Path(__file__).with_name("classify_router_items.json")
@@ -169,7 +169,7 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
         if not _is_input_limit_rejection(exc):
             raise
         latency = time.monotonic() - started
-        return None, None, latency, True, False, input_trimmed, True
+        return None, None, latency, True, False, input_trimmed, True, None
 
     if is_decision:
         answer = response.get("answers", {}).get("label", {})
@@ -196,7 +196,9 @@ def _call(entry, route, mode: str, state: str, metadata: dict, is_decision: bool
     if not isinstance(prediction, str) or prediction not in valid:
         prediction, confidence = None, None
     latency = time.monotonic() - started
-    return prediction, confidence, latency, refused, output_truncated, input_trimmed, False
+    speed_fields = native_speed_fields(entry, response)
+    return (prediction, confidence, latency, refused, output_truncated, input_trimmed,
+            False, speed_fields.get("ollama_tokens_per_sec"))
 
 
 def _router_items() -> list[dict]:
@@ -328,7 +330,7 @@ def run(entry, results_path, mode: str) -> int:
         item_started = time.monotonic()
         try:
             (prediction, confidence, latency, refused, output_truncated,
-             input_trimmed, input_limit_rejected) = _call(
+             input_trimmed, input_limit_rejected, tokens_per_sec) = _call(
                 entry, route, mode, prompt, metadata, decision
             )
             correct = (prediction in expected) if mode == "router" else prediction in expected
@@ -339,6 +341,8 @@ def run(entry, results_path, mode: str) -> int:
                              "pass" if correct and not output_truncated and not refused else "fail")
             row["failure_reason"] = failure or ("wrong_prediction" if not correct else "")
             row["wall_time_s"] = round(latency, 3)
+            if tokens_per_sec is not None:
+                row["ollama_tokens_per_sec"] = tokens_per_sec
             row["notes"] = (f"prediction={prediction};expected={','.join(sorted(expected))};"
                             f"confidence={confidence};input_trimmed={input_trimmed}")
             stats.append({"correct": (None if input_trimmed else

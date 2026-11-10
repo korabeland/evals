@@ -173,12 +173,14 @@ def test_speed_bench_rows_have_computed_rates_and_memory(tmp_path, monkeypatch):
     assert row128["completion_tokens"] == 128
     assert row128["prefill_tokens_per_sec"] == pytest.approx(1000.0)
     assert row128["decode_tokens_per_sec"] == pytest.approx(500.0)
+    assert row128["ollama_tokens_per_sec"] == pytest.approx(500.0)
     assert row128["peak_memory_mb"] == 4096
 
     row512 = rows[1]
     assert row512["prompt_tokens"] == 512
     # decode length is uniform across sizes (num_predict fixed) -> same rate
     assert row512["decode_tokens_per_sec"] == pytest.approx(500.0)
+    assert row512["ollama_tokens_per_sec"] == pytest.approx(500.0)
     assert row512["peak_memory_mb"] == 4096
 
 
@@ -251,6 +253,7 @@ def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
                     "message": {"role": "assistant", "content": responses[item["id"]]},
                     "prompt_eval_count": 50,
                     "eval_count": 20,
+                    "eval_duration": 2_000_000_000,
                 }
         raise AssertionError("prompt did not match any known tool item")
 
@@ -272,6 +275,7 @@ def test_tool_bench_rows_pass_pass_fail(tmp_path, monkeypatch):
     assert all(r["task"] == "tool" for r in rows)
     assert rows[0]["prompt_tokens"] == 50
     assert rows[0]["completion_tokens"] == 20
+    assert all(r["ollama_tokens_per_sec"] == pytest.approx(10.0) for r in rows)
 
 
 def test_tool_bench_error_row_on_transport_exception_continues(tmp_path, monkeypatch):
@@ -394,7 +398,8 @@ def test_benches_use_configured_native_route_and_credentials(
             received_body = json.loads(remote_seen[-1]["body"])
             prompt = received_body["messages"][0]["content"]
             item = next(item for item in tool_bench.TOOL_ITEMS if item["user_request"] in prompt)
-            response = {"message": {"content": json.dumps(item["expected"])}}
+            response = {"message": {"content": json.dumps(item["expected"])},
+                        "eval_count": 1, "eval_duration": 1000}
         else:
             response = {"eval_count": 1, "eval_duration": 1000}
         data = json.dumps(response).encode()
@@ -404,7 +409,8 @@ def test_benches_use_configured_native_route_and_credentials(
         handler.wfile.write(data)
 
     def native_responder(handler):
-        response = {"message": {"content": "{}"}, "eval_count": 1, "eval_duration": 1000}
+        response = {"message": {"content": "{}"}, "eval_count": 1,
+                    "eval_duration": 1000}
         data = json.dumps(response).encode()
         handler.send_response(200)
         handler.send_header("Content-Length", str(len(data)))
@@ -448,6 +454,7 @@ def test_benches_use_configured_native_route_and_credentials(
         assert all(row["status"] == "pass" for row in rows)
         assert all(json.loads(row["sampling_params"])["route"] == upstream.rstrip("/") for row in rows)
         assert all(row["peak_memory_mb"] is None for row in rows)
+        assert all(row["ollama_tokens_per_sec"] is None for row in rows)
         assert "native-bench-token" not in results_path.read_text()
 
 

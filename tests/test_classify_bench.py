@@ -58,13 +58,16 @@ def test_classify_modes_and_model_kinds(tmp_path, monkeypatch, mode, decision):
                       "FILE output.txt\nready\n" not in output_files)
             prediction = "pass" if passed else "fail"
         content = json.dumps({"choice": prediction, "confidence": 0.8})
-        return {"message": {"content": content}, "done_reason": "stop"}
+        return {"message": {"content": content}, "done_reason": "stop",
+                "eval_count": 42, "eval_duration": 2_000_000_000}
 
     monkeypatch.setattr(classify_bench.ollamaapi, "post_json", fake_post)
     assert classify_bench.run(entry, results_path, mode) == 0
     rows = resultslog.read(results_path)
     assert len(rows) == (40 if mode == "router" else 4)
     assert all(row["wall_time_s"] is not None for row in rows)
+    if not decision:
+        assert all(row["ollama_tokens_per_sec"] == pytest.approx(21.0) for row in rows)
     assert any(row["status"] == "pass" for row in rows)
     if mode == "router":
         assert any(row["status"] == "fail" for row in rows)

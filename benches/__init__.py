@@ -66,3 +66,12 @@ def base_row(entry, run_id: str, commit: str, task: str, condition: str, route: 
         "condition": condition,
         "sampling_params": json.dumps({"route": route}, sort_keys=True),
     }
+
+
+def native_speed_fields(entry, response: dict) -> dict:
+    """Return local Ollama generation speed when both native measurements exist."""
+    count = response.get("eval_count")
+    duration_ns = response.get("eval_duration")
+    if entry.backend != "local" or not count or not duration_ns:
+        return {}
+    return {"ollama_tokens_per_sec": round(count / (duration_ns / 1e9), 2)}

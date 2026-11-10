@@ -102,12 +102,15 @@ def test_notes_and_failure_reason_with_commas_and_quotes_round_trip(tmp_path):
     assert rows[0]["failure_reason"] == tricky_reason
 
 
-def test_header_evolution_pads_old_rows_and_preserves_bytes(tmp_path):
+def test_header_evolution_preserves_multiline_csv_values(tmp_path):
     log_path = tmp_path / "results.csv"
 
-    old_columns = COLUMNS[:5]  # run_id, timestamp, model_tag, model_digest, backend_type
+    old_columns = COLUMNS[:COLUMNS.index("failure_reason") + 1]
     old_row_1 = ["run-old-1", "2026-01-01T00:00:00Z", "old-model", "digest1", "local"]
     old_row_2 = ["run-old-2", "2026-01-02T00:00:00Z", "old-model", "digest2", "local"]
+    old_row_1 += [""] * (len(old_columns) - len(old_row_1))
+    old_row_2 += [""] * (len(old_columns) - len(old_row_2))
+    old_row_1[COLUMNS.index("failure_reason")] = "first line\nsecond line, with comma"
 
     with log_path.open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
@@ -130,12 +133,12 @@ def test_header_evolution_pads_old_rows_and_preserves_bytes(tmp_path):
         "results.csv.bak",
     ]
 
-    lines = log_path.read_text().splitlines(keepends=False)
-    pad = "," * (len(COLUMNS) - len(old_columns))
-
-    assert lines[0] == ",".join(COLUMNS)
-    assert lines[1] == ",".join(old_row_1) + pad
-    assert lines[2] == ",".join(old_row_2) + pad
+    with log_path.open(newline="") as f:
+        migrated = list(csv.reader(f))
+    assert migrated[0] == COLUMNS
+    padding = [""] * (len(COLUMNS) - len(old_columns))
+    assert migrated[1] == old_row_1 + padding
+    assert migrated[2] == old_row_2 + padding
 
     rows = read(log_path)
     assert len(rows) == 3
@@ -143,6 +146,7 @@ def test_header_evolution_pads_old_rows_and_preserves_bytes(tmp_path):
     old_1, old_2, new = rows
     assert old_1["run_id"] == "run-old-1"
     assert old_1["model_tag"] == "old-model"
+    assert old_1["failure_reason"] == "first line\nsecond line, with comma"
     # columns the old schema never had come back as None
     assert old_1["harness"] is None
     assert old_1["repetition_index"] is None

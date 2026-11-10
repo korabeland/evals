@@ -98,19 +98,6 @@ def _row_to_csv_line(values: list[str]) -> str:
     return buf.getvalue()
 
 
-def _split_line_ending(line: bytes) -> tuple[bytes, bytes]:
-    """Split a raw line into (content, line-ending), whatever the ending is.
-
-    Used only by the schema-evolution rewrite, which must preserve
-    pre-existing data lines byte-for-byte — including whatever line ending
-    they happened to be written with.
-    """
-    for ending in (b"\r\n", b"\n", b"\r"):
-        if line.endswith(ending):
-            return line[: -len(ending)], ending
-    return line, b""  # last line of a file with no trailing newline
-
-
 def _read_header(path: Path) -> list[str] | None:
     with path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.reader(f)
@@ -135,17 +122,20 @@ def _evolve_schema_if_needed(path: Path) -> None:
             f"current schema {COLUMNS!r} — refusing to guess how to migrate it"
         )
 
-    pad = b"," * (len(COLUMNS) - len(old_header))
     with path.open("rb") as f:
         raw = f.read()
-    lines = raw.splitlines(keepends=True)
-
-    new_lines = [_row_to_csv_line(COLUMNS).encode("utf-8")]
-    for line in lines[1:]:
-        if not line.strip():
-            continue  # tolerate a stray trailing blank line
-        content, ending = _split_line_ending(line)
-        new_lines.append(content + pad + ending)
+    reader = csv.reader(io.StringIO(raw.decode("utf-8"), newline=""))
+    next(reader, None)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(COLUMNS)
+    for record in reader:
+        if not record:
+            continue
+        if len(record) > len(old_header):
+            raise ValueError(f"{path}: data row has more fields than its header")
+        writer.writerow(record + [""] * (len(COLUMNS) - len(record)))
+    migrated = output.getvalue().encode("utf-8")
 
     # This is the one place the append-only log gets rewritten, so it must
     # never be able to half-happen. Keep a .bak of the pre-migration bytes
@@ -162,7 +152,7 @@ def _evolve_schema_if_needed(path: Path) -> None:
     )
     try:
         with os.fdopen(fd, "wb") as f:
-            f.writelines(new_lines)
+            f.write(migrated)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_name, path)

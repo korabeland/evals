@@ -438,6 +438,7 @@ def _cell_to_json(cell: dict) -> dict:
         "valid_runs": cell["valid_runs"],
         "pass_rate": cell["pass_fraction"],
         "decode_tps_mean": cell["mean_tokps"],
+        "ollama_tokens_per_sec_median": cell["median_ollama_tokps"],
         "peak_memory_mb_mean": cell["mean_mem"],
         "cost_usd_sum": cell["total_cost"],
         "last_run": cell["last_run_date"],

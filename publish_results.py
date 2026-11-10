@@ -24,6 +24,26 @@ def _rows(content: str) -> list[dict]:
     return list(csv.DictReader(io.StringIO(content)))
 
 
+def _append_only(before: str, current: str) -> tuple[bool, list[dict]]:
+    old_reader = csv.DictReader(io.StringIO(before))
+    current_reader = csv.DictReader(io.StringIO(current))
+    old_header = old_reader.fieldnames or []
+    current_header = current_reader.fieldnames or []
+    old_rows = list(old_reader)
+    current_rows = list(current_reader)
+    if current_header[:len(old_header)] != old_header:
+        return False, []
+    if len(current_rows) < len(old_rows):
+        return False, []
+    preserved = [
+        {column: row.get(column) for column in old_header}
+        for row in current_rows[:len(old_rows)]
+    ]
+    if preserved != old_rows:
+        return False, []
+    return True, current_rows[len(old_rows):]
+
+
 def publish(repo: Path, results_file: str | Path = "results.csv") -> int:
     """Return nonzero on publication errors, retaining results for retry."""
     def log(message):
@@ -66,11 +86,10 @@ def publish(repo: Path, results_file: str | Path = "results.csv") -> int:
                 raise
             before = ""
         current = path.read_text(encoding="utf-8")
-        old_rows, current_rows = _rows(before), _rows(current)
-        if current_rows[:len(old_rows)] != old_rows or not current.startswith(before):
+        is_append_only, added = _append_only(before, current)
+        if not is_append_only:
             log(f"skipped: {results_name} is not an append-only change")
             return 0
-        added = current_rows[len(old_rows):]
         if added:
             date = datetime.now(timezone.utc).date().isoformat()
             if results_name == "results.csv":

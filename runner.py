@@ -665,6 +665,10 @@ def _metric_fields(snap: dict) -> dict:
         "total_tokens": prompt + completion,
         "wall_time_s": round(wall, 3),
     }
+    native_count = snap.get("ollama_eval_count", 0)
+    native_duration = snap.get("ollama_eval_duration_ns", 0)
+    if native_count and native_duration:
+        fields["ollama_tokens_per_sec"] = round(native_count / (native_duration / 1e9), 2)
     decode_time = wall - ttfb_sum
     if decode_time >= MIN_DECODE_SPLIT_S:
         # Real streamed split: TTFB ≈ prefill, remainder ≈ decode.

@@ -32,7 +32,7 @@ import urllib.error
 import config
 import ollamaapi
 import resultslog
-from benches import base_row, execution_route
+from benches import base_row, execution_route, native_speed_fields
 
 POST_TIMEOUT_S = 120.0
 TEMPERATURE = 0  # sent in every request and recorded in every row
@@ -263,7 +263,7 @@ def check_response(text: str, expected: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
-def _token_fields(resp: dict) -> dict:
+def _token_fields(resp: dict, entry) -> dict:
     """Native /api/chat also returns prompt_eval_count/eval_count on a
     non-streaming response; capture them when present, blank otherwise."""
     fields: dict = {}
@@ -278,6 +278,7 @@ def _token_fields(resp: dict) -> dict:
     total_duration_ns = resp.get("total_duration")
     if total_duration_ns:
         fields["wall_time_s"] = round(total_duration_ns / 1e9, 3)
+    fields.update(native_speed_fields(entry, resp))
     return fields
 
 
@@ -314,7 +315,7 @@ def run(entry, results_path) -> int:
                 upstream + "/api/chat", payload, timeout=POST_TIMEOUT_S, **request_kwargs
             )
             text = resp.get("message", {}).get("content", "")
-            row.update(_token_fields(resp))
+            row.update(_token_fields(resp, entry))
 
             ok, reason = check_response(text, item["expected"])
             if ok:

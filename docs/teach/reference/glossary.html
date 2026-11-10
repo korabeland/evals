@@ -130,6 +130,9 @@
   <dd>How fast the model <strong>writes</strong>. For its role in model selection, see the <a href="../../brainstorms/2026-07-16-local-model-eval-suite-requirements.md#key-flows">daily-driver decision rule</a>.</dd>
   <dd class="warn"><strong>The trap:</strong> if a row shows a decode speed but its prefill speed is <em>blank</em>, that decode figure is a <em>blended</em> average of reading and writing together, not a true writing speed. It happens when a response arrives all at once instead of streaming. It is not wrong, but it is <strong>not comparable</strong> to a row that has both numbers filled in. Check for the blank before comparing.</dd>
 
+  <dt><span class="val">ollama_tokens_per_sec</span></dt>
+  <dd>Native Ollama generation speed, shown separately from the end-to-end decode speed. It is blank when Ollama does not provide both counts and duration. See the <a href="../../brainstorms/2026-07-16-local-model-eval-suite-requirements.md#toks-definition">metric definition</a>.</dd>
+
   <dt>Peak memory</dt>
   <dd>The most GPU memory this model occupied at any moment during the run, sampled every two seconds. Local runs only.</dd>
 

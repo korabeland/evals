@@ -79,7 +79,7 @@
 <header>
   <p class="eyebrow">Lesson 02 · Eval Suite</p>
   <h1>The Meter on the Wire</h1>
-  <p class="standfirst">Every speed number you will ever quote from this suite comes from one small, stubborn component. Here is what it does, and what it refuses to do.</p>
+  <p class="standfirst">Every end-to-end speed number for harness runs comes from one small, stubborn component. Here is what it does, and what it refuses to do.</p>
 </header>
 
 <p class="lede">Start with an awkward question. You want to say <em>"this model writes 69 words per second."</em> Where does that number actually come from?</p>
@@ -192,9 +192,9 @@
 
 <h2>What the meter does <em>not</em> do</h2>
 
-<p>This surprised me when I checked, and it's the thing to carry into the next lesson: <strong>the meter does no arithmetic.</strong> It never calculates a speed.</p>
+<p>This surprised me when I checked, and it's the thing to carry into the next lesson: <strong>the meter does no arithmetic.</strong> It never calculates the end-to-end speed for a harness run.</p>
 
-<p>All it keeps is a tally — words in, words out, seconds elapsed, and a list of how long each reply took to start. Plain counting. Every rate you see in your results file is worked out <em>afterwards</em>, elsewhere, from those tallies.</p>
+<p>For harness runs, the meter keeps a tally — words in, words out, seconds elapsed, and a list of how long each reply took to start. Plain counting. The end-to-end rates in those rows are worked out <em>afterwards</em>, elsewhere, from those tallies. Direct-call benches can also record Ollama's own generation speed; see the <a href="../reference/glossary.html">glossary</a> for that separate measure.</p>
 
 <p>That separation is deliberate and it matters: the tallies are <strong>observations</strong>, and the speeds are <strong>interpretations</strong>. Lesson 3 is entirely about the second thing — because that is where the numbers can start to mislead you.</p>
 

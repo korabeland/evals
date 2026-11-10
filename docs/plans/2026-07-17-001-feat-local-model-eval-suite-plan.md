@@ -58,7 +58,6 @@ Carried from origin (product scope — unchanged):
 
 ### Deferred to Follow-Up Work
 
-- Ollama's intrinsic (`eval_duration`) speed as an optional secondary field on native-path runs — origin explicitly allows this later; never mixed into the end-to-end tok/s column.
 - CSV→SQLite converter escape hatch — only if the report ever outgrows in-code aggregation.
 
 ---

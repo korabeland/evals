@@ -49,6 +49,14 @@ def _sum_or_none(values: list[float | int]) -> float | None:
     return sum(values)
 
 
+def _median(values: list[float | int]) -> float | None:
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return None
+    middle = len(values) // 2
+    return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+
+
 def _filter_rows(
     rows: list[dict], pack: str | None, since: str | None, until: str | None
 ) -> list[dict]:
@@ -146,6 +154,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         pass_str = f"{passes}/{valid_runs} ({round(pass_fraction * 100)}%)"
 
     mean_tokps = _mean([r.get("decode_tokens_per_sec") for r in valid])
+    median_ollama_tokps = _median([r.get("ollama_tokens_per_sec") for r in valid])
     mean_mem = _mean([r.get("peak_memory_mb") for r in valid])
     total_cost = _sum_or_none([r.get("cost_usd") for r in valid])
 
@@ -230,6 +239,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "pass_fraction": pass_fraction,
         "pass_str": pass_str,
         "mean_tokps": mean_tokps,
+        "median_ollama_tokps": median_ollama_tokps,
         "mean_mem": mean_mem,
         "total_cost": total_cost,
         "last_run_date": last_run_date,
@@ -315,7 +325,7 @@ def _render_table(cells: list[dict]) -> list[str]:
         f"{'pass':<{w['pass']}} {'tok/s':<{w['tokps']}} {'mem(MB)':<{w['mem']}} "
         f"{'cost($)':<{w['cost']}} {'last run':<{w['last_run']}}"
     )
-    header += "  95% interval  seconds/pass  pack/version tier condition"
+    header += "  Ollama tok/s  95% interval  seconds/pass  pack/version tier condition"
     lines = [header]
     for c in cells:
         lines.append(
@@ -326,6 +336,7 @@ def _render_table(cells: list[dict]) -> list[str]:
             f"{_blank(c['mean_mem'], '{:.0f}'):<{w['mem']}} "
             f"{_blank(c['total_cost'], '{:.2f}'):<{w['cost']}} "
             f"{_blank(c['last_run_date']):<{w['last_run']}} "
+            f"{_blank(c['median_ollama_tokps'], '{:.1f}'):>12} "
             + (
                 f"{c['interval'][0]:.1%}..{c['interval'][1]:.1%}"
                 if c["interval"]
@@ -427,6 +438,7 @@ def _cell_to_json(cell: dict) -> dict:
         "valid_runs": cell["valid_runs"],
         "pass_rate": cell["pass_fraction"],
         "decode_tps_mean": cell["mean_tokps"],
+        "ollama_tokens_per_sec_median": cell["median_ollama_tokps"],
         "peak_memory_mb_mean": cell["mean_mem"],
         "cost_usd_sum": cell["total_cost"],
         "last_run": cell["last_run_date"],

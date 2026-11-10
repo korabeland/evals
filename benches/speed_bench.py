@@ -26,7 +26,7 @@ import sys
 import config
 import ollamaapi
 import resultslog
-from benches import base_row, execution_route
+from benches import base_row, execution_route, native_speed_fields
 
 DEFAULT_PROMPT_SIZES = (128, 512, 2048)
 
@@ -70,7 +70,7 @@ def _peak_memory_mb(upstream: str, tag: str, headers: dict) -> int | None:
     return int(size / (1024 * 1024))
 
 
-def _speed_fields(resp: dict) -> dict:
+def _speed_fields(resp: dict, entry) -> dict:
     """Turn a native /api/generate response into results-log columns.
 
     Guards every duration against zero/missing so a bad or absent field
@@ -87,6 +87,7 @@ def _speed_fields(resp: dict) -> dict:
         fields["prompt_tokens"] = prompt_count
     if eval_count is not None:
         fields["completion_tokens"] = eval_count
+    fields.update(native_speed_fields(entry, resp))
     if prompt_count is not None and eval_count is not None:
         fields["total_tokens"] = prompt_count + eval_count
     if total_duration_ns:
@@ -140,7 +141,7 @@ def run(
             resp = ollamaapi.post_json(
                 upstream + "/api/generate", payload, timeout=POST_TIMEOUT_S, **request_kwargs
             )
-            row.update(_speed_fields(resp))
+            row.update(_speed_fields(resp, entry))
             if entry.backend == "local":
                 row["peak_memory_mb"] = _peak_memory_mb(upstream, entry.tag, headers)
             row["status"] = "pass"

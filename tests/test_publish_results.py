@@ -87,6 +87,28 @@ def test_commit_only_results(repos):
     assert "Co-authored" not in message
 
 
+@pytest.mark.parametrize("results_name", ["results.csv", "playground-results.csv"])
+def test_publish_accepts_value_preserving_schema_evolution(repos, capsys, results_name):
+    live, _, remote = repos
+    path = live / results_name
+    if results_name != "results.csv":
+        path.write_text("run_id,timestamp,model_tag\nold,2026-10-01,model\n")
+        git(live, "add", results_name)
+        git(live, "commit", "-m", "initial playground results")
+        git(live, "push", "origin", "main")
+    path.write_text(
+        "run_id,timestamp,model_tag,ollama_tokens_per_sec\n"
+        "old,2026-10-01,model,\n"
+        "new,2026-10-05,model,21\n"
+    )
+
+    assert publish_results.publish(live, results_name) == 0
+
+    assert "committed 1 new rows" in capsys.readouterr().out
+    assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
+    assert len(publish_results._rows(path.read_text())) == 2
+
+
 def test_publish_named_results_file_commits_only_that_file(repos, monkeypatch):
     live, _, remote = repos
     monkeypatch.setattr(cli, "REPO_ROOT", live)

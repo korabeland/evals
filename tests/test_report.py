@@ -359,7 +359,8 @@ def _mixed_log_with_direct_rows(log_path):
     for i in range(5):
         resultslog.append(
             log_path,
-            _row(model_tag="model-a", harness="pi", repetition_index=i, status="pass"),
+            _row(model_tag="model-a", harness="pi", repetition_index=i, status="pass",
+                 ollama_tokens_per_sec=21.0),
         )
     for i, status in enumerate(["pass", "pass", "fail", "fail", "fail"]):
         resultslog.append(
@@ -377,6 +378,7 @@ def _mixed_log_with_direct_rows(log_path):
                 repetition_index=i,
                 status=status,
                 decode_tokens_per_sec=500.0,
+                ollama_tokens_per_sec=21.0,
             ),
         )
 
@@ -439,6 +441,7 @@ def test_json_format_parses_and_matches_table_numbers(tmp_path):
     assert top["valid_runs"] == 5
     assert top["pass_rate"] == 1.0
     assert top["decode_tps_mean"] == 50.0
+    assert top["ollama_tokens_per_sec_median"] == 21.0
     assert top["peak_memory_mb_mean"] == 4096
     assert top["cost_usd_sum"] is None
     assert top["last_run"] == "2026-07-17"
@@ -455,6 +458,7 @@ def test_json_format_parses_and_matches_table_numbers(tmp_path):
     ]
     assert payload["benches"][0]["pass_rate"] == 0.8
     assert payload["benches"][0]["decode_tps_mean"] == 500.0
+    assert payload["benches"][0]["ollama_tokens_per_sec_median"] == 21.0
 
     assert payload["error_notice"] is None
     assert payload["close_call"] is None

@@ -176,6 +176,7 @@ def grade(
     *,
     require_input: bool,
     require_animation: bool = False,
+    input_steps: int = 1,
     timeout_s: float = GRADER_TIMEOUT_SECONDS,
 ) -> dict:
     ws = Path(workspace).resolve()
@@ -192,6 +193,7 @@ def grade(
             str(ws),
             "1" if require_input else "0",
             "1" if require_animation else "0",
+            str(input_steps),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -228,7 +230,9 @@ def grade(
     }
 
 
-def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_animation: bool = False) -> dict:
+def _grade_in_browser(
+    workspace: str | Path, *, require_input: bool, require_animation: bool = False, input_steps: int = 1
+) -> dict:
     ws = Path(workspace).resolve()
     handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -242,6 +246,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
     remote_requests: list[str] = []
     remote_websockets: list[str] = []
     input_changed = None
+    input_step_fractions = []
     animation_changed = None
     variance = 0.0
     browser = None
@@ -332,23 +337,29 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                 except PlaywrightError:
                     box = None
                 if box:
-                    control_before = _sample(
-                        control_page, sample_page, before.get("animationStates", []) if before else []
-                    )
                     x = box["x"] + box["width"] / 2
                     y = box["y"] + box["height"] / 2
-                    page.mouse.move(x, y)
-                    page.mouse.down()
-                    page.mouse.move(x + box["width"] * 0.24, y + box["height"] * 0.15, steps=3)
-                    _advance_clock(page, 160, errors)
-                    page.mouse.up()
-                    _advance_clock(page, 160, errors)
                     reference_animations = before.get("animationStates", []) if before else []
-                    after = _sample(page, sample_page, reference_animations)
-                    control_after = _sample(control_page, sample_page, reference_animations)
-                    input_changed = _input_response_fraction(before, after, control_before, control_after)
-                    if input_changed < 0.05:
-                        errors.append("no_input_response")
+                    for step in range(input_steps):
+                        control_before = _sample(control_page, sample_page, reference_animations)
+                        step_before = before if step == 0 else _sample(page, sample_page, reference_animations)
+                        page.mouse.move(x, y)
+                        page.mouse.down()
+                        page.mouse.move(
+                            x + box["width"] * 0.45,
+                            y + box["height"] * 0.3,
+                            steps=3,
+                        )
+                        _advance_clock(page, 160, errors)
+                        page.mouse.up()
+                        _advance_clock(page, 160, errors)
+                        after = _sample(page, sample_page, reference_animations)
+                        control_after = _sample(control_page, sample_page, reference_animations)
+                        response = _input_response_fraction(step_before, after, control_before, control_after)
+                        input_step_fractions.append(response)
+                        if response < 0.03:
+                            errors.append(f"no_input_response_step_{step + 1}")
+                    input_changed = min(input_step_fractions, default=0.0)
                 else:
                     errors.append("no_canvas")
             if workers_created:
@@ -385,6 +396,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
         "details": failures,
         "canvas_variance": variance,
         "input_changed_fraction": input_changed,
+        "input_step_fractions": input_step_fractions,
         "animation_changed_fraction": animation_changed,
         "remote_requests": remote_requests,
         "remote_websockets": remote_websockets,
@@ -708,10 +720,11 @@ def _neighbors(index: int, sample: dict):
                 yield ny * columns + nx
 
 
-if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "--worker":
+if __name__ == "__main__" and len(sys.argv) in {5, 6} and sys.argv[1] == "--worker":
     verdict = _grade_in_browser(
         sys.argv[2],
         require_input=sys.argv[3] == "1",
         require_animation=sys.argv[4] == "1",
+        input_steps=int(sys.argv[5]) if len(sys.argv) > 5 else 1,
     )
     print(json.dumps(verdict))

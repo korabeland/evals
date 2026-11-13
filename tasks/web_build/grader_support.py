@@ -340,14 +340,17 @@ def _grade_in_browser(
                     x = box["x"] + box["width"] / 2
                     y = box["y"] + box["height"] / 2
                     reference_animations = before.get("animationStates", []) if before else []
+                    step_threshold = 0.05 if input_steps == 1 else 0.03
+                    drag_width = 0.24 if input_steps == 1 else 0.45
+                    drag_height = 0.15 if input_steps == 1 else 0.3
                     for step in range(input_steps):
                         control_before = _sample(control_page, sample_page, reference_animations)
                         step_before = before if step == 0 else _sample(page, sample_page, reference_animations)
                         page.mouse.move(x, y)
                         page.mouse.down()
                         page.mouse.move(
-                            x + box["width"] * 0.45,
-                            y + box["height"] * 0.3,
+                            x + box["width"] * drag_width,
+                            y + box["height"] * drag_height,
                             steps=3,
                         )
                         _advance_clock(page, 160, errors)
@@ -357,9 +360,10 @@ def _grade_in_browser(
                         control_after = _sample(control_page, sample_page, reference_animations)
                         response = _input_response_fraction(step_before, after, control_before, control_after)
                         input_step_fractions.append(response)
-                        if response < 0.03:
-                            errors.append(f"no_input_response_step_{step + 1}")
-                    input_changed = min(input_step_fractions, default=0.0)
+                        if response < step_threshold:
+                            failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
+                            errors.append(failure)
+                    input_changed = input_step_fractions[0] if input_step_fractions else 0.0
                 else:
                     errors.append("no_canvas")
             if workers_created:

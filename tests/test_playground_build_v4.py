@@ -53,7 +53,7 @@ def test_each_task_accepts_a_rung_reference_and_rejects_the_known_bad_case(tmp_p
     for task_id, fixture in TASK_FIXTURES.items():
         good = _grade(task_id, fixture, tmp_path)
         assert good["status"] == "pass", (task_id, good)
-        assert good["input_changed_fraction"] >= 0.03
+        assert good["input_changed_fraction"] >= 0.05
         assert len(good["input_step_fractions"]) == 3
         assert all(fraction >= 0.03 for fraction in good["input_step_fractions"])
         assert good["animation_changed_fraction"] >= 0.05

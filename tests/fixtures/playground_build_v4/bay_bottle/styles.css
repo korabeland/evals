@@ -1,0 +1,1 @@
+*{box-sizing:border-box}body{margin:0;background:#07101c;color:#e8f4f4;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}main{width:800px;height:600px;position:relative}h1{position:absolute;z-index:1;left:28px;top:12px;font-size:18px;letter-spacing:.08em}canvas{width:800px;height:600px;display:block}

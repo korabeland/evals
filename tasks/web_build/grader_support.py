@@ -267,12 +267,7 @@ def _grade_in_browser(
             page.clock.install(time=CLOCK_ORIGIN)
             pause_time = page.evaluate("() => new Date(Date.now() + 1000).toISOString()")
             page.clock.pause_at(pause_time)
-            if require_input and input_steps > 1:
-                control_page = context.new_page()
-                control_page.clock.install(time=CLOCK_ORIGIN)
-                control_page.clock.pause_at(pause_time)
-            else:
-                control_page = context.new_page() if require_input else None
+            control_page = context.new_page() if require_input else None
             if require_input:
                 context.add_init_script("""let seed=123456789; Math.random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}""")
             workers_created = []
@@ -319,14 +314,10 @@ def _grade_in_browser(
                 except PlaywrightError:
                     errors.append("page.load")
             _advance_clock(page, 700, errors)
-            if control_page and input_steps > 1:
-                _advance_clock(control_page, 700, errors)
             before = _sample(page, sample_page)
             variance = before.get("variance", 0) if before else 0
             if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
                 _advance_clock(page, 100, errors)
-                if control_page and input_steps > 1:
-                    _advance_clock(control_page, 100, errors)
                 before = _sample(page, sample_page)
                 variance = before.get("variance", 0) if before else 0
                 if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
@@ -334,8 +325,6 @@ def _grade_in_browser(
 
             if require_animation:
                 _advance_clock(page, 240, errors)
-                if control_page and input_steps > 1:
-                    _advance_clock(control_page, 240, errors)
                 animated = _sample(page, sample_page)
                 animation_changed = _changed_fraction(before, animated)
                 if animation_changed < 0.05:
@@ -350,7 +339,7 @@ def _grade_in_browser(
                 if box:
                     x = box["x"] + box["width"] / 2
                     y = box["y"] + box["height"] / 2
-                    step_threshold = 0.05 if input_steps == 1 else 0.025
+                    step_threshold = 0.05 if input_steps == 1 else 0.03
                     drag_width = 0.24 if input_steps == 1 else 0.45
                     drag_height = 0.15 if input_steps == 1 else 0.3
 
@@ -372,17 +361,14 @@ def _grade_in_browser(
                             except PlaywrightError:
                                 errors.append("page.load")
                             _advance_clock(page, 700, errors)
-                            _advance_clock(control_page, 700, errors)
                             for previous_step in range(step):
                                 previous_x, previous_y = endpoint(previous_step)
                                 begin_gesture(page, previous_x, previous_y)
                                 begin_gesture(control_page, previous_x, previous_y)
                                 _advance_clock(page, 160, errors)
-                                _advance_clock(control_page, 160, errors)
                                 page.mouse.up()
                                 control_page.mouse.up()
                                 _advance_clock(page, 160, errors)
-                                _advance_clock(control_page, 160, errors)
                         if input_steps == 1:
                             reference_animations = before.get("animationStates", []) if before else []
                             step_before = before
@@ -393,12 +379,8 @@ def _grade_in_browser(
                         endpoint_x, endpoint_y = endpoint(step)
                         begin_gesture(page, endpoint_x, endpoint_y)
                         _advance_clock(page, 160, errors)
-                        if control_page and input_steps > 1:
-                            _advance_clock(control_page, 160, errors)
                         page.mouse.up()
                         _advance_clock(page, 160, errors)
-                        if control_page and input_steps > 1:
-                            _advance_clock(control_page, 160, errors)
                         after = _sample(page, sample_page, reference_animations)
                         control_after = _sample(control_page, sample_page, reference_animations)
                         response = _input_response_fraction(step_before, after, control_before, control_after)

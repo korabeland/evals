@@ -1,0 +1,6 @@
+id = "t3_row_scrubber"
+prompt = "prompt.md"
+artifacts = ["index.html", "styles.css", "app.js"]
+timeout_s = 45
+agent_timeout_s = 300
+seeds = []

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -176,6 +177,7 @@ def grade(
     *,
     require_input: bool,
     require_animation: bool = False,
+    input_steps: int = 1,
     timeout_s: float = GRADER_TIMEOUT_SECONDS,
 ) -> dict:
     ws = Path(workspace).resolve()
@@ -192,6 +194,7 @@ def grade(
             str(ws),
             "1" if require_input else "0",
             "1" if require_animation else "0",
+            str(input_steps),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -228,7 +231,14 @@ def grade(
     }
 
 
-def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_animation: bool = False) -> dict:
+def _grade_in_browser(
+    workspace: str | Path,
+    *,
+    require_input: bool,
+    require_animation: bool = False,
+    input_steps: int = 1,
+    browser=None,
+) -> dict:
     ws = Path(workspace).resolve()
     handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -242,13 +252,15 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
     remote_requests: list[str] = []
     remote_websockets: list[str] = []
     input_changed = None
+    input_step_fractions = []
     animation_changed = None
     variance = 0.0
-    browser = None
+    owns_browser = browser is None
     context = None
     try:
-        with sync_playwright() as playwright:
-            browser = _browser(playwright)
+        with (sync_playwright() if owns_browser else nullcontext()) as playwright:
+            if owns_browser:
+                browser = _browser(playwright)
             context = browser.new_context(
                 viewport={"width": 800, "height": 600},
                 service_workers="block",
@@ -262,9 +274,9 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
             page.clock.install(time=CLOCK_ORIGIN)
             pause_time = page.evaluate("() => new Date(Date.now() + 1000).toISOString()")
             page.clock.pause_at(pause_time)
+            control_page = context.new_page() if require_input else None
             if require_input:
                 context.add_init_script("""let seed=123456789; Math.random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}""")
-            control_page = context.new_page() if require_input else None
             workers_created = []
             page.on("worker", lambda _worker: workers_created.append(True))
             if control_page:
@@ -332,23 +344,58 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                 except PlaywrightError:
                     box = None
                 if box:
-                    control_before = _sample(
-                        control_page, sample_page, before.get("animationStates", []) if before else []
-                    )
                     x = box["x"] + box["width"] / 2
                     y = box["y"] + box["height"] / 2
-                    page.mouse.move(x, y)
-                    page.mouse.down()
-                    page.mouse.move(x + box["width"] * 0.24, y + box["height"] * 0.15, steps=3)
-                    _advance_clock(page, 160, errors)
-                    page.mouse.up()
-                    _advance_clock(page, 160, errors)
-                    reference_animations = before.get("animationStates", []) if before else []
-                    after = _sample(page, sample_page, reference_animations)
-                    control_after = _sample(control_page, sample_page, reference_animations)
-                    input_changed = _input_response_fraction(before, after, control_before, control_after)
-                    if input_changed < 0.05:
-                        errors.append("no_input_response")
+                    step_threshold = 0.05 if input_steps == 1 else 0.03
+                    drag_width = 0.24 if input_steps == 1 else 0.45
+                    drag_height = 0.15 if input_steps == 1 else 0.3
+
+                    def endpoint(step):
+                        offset_x = drag_width if step % 2 == 0 else -drag_width
+                        offset_y = drag_height if step < 2 else -drag_height
+                        return x + box["width"] * offset_x, y + box["height"] * offset_y
+
+                    def begin_gesture(target, target_x, target_y):
+                        target.mouse.move(x, y)
+                        target.mouse.down()
+                        target.mouse.move(target_x, target_y, steps=3)
+
+                    for step in range(input_steps):
+                        if input_steps > 1:
+                            try:
+                                page.goto(url, wait_until="load", timeout=7000)
+                                control_page.goto(url, wait_until="load", timeout=7000)
+                            except PlaywrightError:
+                                errors.append("page.load")
+                            _advance_clock(page, 700, errors)
+                            for previous_step in range(step):
+                                previous_x, previous_y = endpoint(previous_step)
+                                begin_gesture(page, previous_x, previous_y)
+                                begin_gesture(control_page, previous_x, previous_y)
+                                _advance_clock(page, 160, errors)
+                                page.mouse.up()
+                                control_page.mouse.up()
+                                _advance_clock(page, 160, errors)
+                        if input_steps == 1:
+                            reference_animations = before.get("animationStates", []) if before else []
+                            step_before = before
+                        else:
+                            step_before = _sample(page, sample_page)
+                            reference_animations = step_before.get("animationStates", [])
+                        control_before = _sample(control_page, sample_page, reference_animations)
+                        endpoint_x, endpoint_y = endpoint(step)
+                        begin_gesture(page, endpoint_x, endpoint_y)
+                        _advance_clock(page, 160, errors)
+                        page.mouse.up()
+                        _advance_clock(page, 160, errors)
+                        after = _sample(page, sample_page, reference_animations)
+                        control_after = _sample(control_page, sample_page, reference_animations)
+                        response = _input_response_fraction(step_before, after, control_before, control_after)
+                        input_step_fractions.append(response)
+                        if response < step_threshold:
+                            failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
+                            errors.append(failure)
+                    input_changed = input_step_fractions[0] if input_step_fractions else 0.0
                 else:
                     errors.append("no_canvas")
             if workers_created:
@@ -361,7 +408,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
                 context.close()
             except PlaywrightError:
                 pass
-        if browser:
+        if browser and owns_browser:
             try:
                 browser.close()
             except PlaywrightError:
@@ -385,6 +432,7 @@ def _grade_in_browser(workspace: str | Path, *, require_input: bool, require_ani
         "details": failures,
         "canvas_variance": variance,
         "input_changed_fraction": input_changed,
+        "input_step_fractions": input_step_fractions,
         "animation_changed_fraction": animation_changed,
         "remote_requests": remote_requests,
         "remote_websockets": remote_websockets,
@@ -708,10 +756,11 @@ def _neighbors(index: int, sample: dict):
                 yield ny * columns + nx
 
 
-if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "--worker":
+if __name__ == "__main__" and len(sys.argv) in {5, 6} and sys.argv[1] == "--worker":
     verdict = _grade_in_browser(
         sys.argv[2],
         require_input=sys.argv[3] == "1",
         require_animation=sys.argv[4] == "1",
+        input_steps=int(sys.argv[5]) if len(sys.argv) > 5 else 1,
     )
     print(json.dumps(verdict))

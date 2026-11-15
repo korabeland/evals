@@ -373,8 +373,8 @@ def _grade_in_browser(
                             reference_animations = before.get("animationStates", []) if before else []
                             step_before = before
                         else:
-                            reference_animations = _sample(page, sample_page).get("animationStates", [])
-                            step_before = _sample(page, sample_page, reference_animations)
+                            step_before = _sample(page, sample_page)
+                            reference_animations = step_before.get("animationStates", [])
                         control_before = _sample(control_page, sample_page, reference_animations)
                         endpoint_x, endpoint_y = endpoint(step)
                         begin_gesture(page, endpoint_x, endpoint_y)

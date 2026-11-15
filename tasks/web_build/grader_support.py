@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -231,7 +232,12 @@ def grade(
 
 
 def _grade_in_browser(
-    workspace: str | Path, *, require_input: bool, require_animation: bool = False, input_steps: int = 1
+    workspace: str | Path,
+    *,
+    require_input: bool,
+    require_animation: bool = False,
+    input_steps: int = 1,
+    browser=None,
 ) -> dict:
     ws = Path(workspace).resolve()
     handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
@@ -249,11 +255,12 @@ def _grade_in_browser(
     input_step_fractions = []
     animation_changed = None
     variance = 0.0
-    browser = None
+    owns_browser = browser is None
     context = None
     try:
-        with sync_playwright() as playwright:
-            browser = _browser(playwright)
+        with (sync_playwright() if owns_browser else nullcontext()) as playwright:
+            if owns_browser:
+                browser = _browser(playwright)
             context = browser.new_context(
                 viewport={"width": 800, "height": 600},
                 service_workers="block",
@@ -401,7 +408,7 @@ def _grade_in_browser(
                 context.close()
             except PlaywrightError:
                 pass
-        if browser:
+        if browser and owns_browser:
             try:
                 browser.close()
             except PlaywrightError:

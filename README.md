@@ -26,7 +26,7 @@ The same run flow is available as [an SVG diagram](docs/assets/run-flow.svg) for
 - A version 3 comparison led the owner to switch from Qwen 3.6 35B to the Qwen 3.8 27B DFlash2 build. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
 - The scorecard below is a separate sample of later software-building results.
 
-## Sample scorecard (Illustrative)
+## Sample scorecard
 
 These rows summarize `playground-build` results in `playground-results.csv` from 2026-11-01 through 2026-11-14. Attempts count rows with a pass or fail outcome. Pass rate is passed attempts divided by those scored attempts, rounded to the nearest whole percent. Each row uses Pi. Counts were recomputed from the CSV on this branch.
 

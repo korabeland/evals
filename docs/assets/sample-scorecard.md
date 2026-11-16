@@ -1,6 +1,6 @@
 # Sample scorecard
 
-Source: [`playground-results.csv`](../../playground-results.csv), software-building rows dated 2026-11-01 through 2026-11-14. Attempts count rows with a pass or fail outcome. Pass rate is passed attempts divided by scored attempts, rounded to the nearest whole percent. Each row uses Pi. Counts were recomputed from the CSV on this branch.
+Source: [`playground-results.csv`](../../playground-results.csv), `playground-build` rows dated 2026-11-01 through 2026-11-14. Attempts count rows with a pass or fail outcome. Pass rate is passed attempts divided by scored attempts, rounded to the nearest whole percent. Each row uses Pi. Counts were recomputed from the CSV on this branch.
 
 | Model | Agent setup | Task group | Attempts | Pass rate |
 | --- | --- | --- | ---: | ---: |

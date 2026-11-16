@@ -23,7 +23,8 @@ The same run flow is available as [an SVG diagram](docs/assets/run-flow.svg) for
 
 - The founding model and harness sweep selected Qwen 3.6 35B with Pi as the daily-driver combination. The project notes record the comparison and its rationale in [CLAUDE.md](CLAUDE.md).
 - A harder coding ladder was added after the first task pack stopped separating stronger combinations. The ladder adds tasks with greater difficulty, as described in the [ladder guide](docs/ladder-build.md).
-- Playground build results let the owner compare builder models using completed work, not preference alone. The scorecard below is a small sample from those results.
+- A Playground builder comparison led the owner to switch to the DFlash2 27B build: it scored 63/76, compared with 21/36 for the prior build. The run records are in [`playground-results.csv`](playground-results.csv).
+- The scorecard below is a separate sample of later Playground results.
 
 ## Sample scorecard
 

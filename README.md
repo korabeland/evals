@@ -23,18 +23,18 @@ The same run flow is available as [an SVG diagram](docs/assets/run-flow.svg) for
 
 - The founding model and agent setup sweep selected Qwen 3.6 35B for regular use. The project notes record the comparison and its rationale in [CLAUDE.md](CLAUDE.md).
 - A harder coding ladder was added after the first task pack stopped separating stronger combinations. The ladder adds tasks with greater difficulty, as described in the [ladder guide](docs/ladder-build.md).
-- A software-building comparison led the owner to switch to the DFlash2 27B build: it scored 63/76, compared with 21/36 for the prior build. The run records are in [`playground-results.csv`](playground-results.csv).
+- A Playground version 3 comparison led the owner to switch from Qwen 3.6 35B, Pascal's previous builder, to the Qwen 3.8 27B DFlash2 build. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
 - The scorecard below is a separate sample of later software-building results.
 
 ## Sample scorecard
 
-These rows summarize software-building results in `playground-results.csv` from 2026-11-01 through 2026-11-14. Attempts count rows with a pass or fail outcome. Pass rate is passed attempts divided by those scored attempts, rounded to the nearest whole percent. Each row uses the same agent setup. Counts were recomputed from the CSV on this branch.
+These rows summarize software-building results in `playground-results.csv` from 2026-11-01 through 2026-11-14. Attempts count rows with a pass or fail outcome. Pass rate is passed attempts divided by those scored attempts, rounded to the nearest whole percent. Each row uses Pi. Counts were recomputed from the CSV on this branch.
 
 | Model | Agent setup | Task group | Attempts | Pass rate |
 | --- | --- | --- | ---: | ---: |
-| `qwen3.8:27b-dflash2-nvfp4-64k` | Same setup | Software building | 259 | 76% |
-| `qwen3.8:27b-mlx-64k` | Same setup | Software building | 180 | 78% |
-| `qwen3.6-35b-a3b` | Same setup | Software building | 255 | 53% |
+| `qwen3.8:27b-dflash2-nvfp4-64k` | Pi | Software building | 259 | 76% |
+| `qwen3.8:27b-mlx-64k` | Pi | Software building | 180 | 78% |
+| `qwen3.6-35b-a3b` | Pi | Software building | 255 | 53% |
 
 The rows show observed results, not a controlled head-to-head experiment. The data spans different run dates and conditions. The same scorecard is saved separately at [docs/assets/sample-scorecard.md](docs/assets/sample-scorecard.md).
 

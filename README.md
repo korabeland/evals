@@ -1,0 +1,51 @@
+# Model and agent evaluation suite
+
+This private repository holds an active evaluation suite for comparing local and cloud models on coding tasks and software-building work. It helps answer a practical question: which model and agent setup can complete the work reliably, and where does it fail?
+
+The suite also tests models directly, without an agent setup. Results stay available so that decisions can be checked against individual runs.
+
+## How a run works
+
+Each task starts in a fresh temporary workspace. On macOS, a write boundary limits where the agent can save files. The system records model traffic and checks the files the agent produced, or opens a web build in an automated browser. It saves the outcome and measurements for later comparison.
+
+```mermaid
+flowchart LR
+    A[Task set] --> B[Fresh isolated workspace]
+    B --> C[Agent setup + model]
+    C --> D[Traffic recorder]
+    D --> E[Checker]
+    E --> F[Saved result]
+```
+
+The same run flow is available as [an SVG diagram](docs/assets/run-flow.svg) for reuse.
+
+## What the suite has helped decide
+
+- The founding model and agent setup sweep selected Qwen 3.6 35B for regular use. The project notes record the comparison and its rationale in [CLAUDE.md](CLAUDE.md).
+- A harder coding ladder was added after the first task pack stopped separating stronger combinations. The ladder adds tasks with greater difficulty, as described in the [ladder guide](docs/ladder-build.md).
+- A version 3 comparison led the owner to switch from Qwen 3.6 35B to the Qwen 3.8 27B DFlash2 build. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
+- The scorecard below is a separate sample of later software-building results.
+
+## Sample scorecard
+
+These rows summarize `playground-build` results in `playground-results.csv` from 2026-11-01 through 2026-11-14. Attempts count rows with a pass or fail outcome. Pass rate is passed attempts divided by those scored attempts, rounded to the nearest whole percent. Each row uses Pi. Counts were recomputed from the CSV on this branch.
+
+| Model | Agent setup | Task group | Attempts | Pass rate |
+| --- | --- | --- | ---: | ---: |
+| `qwen3.8:27b-dflash2-nvfp4-64k` | Pi | Software building | 259 | 76% |
+| `qwen3.8:27b-mlx-64k` | Pi | Software building | 180 | 78% |
+| `qwen3.6-35b-a3b` | Pi | Software building | 255 | 53% |
+
+The rows show observed results, not a controlled head-to-head experiment. The data spans different run dates and conditions. The same scorecard is saved separately at [docs/assets/sample-scorecard.md](docs/assets/sample-scorecard.md).
+
+## Defects the suite exposed
+
+- One agent setup did not apply a model's configured reply limit. The integration was changed to pass that limit through and record it with the run settings. See [the fix](https://github.com/korabeland/evals/commit/ff7c5f1b6a634f0a1f23c6e30d06a257c36efd3f).
+- Agents attempted writes outside their task workspace. The suite added macOS write confinement, and result notes now retain denied paths. The [isolation requirements](docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md#isolation--metrics) describe the boundary, and [CSV rows](playground-results.csv) include denied-write notes.
+- A timed-out request could be retried after cancellation. The suite now records the timeout as a scored failure and refuses replacement requests for that run. See the [timeout behavior](docs/ladder-build.md#coding-ladder-build) and [fix history](https://github.com/korabeland/evals/commit/f03c5b001019dc315e31e1fddd8e61855d50317c).
+
+## Using the suite
+
+Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) explain how the suite isolates work and checks results. The report compares saved runs by task group and date.
+
+The suite keeps task instructions, model connections, automatic checks, and result history in this private repository. The matching public-facing lab page is a separate site deliverable.

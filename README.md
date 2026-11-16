@@ -23,7 +23,7 @@ The same run flow is available as [an SVG diagram](docs/assets/run-flow.svg) for
 
 - The founding model and agent setup sweep selected Qwen 3.6 35B for regular use. The project notes record the comparison and its rationale in [CLAUDE.md](CLAUDE.md).
 - A harder coding ladder was added after the first task pack stopped separating stronger combinations. The ladder adds tasks with greater difficulty, as described in the [ladder guide](docs/ladder-build.md).
-- A Playground version 3 comparison led the owner to switch from Qwen 3.6 35B, Pascal's previous builder, to the Qwen 3.8 27B DFlash2 build. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
+- A version 3 comparison led the owner to switch from Qwen 3.6 35B to the Qwen 3.8 27B DFlash2 build. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
 - The scorecard below is a separate sample of later software-building results.
 
 ## Sample scorecard

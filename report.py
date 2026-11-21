@@ -100,8 +100,8 @@ _REGRADED_MARKER = re.compile(r";regraded=[^;]*")
 
 
 def _condition_identity(row):
-    condition = row.get("condition") or "historical"
-    return _REGRADED_MARKER.sub("", condition)
+    condition = _REGRADED_MARKER.sub("", row.get("condition") or "")
+    return condition or "historical"
 
 
 def _measurement_identity(row):

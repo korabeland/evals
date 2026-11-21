@@ -24,6 +24,6 @@ python3 cli.py recheck --pack playground-build-v4 --results playground-results.c
 python3 cli.py recheck --pack playground-build-v4 --results playground-results.csv
 ```
 
-`--reason` picks a different `failure_reason` (default `grader_timeout`). The workspace is the path in `notes` before the first `;`. A corrected row gets its new status, failure reason and check duration, plus `;regraded=<date>` appended to `condition`, so it is never mistaken for an original grade. Rows whose workspace no longer exists are left unchanged and listed. `--dry-run` prints the changes and writes nothing. A real run first saves a backup beside the file as `<file>.bak-<timestamp>`.
+`--reason` picks a different `failure_reason` (default `grader_timeout`). The workspace is the path in `notes` before the first `;`. A corrected row gets its new status, failure reason and check duration, plus `;regraded=<date>` appended to `condition` as provenance. Reports ignore that marker when grouping measurements. Rows whose workspace no longer exists are left unchanged and listed. `--dry-run` prints the changes and writes nothing. A real run first saves a backup beside the file as `<file>.bak-<timestamp>`.
 
 For the Playground results file and its run, report, and publish commands, see the [nightly results guide](nightly-results.md).

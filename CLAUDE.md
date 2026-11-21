@@ -1,6 +1,6 @@
 # On-Device Local Model Eval Suite
 
-A personal CLI eval suite for benchmarking models — local (Ollama) and cloud APIs — on coding-agent tasks, run headless through multiple agent harnesses. The current build supports six harness adapters (Pi/Qwen-Code/Goose/Claude Code/OpenCode/mini-swe-agent), coding-python version 2, coding-python-ladder version 1 (T1/T2), and playground-build version 3, proxy-based metrics, direct-call benches, Ollama Cloud reference bar, append-only results log, and the report command (see git log for the U1–U10 + review commits).
+A personal CLI eval suite for benchmarking models — local (Ollama) and cloud APIs — on coding-agent tasks, run headless through multiple agent harnesses. The current build supports six harness adapters (Pi/Qwen-Code/Goose/Claude Code/OpenCode/mini-swe-agent), coding-python version 2, coding-python-ladder version 1 (T1/T2), and playground-build versions 3 and 4, proxy-based metrics, direct-call benches, Ollama Cloud reference bar, append-only results log, and the report command (see git log for the U1–U10 + review commits).
 
 **The suite has answered its founding question** (2026-08-08): the daily driver is `qwen3.6-35b-a3b` × Pi, decided on 220 scored runs. It is now a standing instrument — re-run it when a new model lands, a harness updates, or a pinned-model change alters the memory picture.
 

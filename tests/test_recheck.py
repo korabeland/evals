@@ -1,17 +1,14 @@
 """v4 checker headroom: limit reaches the grader, duration is recorded, recheck corrects rows."""
 
-import csv
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-import config
 import grading
 import recheck
 import resultslog
-import runner
 
 ROOT = Path(__file__).resolve().parents[1]
 V4 = ROOT / "tasks" / "playground_build_v4"

@@ -11,7 +11,7 @@ import report
 import resultslog
 import runner
 from request_settings import native_request, anthropic_request
-from test_runner import fake_adapter, write_script, run_rig
+from test_runner import rig, fake_adapter, write_script, run_rig
 
 
 @pytest.mark.parametrize('parameters,expected', [

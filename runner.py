@@ -1321,6 +1321,10 @@ def run(
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason
+                if verdict.duration_s is not None:
+                    row["sampling_params"] = resultslog.with_grade_duration(
+                        row.get("sampling_params"), verdict.duration_s
+                    )
                 sandbox_denials = ws / "sandbox_denials.txt"
                 denied = (
                     _sandbox_denial_notes(sandbox_denials)

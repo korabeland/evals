@@ -12,6 +12,7 @@ owns storage policy; docs/ladder-build.md owns coding-run parameter semantics.
 from __future__ import annotations
 
 import csv
+import json
 import io
 import os
 import subprocess
@@ -159,6 +160,22 @@ def _evolve_schema_if_needed(path: Path) -> None:
     except BaseException:
         os.unlink(tmp_name)
         raise
+
+
+def with_grade_duration(sampling_params: str | None, duration_s: float) -> str:
+    """Return the sampling_params JSON with grade_duration_s added.
+
+    Reuses the existing JSON column so no CSV column is added; readers that
+    ignore unknown keys are unaffected. Unparseable input is replaced.
+    """
+    try:
+        data = json.loads(sampling_params) if sampling_params else {}
+    except json.JSONDecodeError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["grade_duration_s"] = duration_s
+    return json.dumps(data, sort_keys=True)
 
 
 def append(path: str | Path, row: dict) -> None:

@@ -1,6 +1,6 @@
 id = "t4_bottle_breeze"
 prompt = "prompt.md"
 artifacts = ["index.html", "styles.css", "app.js"]
-timeout_s = 45
+timeout_s = 150
 agent_timeout_s = 300
 seeds = []

@@ -1317,10 +1317,14 @@ def run(
                         and harness_name == "pi"
                         and _pi_used_tools(ws) is False
                     ):
-                        verdict = Verdict("fail", "no_tool_calls")
+                        verdict = Verdict("fail", "no_tool_calls", verdict.duration_s)
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason
+                if verdict.duration_s is not None:
+                    row["sampling_params"] = resultslog.with_grade_duration(
+                        row.get("sampling_params"), verdict.duration_s
+                    )
                 sandbox_denials = ws / "sandbox_denials.txt"
                 denied = (
                     _sandbox_denial_notes(sandbox_denials)

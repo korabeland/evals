@@ -15,8 +15,9 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from config import ConfigError
@@ -52,6 +53,7 @@ class Task:
 class Verdict:
     status: str
     failure_reason: str
+    duration_s: float | None = field(default=None, compare=False)  # seconds the grade.py run took
 
 
 def load_task(task_dir: str | Path) -> Task:
@@ -103,6 +105,14 @@ def load_task(task_dir: str | Path) -> Task:
 
 
 def grade(task: Task, workspace_dir: str | Path) -> Verdict:
+    """Run grade.py and stamp the verdict with how long the check took."""
+    started = time.monotonic()
+    verdict = _grade(task, workspace_dir)
+    verdict.duration_s = round(time.monotonic() - started, 2)
+    return verdict
+
+
+def _grade(task: Task, workspace_dir: str | Path) -> Verdict:
     """Run the task's grade.py against workspace_dir and return a Verdict.
 
     grade.py runs as `python3 grade.py <workspace_dir>` with

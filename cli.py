@@ -15,6 +15,7 @@ from pathlib import Path
 
 import report
 import publish_results
+import recheck
 import resultslog
 import runner
 from benches import classify_bench, speed_bench, tool_bench
@@ -190,6 +191,17 @@ def build_parser() -> argparse.ArgumentParser:
     publish_parser.add_argument("--results", default="results.csv", metavar="PATH",
                                 help="Repository results CSV to publish (default: results.csv).")
 
+    recheck_parser = subparsers.add_parser(
+        "recheck",
+        help="Re-run the current grader on kept workspaces and correct stale rows.",
+    )
+    recheck_parser.add_argument("--pack", required=True, help="Task pack id, e.g. playground-build-v4.")
+    recheck_parser.add_argument("--reason", default="grader_timeout",
+                                help="failure_reason to re-check (default: grader_timeout).")
+    recheck_parser.add_argument("--dry-run", action="store_true",
+                                help="Print what would change; write nothing.")
+    _add_results_argument(recheck_parser, "Results CSV to correct (default: results.csv).")
+
     return parser
 
 
@@ -259,6 +271,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "publish-results":
         return publish_results.publish(REPO_ROOT, args.results)
+    if args.command == "recheck":
+        return recheck.recheck(_results_path(args), args.pack, reason=args.reason, dry_run=args.dry_run)
     if args.command == "run":
         return cmd_run(args)
     if args.command == "bench":

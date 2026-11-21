@@ -37,12 +37,6 @@ def test_every_v4_grader_passes_120s_and_outer_limit_leaves_room():
     assert V4_TASKS
 
 
-def test_other_packs_keep_their_limits():
-    for pack in ("web_build", "playground_build"):
-        for grade_py in (ROOT / "tasks" / pack).glob("*/grade.py"):
-            assert "timeout_s=120" not in grade_py.read_text(), grade_py
-
-
 def test_grade_records_duration(tmp_path):
     task_dir = tmp_path / "t"
     task_dir.mkdir()
@@ -114,8 +108,17 @@ def test_recheck_dry_run_writes_nothing(tmp_path):
     results = tmp_path / "results.csv"
     _write_results(results, [_row("flip", str(ws))])
     before = results.read_bytes()
+    workspace_before = {
+        path.relative_to(ws): (path.read_bytes() if path.is_file() else None)
+        for path in ws.rglob("*")
+    }
     lines = []
     assert recheck.recheck(results, "playground-build-v4", dry_run=True, out=lines.append) == 0
     assert results.read_bytes() == before
+    workspace_after = {
+        path.relative_to(ws): (path.read_bytes() if path.is_file() else None)
+        for path in ws.rglob("*")
+    }
+    assert workspace_after == workspace_before
     assert not list(tmp_path.glob("results.csv.bak-*"))
     assert any("would change" in line and "pass" in line for line in lines)

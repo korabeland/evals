@@ -96,6 +96,14 @@ def _settings_identity(row):
     return tuple(values)
 
 
+_REGRADED_MARKER = re.compile(r";regraded=[^;]*")
+
+
+def _condition_identity(row):
+    condition = row.get("condition") or "historical"
+    return _REGRADED_MARKER.sub("", condition)
+
+
 def _measurement_identity(row):
     parameters = _run_parameters(row)
     return tuple(
@@ -111,7 +119,7 @@ def _measurement_identity(row):
         )
     ) + (
         tier_for(row),
-        row.get("condition") or "historical",
+        _condition_identity(row),
         parameters.get("route"),
         json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
         _settings_identity(row),
@@ -128,7 +136,7 @@ def _comparison_identity(row):
         row.get("backend_name"),
         parameters.get("route"),
         json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
-        parameters.get("protocol") or row.get("condition") or "historical",
+        parameters.get("protocol") or _condition_identity(row),
         _settings_identity(row),
         json.dumps(parameters.get("effective", {}).get("sampling"), sort_keys=True),
     )

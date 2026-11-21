@@ -607,6 +607,21 @@ def test_measurements_separate_settings_versions_digests_routes_and_timeouts(tmp
     assert payload["cells"][0]["measurement"]["max_tokens"] == 8192
 
 
+def test_regraded_rows_keep_the_original_measurement_group(tmp_path):
+    log = tmp_path / "rows.csv"
+    resultslog.append(log, _measured_row(status="fail"))
+    resultslog.append(
+        log,
+        _measured_row(status="pass", condition="protocol=3;regraded=2026-11-21"),
+    )
+
+    payload = json.loads(_run_report(log, fmt="json"))
+
+    assert len(payload["cells"]) == 1
+    assert payload["cells"][0]["valid_runs"] == 2
+    assert payload["cells"][0]["pass_rate"] == 0.5
+
+
 def test_error_replacement_requires_same_measurement(tmp_path):
     log = tmp_path / "rows.csv"
     failed = _measured_row(status="error", timestamp="2026-10-01T00:00:00Z")

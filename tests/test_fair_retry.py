@@ -400,6 +400,23 @@ def test_seeded_edit_code_without_tools_is_classified_separately(rig):
     assert json.loads((ws / 'grader_stdout.txt').read_text())['failure_reason'] == 'wrong_answer'
 
 
+def test_no_tool_calls_keeps_completed_grade_duration(rig, monkeypatch):
+    rig.adapters['pi'] = fake_adapter(
+        write_script(rig.tmp_path, 'noop.py', 'print(\'{"type":"agent_end"}\')')
+    )
+    monkeypatch.setattr(
+        runner.grading,
+        'grade',
+        lambda *a: runner.Verdict('pass', '', 12.34),
+    )
+
+    assert run_rig(rig, ['pi']) == 0
+
+    row = resultslog.read(rig.results_path)[0]
+    assert row['failure_reason'] == 'no_tool_calls'
+    assert json.loads(row['sampling_params'])['grade_duration_s'] == 12.34
+
+
 @pytest.mark.parametrize('status,reason', [('error', 'grader_crash'), ('fail', 'timeout')])
 def test_zero_tools_preserves_grader_infrastructure_and_timeout(rig, monkeypatch, status, reason):
     rig.adapters['pi'] = fake_adapter(write_script(rig.tmp_path, 'no_tools.py', 'print(\'{"type":"agent_end"}\')'))

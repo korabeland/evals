@@ -1317,7 +1317,7 @@ def run(
                         and harness_name == "pi"
                         and _pi_used_tools(ws) is False
                     ):
-                        verdict = Verdict("fail", "no_tool_calls")
+                        verdict = Verdict("fail", "no_tool_calls", verdict.duration_s)
 
                 row["status"] = verdict.status
                 row["failure_reason"] = verdict.failure_reason

@@ -75,7 +75,13 @@ def recheck(
             out(f"unchanged (workspace missing): {label}")
             unchanged += 1
             continue
-        verdict = grading.grade(task, ws)
+        if dry_run:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                grade_ws = Path(temp_dir) / ws.name
+                shutil.copytree(ws, grade_ws)
+                verdict = grading.grade(task, grade_ws)
+        else:
+            verdict = grading.grade(task, ws)
         out(
             f"{'would change' if dry_run else 'changed'}: {label}: "
             f"{row['status']}/{row['failure_reason']} -> {verdict.status}/{verdict.failure_reason} "

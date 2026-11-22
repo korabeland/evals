@@ -34,6 +34,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+import aid as aid_mod
 import config
 import grading
 import ollamaapi
@@ -899,6 +900,8 @@ def run(
     t2_agent_timeout_s: int | None = None,
     thinking_override: str | None = None,
     keep_passing_workspaces: bool = False,
+    aid: str | None = None,
+    aids_dir: str | Path | None = None,
 ) -> int:
     """Run the requested matrix slice. Called by cli.py's run subcommand.
 
@@ -910,7 +913,17 @@ def run(
         raise ValueError("agent_cap_s must be positive")
     models_toml = Path(models_toml) if models_toml else MODELS_TOML
     tasks_dir = Path(tasks_dir) if tasks_dir else TASKS_DIR
-    results_path = Path(results_path) if results_path else RESULTS_PATH
+    if aid is not None and results_path is not None:
+        print(
+            "error: --results cannot be used with --aid; aided runs always write to aid-results.csv",
+            file=sys.stderr,
+        )
+        return 1
+    results_path = (
+        Path(results_path)
+        if results_path
+        else resultslog.AID_PATH if aid else RESULTS_PATH
+    )
 
     # Preflight validation, BEFORE the proxy starts and before any row is
     # written: a config typo must never become status=error rows in the
@@ -936,6 +949,14 @@ def run(
                 )
         if thinking_override not in (None, "on", "off"):
             raise config.ConfigError("--thinking must be on or off")
+        chosen_aid = None
+        if aid is not None:
+            if any(name != "pi" for name in harnesses):
+                raise config.ConfigError("--aid applies only when every selected harness is pi")
+            try:
+                chosen_aid = aid_mod.resolve(aid, Path(aids_dir) if aids_dir else aid_mod.AIDS_DIR)
+            except aid_mod.AidError as e:
+                raise config.ConfigError(str(e)) from None
         registry = config.load_models(models_toml)
         packs = config.discover_packs(tasks_dir)
         for name in models:
@@ -1193,6 +1214,8 @@ def run(
                 row["sampling_params"] = json.dumps(sampling_metadata, sort_keys=True)
                 if setting_notes:
                     row["condition"] += ";" + ";".join(setting_notes)
+                if chosen_aid is not None:
+                    row["condition"] += ";" + chosen_aid.condition_tag
 
                 # Optional adapter hook (see the harnesses contract): setup a
                 # harness needs before its first run, e.g. Pi's models.json
@@ -1205,9 +1228,25 @@ def run(
                 proxy.metrics.reset()
                 if harness_name == "mini-swe-agent":
                     proxy.retain_mini_evidence(ws, task_obj.prompt_text)
-                argv, env = adapter.command(
-                    task_obj.prompt_text, runtime_entry, proxy_url
-                )
+                if chosen_aid is None:
+                    argv, env = adapter.command(
+                        task_obj.prompt_text, runtime_entry, proxy_url
+                    )
+                else:
+                    if chosen_aid.kind == "context" and (
+                        stray := adapter.stray_context_files(ws)
+                    ):
+                        raise RuntimeError(
+                            "aid_not_isolated: other context files in reach: "
+                            + ", ".join(map(str, stray))
+                        )
+                    staged = aid_mod.stage(chosen_aid, ws)
+                    argv, env = adapter.command(
+                        task_obj.prompt_text,
+                        runtime_entry,
+                        proxy_url,
+                        aid=(chosen_aid.kind, staged),
+                    )
                 run_temp = ws / "tmp"
                 run_temp.mkdir()
                 for key in ("TMPDIR", "TEMP", "TMP"):
@@ -1254,6 +1293,10 @@ def run(
                     elapsed = ended - started
                 finally:
                     peak_mb = poller.stop() if poller else None
+                    # The aid is the agent's input, never its output: take it
+                    # out before anything grades or inspects the workspace.
+                    if chosen_aid is not None:
+                        aid_mod.unstage(ws)
 
                 snap = proxy.metrics.snapshot()
                 row.update(_metric_fields(snap))

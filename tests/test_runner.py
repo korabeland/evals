@@ -2019,3 +2019,177 @@ open("output.txt", "w").write("READY")
         cell["measurement"]["context_length"] == 64000 for cell in cells["cells"]
     )
     assert cells["error_notice"] is not None
+
+
+# ---------------------------------------------------------------------------
+# --aid: one fixed aid file, staged for the agent and gone before grading
+# ---------------------------------------------------------------------------
+
+import aid as aid_mod
+
+
+def make_aids(tmp_path):
+    aids_dir = tmp_path / "aids"
+    (aids_dir / "self-check").mkdir(parents=True)
+    (aids_dir / "self-check" / "AGENTS.md").write_text("check your work\n")
+    (aids_dir / "py-skill").mkdir()
+    (aids_dir / "py-skill" / "SKILL.md").write_text(
+        "---\nname: py-skill\ndescription: x\n---\nuse decimal\n"
+    )
+    return aids_dir
+
+
+def aid_adapter(script_path, calls, stray=()):
+    """Fake pi: records command() kwargs, and runs the script in the workspace."""
+
+    def command(prompt, entry, proxy_url, aid=None):
+        calls.append(aid)
+        return [sys.executable, str(script_path)], dict(os.environ)
+
+    return types.SimpleNamespace(
+        command=command,
+        version=lambda: "fake 1.0",
+        condition=lambda entry: "pi-settings=abc;protocol=4",
+        stray_context_files=lambda ws: list(stray),
+    )
+
+
+# Records what the agent can see, then writes the correct artifact.
+SEE_AID_SCRIPT = textwrap.dedent(
+    """\
+    import json, os
+    seen = sorted(n for n in os.listdir(".") if n != "tmp")
+    skill = os.path.join(".aid-skills", "py-skill", "SKILL.md")
+    open("seen.json", "w").write(json.dumps({
+        "agents": open("AGENTS.md").read() if os.path.exists("AGENTS.md") else None,
+        "skill": open(skill).read() if os.path.exists(skill) else None,
+        "listing": seen,
+    }))
+    open("output.txt", "w").write("READY")
+    """
+)
+
+
+def run_aided(rig, aid, **kwargs):
+    return runner.run(
+        models=["toy-model"],
+        harnesses=["pi"],
+        pack="toy-pack",
+        models_toml=rig.models_toml,
+        tasks_dir=rig.tasks_dir,
+        aid=aid,
+        aids_dir=make_aids(rig.tmp_path),
+        **kwargs,
+    )
+
+
+def test_no_aid_run_is_unchanged(rig, monkeypatch):
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
+    calls = []
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, calls)
+
+    assert run_rig(rig, ["pi"], keep_passing_workspaces=True) == 0
+
+    row = resultslog.read(rig.results_path)[0]
+    assert calls == [None]  # no aid argument reached the adapter
+    assert row["condition"] == "pi-settings=abc;protocol=4"
+    seen = json.loads((rig.created[0] / "seen.json").read_text())
+    assert seen["agents"] is None and seen["skill"] is None
+    assert not (rig.tmp_path / "aid-results.csv").exists()
+
+
+def test_context_aid_is_staged_tagged_and_removed_before_grading(rig, monkeypatch):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    calls = []
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, calls)
+
+    assert run_aided(rig, "self-check", keep_passing_workspaces=True) == 0
+
+    row = resultslog.read(aid_path)[0]
+    digest = aid_mod.resolve("self-check", rig.tmp_path / "aids").digest
+    assert row["condition"] == f"pi-settings=abc;protocol=4;aid=self-check;aid-digest={digest}"
+    assert row["status"] == "pass"
+    ws = rig.created[0]
+    seen = json.loads((ws / "seen.json").read_text())
+    assert seen["agents"] == "check your work\n"
+    assert seen["skill"] is None
+    assert calls[0][0] == "context" and calls[0][1].name == "AGENTS.md"
+    # Gone once the agent finished: graders and the kept workspace never hold it.
+    assert not (ws / "AGENTS.md").exists()
+    assert not (ws / ".aid-skills").exists()
+    assert not (rig.tmp_path / "results.csv").exists()
+
+
+def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    calls = []
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, calls)
+
+    assert run_aided(rig, "py-skill", keep_passing_workspaces=True) == 0
+
+    row = resultslog.read(aid_path)[0]
+    assert ";aid=py-skill;aid-digest=" in row["condition"]
+    ws = rig.created[0]
+    seen = json.loads((ws / "seen.json").read_text())
+    assert seen["agents"] is None
+    assert seen["skill"].startswith("---\nname: py-skill")
+    assert calls[0][0] == "skill" and calls[0][1].name == "py-skill"
+    assert not (ws / ".aid-skills").exists()
+
+
+def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, [])
+
+    assert run_aided(rig, "self-check", results_path=rig.results_path) == 1
+
+    assert "always write to aid-results.csv" in capsys.readouterr().err
+    assert not rig.results_path.exists()
+    assert not (rig.tmp_path / "aid-results.csv").exists()
+
+
+def test_unknown_aid_is_refused_before_any_row(rig, capsys):
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, [])
+
+    assert run_aided(rig, "nope") == 1
+
+    err = capsys.readouterr().err
+    assert "unknown aid 'nope'" in err and "self-check" in err and "py-skill" in err
+    assert not (rig.tmp_path / "aid-results.csv").exists()
+    assert rig.created == []
+
+
+def test_aid_refused_for_non_pi_harness(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["fake-pass"] = fake_adapter(script)
+
+    code = runner.run(
+        models=["toy-model"], harnesses=["fake-pass"], pack="toy-pack",
+        models_toml=rig.models_toml, tasks_dir=rig.tasks_dir,
+        aid="self-check",
+        aids_dir=make_aids(rig.tmp_path),
+    )
+
+    assert code == 1
+    assert "only when every selected harness is pi" in capsys.readouterr().err
+    assert not (rig.tmp_path / "aid-results.csv").exists()
+
+
+def test_context_aid_refused_when_other_context_file_in_reach(rig, monkeypatch):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, [], stray=[Path("/elsewhere/AGENTS.md")])
+
+    assert run_aided(rig, "self-check") == 0
+
+    row = resultslog.read(rig.tmp_path / "aid-results.csv")[0]
+    assert row["status"] == "error"
+    assert "aid_not_isolated" in row["failure_reason"]

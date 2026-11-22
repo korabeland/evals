@@ -50,3 +50,19 @@ def test_report_reads_named_results_file(tmp_path, monkeypatch):
     assert cli.main(["report", "--results", "playground-results.csv"]) == 0
 
     assert received["path"] == tmp_path / "playground-results.csv"
+
+
+def test_run_aid_routes_to_aid_results(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(resultslog, "AID_PATH", tmp_path / "aid-results.csv")
+    received = []
+    monkeypatch.setattr(cli.runner, "run", lambda **kw: received.append(kw) or 0)
+    base = ["run", "--model", "m", "--harness", "pi", "--pack", "p"]
+
+    assert cli.main(base + ["--aid", "self-check"]) == 0
+
+    assert received[0]["aid"] == "self-check"
+    assert received[0]["results_path"] is None
+    assert cli.main(base + ["--aid", "self-check", "--results", "mine.csv"]) == 1
+    assert "always write to aid-results.csv" in capsys.readouterr().err
+    assert len(received) == 1

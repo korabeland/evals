@@ -81,6 +81,30 @@ def test_pi_condition_marks_cap_and_new_protocol():
     assert pi.condition(uncapped) != pi.condition(capped)
 
 
+@pytest.mark.parametrize("filename", pi.CONTEXT_FILENAMES)
+@pytest.mark.parametrize("location", ["runtime", "ancestor", "workspace"])
+def test_pi_stray_context_scan_covers_all_names_and_locations(
+    tmp_path, monkeypatch, filename, location
+):
+    ws = tmp_path / "workspace" / "task"
+    ws.mkdir(parents=True)
+    runtime = tmp_path / "runtime" / "pi"
+    runtime.mkdir(parents=True)
+    monkeypatch.setattr(pi, "AGENT_DIR", runtime)
+    monkeypatch.setattr(pi, "MODELS_JSON", runtime / "models.json")
+
+    folder = {
+        "runtime": runtime,
+        "ancestor": ws.parent,
+        "workspace": ws,
+    }[location]
+    context_file = folder / filename
+    context_file.write_text("external context")
+
+    found = pi.stray_context_files(ws)
+    assert any(path.samefile(context_file) for path in found)
+
+
 def test_pi_reply_cap_reaches_fake_native_server(tmp_path, monkeypatch):
     """Exercise installed Pi through the real proxy, with no Ollama process."""
     if not shutil.which(pi.BINARY):
@@ -237,3 +261,113 @@ def test_claude_code_command_scrubs_leaked_api_key(monkeypatch):
 
 def test_claude_code_has_no_ensure_provider_entry():
     assert not hasattr(claude_code, "ensure_provider_entry")
+
+
+# ---------------------------------------------------------------------------
+# pi.command with an aid: exactly one aid source switched back on
+# ---------------------------------------------------------------------------
+
+
+def test_pi_command_without_aid_is_unchanged_by_aid_support():
+    entry = make_entry("m")
+    assert pi.command("P", entry, PROXY_URL) == pi.command("P", entry, PROXY_URL, aid=None)
+    assert "--no-context-files" in pi.command("P", entry, PROXY_URL)[0]
+
+
+def test_pi_context_aid_lifts_only_the_context_flag(tmp_path):
+    entry = make_entry("m")
+    plain, _ = pi.command("P", entry, PROXY_URL)
+    aided, _ = pi.command("P", entry, PROXY_URL, aid=("context", tmp_path / "AGENTS.md"))
+    assert [a for a in plain if a not in aided] == ["--no-context-files"]
+    assert [a for a in aided if a not in plain] == []
+    for flag in ("--no-skills", "--no-extensions", "--no-prompt-templates", "--no-approve"):
+        assert flag in aided
+
+
+def test_pi_skill_aid_adds_one_skill_path_and_keeps_no_skills(tmp_path):
+    entry = make_entry("m")
+    plain, _ = pi.command("P", entry, PROXY_URL)
+    aided, _ = pi.command("P", entry, PROXY_URL, aid=("skill", tmp_path / "py-skill"))
+    assert [a for a in aided if a not in plain] == ["--skill", str(tmp_path / "py-skill")]
+    assert "--no-skills" in aided and "--no-context-files" in aided
+
+
+def test_pi_loads_only_the_staged_aid(tmp_path, monkeypatch):
+    """Real Pi against a fake model server: each aid's text reaches the
+    request, and only that aid's."""
+    if not shutil.which(pi.BINARY):
+        pytest.skip("installed Pi binary is unavailable")
+    import aid as aid_mod
+    from proxy import LoggingProxy
+
+    captured = []
+
+    class Engine(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            captured.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            body = json.dumps({
+                "model": "fake", "created_at": "2026-10-24T00:00:00Z",
+                "message": {"role": "assistant", "content": "OK"}, "done": True,
+                "done_reason": "stop", "prompt_eval_count": 10, "eval_count": 1,
+                "total_duration": 1000000, "eval_duration": 1000000,
+            }).encode() + b"\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    engine = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+    threading.Thread(target=engine.serve_forever, daemon=True).start()
+    proxy = LoggingProxy(f"http://127.0.0.1:{engine.server_port}", 0)
+    proxy.request_settings = {"max_tokens": 49152}
+    proxy.native_settings = True
+    proxy.start()
+    monkeypatch.setattr(pi, "MODELS_JSON", tmp_path / "agent" / "models.json")
+    monkeypatch.setattr(pi, "_ensured", set())
+    entry = ModelEntry(name="m", tag="m", backend="local", max_tokens=49152)
+    aids_dir = tmp_path / "aids"
+    (aids_dir / "ctx").mkdir(parents=True)
+    (aids_dir / "ctx" / "AGENTS.md").write_text("AID_CONTEXT_MARKER")
+    (aids_dir / "skl").mkdir()
+    (aids_dir / "skl" / "SKILL.md").write_text(
+        "---\nname: skl\ndescription: AID_SKILL_MARKER\n---\nbody\n"
+    )
+
+    def run_once(aid_name):
+        ws = tmp_path / f"ws-{aid_name}"
+        ws.mkdir()
+        (ws / ".pi").mkdir()  # project-local material Pi must still ignore
+        url = f"http://127.0.0.1:{proxy._server.server_address[1]}"
+        pi.prepare(entry, url)
+        aid = aid_mod.resolve(aid_name, aids_dir)
+        staged = aid_mod.stage(aid, ws)
+        argv, env = pi.command("Reply OK.", entry, url, aid=(aid.kind, staged))
+        env["PI_OFFLINE"] = "1"
+        captured.clear()
+        try:
+            done = subprocess.run(argv, cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+        finally:
+            aid_mod.unstage(ws)
+        assert done.returncode == 0, done.stderr
+        return json.dumps(captured[0])
+
+    try:
+        ctx = run_once("ctx")
+        assert "AID_CONTEXT_MARKER" in ctx and "AID_SKILL_MARKER" not in ctx
+        skl = run_once("skl")
+        assert "AID_SKILL_MARKER" in skl and "AID_CONTEXT_MARKER" not in skl
+        # With the context flag lifted Pi would also load a stray CLAUDE.md,
+        # so the runner refuses to start when this check finds one.
+        ws = tmp_path / "ws-ctx"
+        assert pi.stray_context_files(ws) == []
+        (ws / "CLAUDE.md").write_text("x")
+        found = pi.stray_context_files(ws)
+        assert any(path.samefile(ws / "CLAUDE.md") for path in found)
+    finally:
+        proxy.stop()
+        engine.shutdown()
+        engine.server_close()

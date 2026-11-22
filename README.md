@@ -48,4 +48,4 @@ The rows show observed results, not a controlled head-to-head experiment. The da
 
 Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) explain how the suite isolates work and checks results. The report compares saved runs by task group and date.
 
-The suite keeps task instructions, model connections, automatic checks, and result history in this private repository. The matching public-facing lab page is a separate site deliverable.
+For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this private repository. The matching public-facing lab page is a separate site deliverable.

@@ -69,21 +69,27 @@ def test_fingerprint_changes_when_a_page_file_changes(tmp_path):
     assert ratings.fingerprint(tmp_path / "a") != before
 
 
-def test_fingerprint_and_conversion_reject_missing_page_artifacts(tmp_path):
+def test_fingerprint_distinguishes_missing_files_and_conversion_accepts_them(tmp_path):
     pages = tmp_path / "pages"
     _page(pages, "rated")
+    present_fingerprint = ratings.fingerprint(pages / "rated")
     (pages / "rated" / "app.js").unlink()
-    with pytest.raises(FileNotFoundError):
-        ratings.fingerprint(pages / "rated")
-    (pages / "rated" / "app.js").write_text("restored")
+    missing_fingerprint = ratings.fingerprint(pages / "rated")
+    assert missing_fingerprint != present_fingerprint
+    (pages / "rated" / "app.js").write_text("")
+    assert ratings.fingerprint(pages / "rated") != missing_fingerprint
+    (pages / "rated" / "app.js").unlink()
 
     (tmp_path / "scores.json").write_text(json.dumps({"rated": {"overall": 3}}))
     (tmp_path / "map.json").write_text(json.dumps([
         {"page": "rated", "run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": 0},
-        {"page": "unrated", "run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": 1},
     ]))
-    with pytest.raises(FileNotFoundError):
-        ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", pages, tmp_path / "out.csv")
+    assert ratings.convert_captain_json(
+        tmp_path / "scores.json", tmp_path / "map.json", pages, tmp_path / "out.csv"
+    ) == 1
+    with (tmp_path / "out.csv").open(newline="") as handle:
+        (row,) = csv.DictReader(handle)
+    assert row["fingerprint"] == missing_fingerprint
 
 
 def test_convert_never_overwrites_and_rejects_pages_missing_from_the_map(tmp_path):

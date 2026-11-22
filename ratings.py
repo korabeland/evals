@@ -49,10 +49,12 @@ def fingerprint(page_dir: str | Path) -> str:
     digest = hashlib.sha256()
     for name in PAGE_FILES:
         path = Path(page_dir) / name
-        if not path.is_file():
-            raise FileNotFoundError(f"missing page artifact: {path}")
         digest.update(name.encode() + b"\0")
-        digest.update(path.read_bytes())
+        if path.is_file():
+            digest.update(b"present\0")
+            digest.update(path.read_bytes())
+        else:
+            digest.update(b"missing\0")
         digest.update(b"\0")
     return digest.hexdigest()[:16]
 

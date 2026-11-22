@@ -8,12 +8,15 @@ import sys
 from unittest.mock import patch
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+TASKS_ROOT = ROOT / "tasks"
+sys.path.insert(0, str(TASKS_ROOT))
+
 import config
 import grading
 import runner
 import web_build.grader_support as grader_support
 
-ROOT = Path(__file__).resolve().parents[1]
 V4 = ROOT / "tasks" / "playground_build_v4"
 V5 = ROOT / "tasks" / "playground_build_v5"
 FIXTURES = ROOT / "tests" / "fixtures"

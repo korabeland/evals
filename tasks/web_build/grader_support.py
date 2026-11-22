@@ -183,6 +183,7 @@ def grade(
     animation_min_fraction: float = DEFAULT_ANIMATION_MIN_FRACTION,
     input_steps: int = 1,
     timeout_s: float = GRADER_TIMEOUT_SECONDS,
+    check_after_input: bool = False,
 ) -> dict:
     ws = Path(workspace).resolve()
     expected = ("index.html", "styles.css", "app.js")
@@ -200,6 +201,7 @@ def grade(
             "1" if require_animation else "0",
             str(input_steps),
             repr(float(animation_min_fraction)),
+            *(["1"] if check_after_input else []),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -244,6 +246,7 @@ def _grade_in_browser(
     animation_min_fraction: float = DEFAULT_ANIMATION_MIN_FRACTION,
     input_steps: int = 1,
     browser=None,
+    check_after_input: bool = False,
 ) -> dict:
     ws = Path(workspace).resolve()
     handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
@@ -402,6 +405,11 @@ def _grade_in_browser(
                             failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
                             errors.append(failure)
                     input_changed = input_step_fractions[0] if input_step_fractions else 0.0
+                    if check_after_input:
+                        _advance_clock(page, 300, errors)
+                        final = _sample(page, sample_page)
+                        if not final or not final.get("ok") or final.get("variance", 0) < 20 or _displayed_content(final) < 20:
+                            errors.append("blank_after_input")
                 else:
                     errors.append("no_canvas")
             if workers_created:
@@ -762,12 +770,13 @@ def _neighbors(index: int, sample: dict):
                 yield ny * columns + nx
 
 
-if __name__ == "__main__" and len(sys.argv) in {5, 6, 7} and sys.argv[1] == "--worker":
+if __name__ == "__main__" and len(sys.argv) in {5, 6, 7, 8} and sys.argv[1] == "--worker":
     verdict = _grade_in_browser(
         sys.argv[2],
         require_input=sys.argv[3] == "1",
         require_animation=sys.argv[4] == "1",
         input_steps=int(sys.argv[5]) if len(sys.argv) > 5 else 1,
         animation_min_fraction=float(sys.argv[6]) if len(sys.argv) > 6 else DEFAULT_ANIMATION_MIN_FRACTION,
+        check_after_input=len(sys.argv) > 7 and sys.argv[7] == "1",
     )
     print(json.dumps(verdict))

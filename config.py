@@ -52,6 +52,9 @@ class PackInfo:
     id: str
     version: str
     path: Path
+    # G1: grade the files already on disk when the agent hits its time limit.
+    # Off unless pack.toml sets grade_late_timeouts = true (only v5 does).
+    grade_late_timeouts: bool = False
 
 
 # Harness name -> import path. Adding a harness = one entry here plus its
@@ -198,5 +201,10 @@ def discover_packs(tasks_dir: str | Path) -> dict[str, PackInfo]:
             raise ConfigError(
                 f"{pack_toml}: missing required field {e.args[0]!r}"
             ) from e
-        packs[pack_id] = PackInfo(id=pack_id, version=version, path=pack_toml.parent)
+        packs[pack_id] = PackInfo(
+            id=pack_id,
+            version=version,
+            path=pack_toml.parent,
+            grade_late_timeouts=bool(raw.get("grade_late_timeouts", False)),
+        )
     return packs

@@ -1351,6 +1351,15 @@ def run(
                     verdict = Verdict("fail", "request_timeout")
                 elif outcome == "timeout":
                     verdict = Verdict("fail", "timeout")
+                    # G1: a pack may grade what is already on disk after the
+                    # time limit. No page on disk stays a plain timeout.
+                    if pack_info.grade_late_timeouts and all(
+                        (ws / name).is_file() for name in task_obj.artifacts
+                    ):
+                        late = grading.grade(task_obj, ws)
+                        if late.status != "error" and late.failure_reason != "no_artifact":
+                            verdict = late
+                            row["condition"] += ";finished_late=1"
                 elif outcome == "crash":
                     verdict = Verdict("fail", "crash")
                 elif outcome in ("oserror", "error"):

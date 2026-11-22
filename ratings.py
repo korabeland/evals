@@ -1,10 +1,10 @@
 """The ratings file: the captain's scores, kept apart from every results file.
 
 One row = one human rating of one result row. A rating is found by the same
-three values that identify the run in the results log (run_id, task,
-repetition_index), so a re-score or a re-grade of the results can never
-overwrite a score. `fingerprint` records which page files were rated, so a
-score can be traced to the exact pages even after the workspace is gone.
+four values that identify a result row (run_id, model_tag, task,
+repetition_index), so different models in one run cannot share a score.
+`fingerprint` records which page files were rated, so a score can be traced to
+the exact pages even after the workspace is gone.
 
 Plain CSV, append-only like the results log. This module reads the file,
 converts the older captain-ratings.json into it, and joins ratings to result
@@ -25,6 +25,7 @@ DEFAULT_PATH = Path(__file__).resolve().parent / "ratings.csv"
 
 COLUMNS = [
     "run_id",
+    "model_tag",
     "task",
     "repetition_index",
     "fingerprint",
@@ -91,7 +92,7 @@ def convert_captain_json(
 ) -> int:
     """Turn captain-ratings.json into a ratings CSV; returns rows written.
 
-    page_map maps each page id to its run_id, task and repetition_index.
+    page_map maps each page id to its run_id, model_tag, task and repetition_index.
     Refuses to overwrite an existing file: the ratings file is append-only.
     """
     out = Path(out)
@@ -109,6 +110,7 @@ def convert_captain_json(
         rows.append(
             {
                 "run_id": where["run_id"],
+                "model_tag": where["model_tag"],
                 "task": where["task"],
                 "repetition_index": where["repetition_index"],
                 "fingerprint": fingerprint(Path(pages_dir) / page),
@@ -123,16 +125,21 @@ def convert_captain_json(
     return len(rows)
 
 
-def _key(row: dict) -> tuple[str, str, str]:
-    return (row.get("run_id") or "", row.get("task") or "", str(row.get("repetition_index")))
+def _key(row: dict) -> tuple[str, str, str, str]:
+    return (
+        row.get("run_id") or "",
+        row.get("model_tag") or "",
+        row.get("task") or "",
+        str(row.get("repetition_index")),
+    )
 
 
 def summarize(result_rows: list[dict], rating_rows: list[dict]) -> dict:
     """Join ratings to result rows; one entry per (model, task) group.
 
-    Only packs that have at least one rating are summarized. Errors are not
-    valid attempts, as in the main report. Where a rated attempt has several
-    result rows, the latest valid one counts. Returns
+    Playground groups are summarized even when they have no ratings. Errors
+    are not valid attempts, as in the main report. Where an attempt has
+    several result rows, the latest valid one counts. Returns
     {"groups": [...], "unmatched": n}.
     """
     latest: dict[tuple, dict] = {}
@@ -144,18 +151,16 @@ def summarize(result_rows: list[dict], rating_rows: list[dict]) -> dict:
             latest[key] = row
     scores: dict[tuple, list[int]] = {}
     unmatched = 0
-    rated_packs = set()
     for rating in rating_rows:
         result = latest.get(_key(rating))
         if result is None:
             unmatched += 1
             continue
-        rated_packs.add(result.get("task_pack"))
         if rating.get("overall") is not None:
             scores.setdefault((result["model_tag"], result["task"]), []).append(rating["overall"])
     groups: dict[tuple, dict] = {}
     for row in latest.values():
-        if row.get("task_pack") not in rated_packs:
+        if not (row.get("task_pack") or "").startswith("playground-build"):
             continue
         group = groups.setdefault(
             (row["model_tag"], row["task"]),

@@ -31,7 +31,7 @@ def _convert(tmp_path, scores, pages=None):
     for name in names:
         _page(pages_dir, name)
     page_map = [
-        {"page": name, "run_id": "r1", "task": "t1_triangle_orbit", "repetition_index": index}
+        {"page": name, "run_id": "r1", "model_tag": "m1", "task": "t1_triangle_orbit", "repetition_index": index}
         for index, name in enumerate(names)
     ]
     (tmp_path / "scores.json").write_text(json.dumps(scores))
@@ -49,7 +49,7 @@ def test_convert_writes_one_row_per_page_with_a_fingerprint_and_blank_overall(tm
     assert count == 2
     rows = list(csv.DictReader(out.open()))
     assert list(rows[0]) == ratings.COLUMNS
-    assert (rows[0]["run_id"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "0", "4", "captain")
+    assert (rows[0]["run_id"], rows[0]["model_tag"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "m1", "0", "4", "captain")
     assert rows[1]["overall"] == "" and rows[1]["motion"] == "0"
     assert len(rows[0]["fingerprint"]) == 16 and rows[0]["fingerprint"] != rows[1]["fingerprint"]
     assert [r["overall"] for r in ratings.read(out)] == [4, None]
@@ -72,7 +72,7 @@ def test_convert_never_overwrites_and_rejects_pages_missing_from_the_map(tmp_pat
 
 
 def _rating(run, task, rep, overall):
-    return {"run_id": run, "task": task, "repetition_index": str(rep), "motion": 1, "overall": overall}
+    return {"run_id": run, "model_tag": "m1", "task": task, "repetition_index": str(rep), "motion": 1, "overall": overall}
 
 
 def test_summary_joins_ratings_to_results_and_shows_average_with_count():
@@ -85,6 +85,24 @@ def test_summary_joins_ratings_to_results_and_shows_average_with_count():
     assert (group["attempts"], group["passes"], group["rated"]) == (6, 2, 6)
     assert ratings.describe(group) == "33% pass, overall 1.8 (6 rated)"
     assert summary["unmatched"] == 1
+
+
+def test_summary_keeps_same_run_task_and_attempt_separate_by_model():
+    results = [_result("r1", "t1", 0, model=model) for model in ("m1", "m2")]
+    scores = [{**_rating("r1", "t1", 0, score), "model_tag": model} for model, score in (("m1", 2), ("m2", 5))]
+    summary = ratings.summarize(results, scores)
+    groups = {group["model_tag"]: group for group in summary["groups"]}
+    assert summary["unmatched"] == 0
+    assert {model: group["rated"] for model, group in groups.items()} == {"m1": 1, "m2": 1}
+    assert all(group["overall_mean"] is None for group in groups.values())
+
+
+def test_summary_includes_unrated_playground_groups():
+    results = [_result("r1", "t1", 0), _result("r1", "t2", 0, model="m2")]
+    summary = ratings.summarize(results, [])
+    assert [(group["model_tag"], group["task"], group["rated"]) for group in summary["groups"]] == [
+        ("m1", "t1", 0), ("m2", "t2", 0)
+    ]
 
 
 def test_summary_says_not_enough_ratings_below_the_minimum():
@@ -104,7 +122,7 @@ def test_blank_overall_is_not_counted_and_unrated_packs_are_left_out():
     assert group["rated"] == ratings.MIN_RATED and group["overall_mean"] == 3
 
 
-def test_report_prints_the_rating_section_only_when_a_ratings_file_is_given(tmp_path):
+def test_report_shows_zero_ratings_when_file_is_missing_or_has_no_matching_rows(tmp_path):
     import resultslog
     path = tmp_path / "results.csv"
     base = {column: None for column in resultslog.COLUMNS}
@@ -117,12 +135,12 @@ def test_report_prints_the_rating_section_only_when_a_ratings_file_is_given(tmp_
         writer = csv.DictWriter(handle, fieldnames=ratings.COLUMNS)
         writer.writeheader()
         for rep in range(6):
-            writer.writerow({"run_id": "r1", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
+            writer.writerow({"run_id": "r1", "model_tag": "m1", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
                              "date": "2026-11-22", "motion": 2, "overall": 4, "note": ""})
     plain, rated = io.StringIO(), io.StringIO()
-    report.run(path=path, out=plain)
+    report.run(path=path, out=plain, ratings_path=tmp_path / "missing.csv")
     report.run(path=path, out=rated, ratings_path=ratings_csv)
-    assert "captain ratings" not in plain.getvalue()
+    assert "not enough ratings (0 rated)" in plain.getvalue()
     assert "100% pass, overall 4.0 (6 rated)" in rated.getvalue()
     as_json = io.StringIO()
     report.run(path=path, out=as_json, fmt="json", ratings_path=ratings_csv)

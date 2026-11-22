@@ -198,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_results_argument(report_parser, "Results CSV to read (default: results.csv).")
     report_parser.add_argument(
         "--ratings", default="ratings.csv", metavar="PATH",
-        help="Ratings CSV to show beside pass rates (default: ratings.csv; skipped if the file is missing).",
+        help="Ratings CSV to show beside pass rates (default: ratings.csv; missing files show zero ratings).",
     )
 
     ratings_parser = subparsers.add_parser(
@@ -207,7 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ratings_parser.add_argument("--ratings-json", required=True, metavar="PATH")
     ratings_parser.add_argument("--page-map", required=True, metavar="PATH",
-                                help="JSON list mapping each page id to run_id, task and repetition_index.")
+                                help="JSON list mapping each page id to run_id, model_tag, task and repetition_index.")
     ratings_parser.add_argument("--pages-dir", required=True, metavar="DIR",
                                 help="Folder holding one subfolder of page files per page id.")
     ratings_parser.add_argument("--out", default="ratings.csv", metavar="PATH")
@@ -302,7 +302,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         ratings_path = REPO_ROOT / ratings_path
     return report.run(
         pack=args.pack, since=args.since, until=args.until, fmt=args.format,
-        path=_results_path(args), ratings_path=ratings_path if ratings_path.is_file() else None,
+        path=_results_path(args), ratings_path=ratings_path,
     )
 
 

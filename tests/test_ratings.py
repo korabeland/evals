@@ -3,12 +3,19 @@
 import csv
 import io
 import json
+import contextlib
+import runpy
+import sys
+import types
+from unittest.mock import patch
 
 import pytest
 
 import cli
+import grading
 import ratings
 import report
+import runner
 
 
 def _page(root, name, text="x"):
@@ -21,7 +28,7 @@ def _page(root, name, text="x"):
 def _result(run, task, rep, model="m1", harness="pi", status="pass", pack="playground-build-v5", stamp="2026-11-22T00:00:00"):
     return {
         "run_id": run, "task": task, "repetition_index": rep, "model_tag": model, "harness": harness,
-        "status": status, "task_pack": pack, "timestamp": stamp,
+        "status": status, "task_pack": pack, "task_pack_version": "1", "timestamp": stamp,
     }
 
 
@@ -60,6 +67,23 @@ def test_fingerprint_changes_when_a_page_file_changes(tmp_path):
     before = ratings.fingerprint(tmp_path / "a")
     (tmp_path / "a" / "app.js").write_text("changed")
     assert ratings.fingerprint(tmp_path / "a") != before
+
+
+def test_fingerprint_and_conversion_reject_missing_page_artifacts(tmp_path):
+    pages = tmp_path / "pages"
+    _page(pages, "rated")
+    (pages / "rated" / "app.js").unlink()
+    with pytest.raises(FileNotFoundError):
+        ratings.fingerprint(pages / "rated")
+    (pages / "rated" / "app.js").write_text("restored")
+
+    (tmp_path / "scores.json").write_text(json.dumps({"rated": {"overall": 3}}))
+    (tmp_path / "map.json").write_text(json.dumps([
+        {"page": "rated", "run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": 0},
+        {"page": "unrated", "run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": 1},
+    ]))
+    with pytest.raises(FileNotFoundError):
+        ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", pages, tmp_path / "out.csv")
 
 
 def test_convert_never_overwrites_and_rejects_pages_missing_from_the_map(tmp_path):
@@ -112,6 +136,23 @@ def test_summary_keeps_same_run_model_task_and_attempt_separate_by_harness():
     assert (group["attempts"], group["passes"], group["rated"], group["pass_rate"]) == (2, 1, 2, 0.5)
 
 
+def test_summary_keeps_overlapping_tasks_separate_by_pack():
+    results = []
+    scores = []
+    for pack, run, outcomes, overall in (
+        ("playground-build-v4", "r-v4", ["pass", "fail", "fail", "fail", "fail"], 2),
+        ("playground-build-v5", "r-v5", ["pass", "pass", "pass", "pass", "fail"], 4),
+    ):
+        for rep, status in enumerate(outcomes):
+            results.append(_result(run, "t5_bearing_control", rep, status=status, pack=pack))
+            scores.append(_rating(run, "t5_bearing_control", rep, overall))
+    summary = ratings.summarize(results, scores)
+    groups = {group["task_pack"]: group for group in summary["groups"]}
+    assert set(groups) == {"playground-build-v4", "playground-build-v5"}
+    assert (groups["playground-build-v4"]["pass_rate"], groups["playground-build-v4"]["overall_mean"]) == (0.2, 2)
+    assert (groups["playground-build-v5"]["pass_rate"], groups["playground-build-v5"]["overall_mean"]) == (0.8, 4)
+
+
 def test_summary_includes_unrated_playground_groups():
     results = [_result("r1", "t1", 0), _result("r1", "t2", 0, model="m2")]
     summary = ratings.summarize(results, [])
@@ -160,6 +201,35 @@ def test_report_shows_zero_ratings_when_file_is_missing_or_has_no_matching_rows(
     as_json = io.StringIO()
     report.run(path=path, out=as_json, fmt="json", ratings_path=ratings_csv)
     assert json.loads(as_json.getvalue())["ratings"]["groups"][0]["rated"] == 6
+
+
+def test_report_labels_rating_groups_with_their_pack(tmp_path):
+    import resultslog
+    results_path = tmp_path / "results.csv"
+    base = {column: None for column in resultslog.COLUMNS}
+    result_rows = [
+        _result("r-v4", "t5_bearing_control", 0, pack="playground-build-v4"),
+        _result("r-v5", "t5_bearing_control", 0, pack="playground-build-v5"),
+    ]
+    for result in result_rows:
+        resultslog.append(results_path, {
+            **base, **result, "backend_type": "local", "backend_name": "local", "model_digest": "d",
+            "harness_version": "1", "condition": "c",
+        })
+    ratings_path = tmp_path / "ratings.csv"
+    with ratings_path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=ratings.COLUMNS)
+        writer.writeheader()
+        for result in result_rows:
+            writer.writerow({
+                "run_id": result["run_id"], "model_tag": "m1", "harness": "pi", "task": result["task"],
+                "repetition_index": 0, "fingerprint": "f", "rater": "captain", "date": "2026-11-22",
+                "motion": 3, "overall": 4, "note": "",
+            })
+    output = io.StringIO()
+    report.run(path=results_path, out=output, ratings_path=ratings_path)
+    assert "playground-build-v4 v1" in output.getvalue()
+    assert "playground-build-v5 v1" in output.getvalue()
 
 
 def test_cli_convert_ratings_command(tmp_path, capsys):

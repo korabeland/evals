@@ -619,6 +619,18 @@ def test_late_grading_pack_grades_files_on_disk_after_the_time_limit(rig):
     assert ";finished_late=1" in row["condition"]
 
 
+def test_late_grading_keeps_infrastructure_error_duration_and_marker(rig, monkeypatch):
+    monkeypatch.setattr(
+        runner.grading,
+        "grade",
+        lambda *_args: runner.grading.Verdict("error", "browser_grader_crash", 3.25),
+    )
+    row = _timeout_rig(rig, late_grading=True, write_page=True)
+    assert (row["status"], row["failure_reason"]) == ("error", "browser_grader_crash")
+    assert ";finished_late=1" in row["condition"]
+    assert json.loads(row["sampling_params"])["grade_duration_s"] == 3.25
+
+
 def test_late_grading_pack_keeps_a_plain_timeout_when_no_page_was_written(rig):
     row = _timeout_rig(rig, late_grading=True, write_page=False)
     assert row["status"] == "fail" and row["failure_reason"] == "timeout"

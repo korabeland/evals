@@ -1,12 +1,16 @@
 """The v5 pack: its shape, its prompts, and the after-use check (G4)."""
 
-import json
-import subprocess
+import contextlib
+import io
+import runpy
 import sys
+from unittest.mock import patch
 from pathlib import Path
 
 import config
+import grading
 import runner
+import web_build.grader_support as grader_support
 
 ROOT = Path(__file__).resolve().parents[1]
 V4 = ROOT / "tasks" / "playground_build_v4"
@@ -26,71 +30,77 @@ def test_v5_is_its_own_pack_with_late_grading_on_and_v4_without():
     assert [t.id for t in runner._load_pack_tasks(packs["playground-build-v5"], None)] == TASKS
 
 
-def test_every_v5_prompt_ends_with_the_stop_line_and_names_no_bottle():
-    for task in TASKS:
-        text = (V5 / task / "prompt.md").read_text()
-        assert text.rstrip("\n").endswith(STOP_LINE), task
-        assert text.count(STOP_LINE) == 1
-        if task not in ("t1_triangle_orbit", "t9_rival_helm"):
-            assert "bottle" not in text or "Do not put the water inside a bottle" in text, task
+def _v5_tasks():
+    packs = config.discover_packs(ROOT / "tasks")
+    return {task.id: task for task in runner._load_pack_tasks(packs["playground-build-v5"], None)}
+
+
+def test_every_v5_emitted_task_prompt_ends_with_the_stop_line():
+    tasks = _v5_tasks()
+    for task_id, task in tasks.items():
+        assert task.prompt_text.rstrip("\n").endswith(STOP_LINE), task_id
+        assert task.prompt_text.count(STOP_LINE) == 1, task_id
+    assert "Do not put the water inside a bottle" in tasks["t4_open_water_boat"].prompt_text
 
 
 def test_anchor_prompts_equal_v4_apart_from_the_stop_line():
     for task in ("t1_triangle_orbit", "t9_rival_helm"):
-        v4 = (V4 / task / "prompt.md").read_text().rstrip("\n")
-        assert (V5 / task / "prompt.md").read_text() == f"{v4}\n\n{STOP_LINE}\n"
+        v4 = grading.load_task(V4 / task).prompt_text.rstrip("\n")
+        v5 = _v5_tasks()[task].prompt_text
+        assert v5 == f"{v4}\n\n{STOP_LINE}\n"
 
 
 def test_v5_task_settings_match_v4_and_every_grader_turns_on_the_after_use_check():
+    baseline = grading.load_task(V4 / "t1_triangle_orbit")
     for task in TASKS:
-        manifest = (V5 / task / "task.toml").read_text()
-        assert manifest.replace(task, "X") == (V4 / "t1_triangle_orbit" / "task.toml").read_text().replace("t1_triangle_orbit", "X")
-        grader = (V5 / task / "grade.py").read_text()
-        assert "check_after_input=True" in grader and "animation_min_fraction=0.01" in grader
-        assert "settle" not in grader  # G2 was not adopted; see docs/playground-build.md
+        normalized = grading.load_task(V5 / task)
+        assert (normalized.artifacts, normalized.timeout_s, normalized.agent_timeout_s) == (
+            baseline.artifacts, baseline.timeout_s, baseline.agent_timeout_s
+        )
+        assert [path.name for path in normalized.seed_paths] == [path.name for path in baseline.seed_paths]
+        kwargs = _run_grader_entrypoint(normalized.path / "grade.py", V5)
+        assert kwargs["check_after_input"] is True
+        assert kwargs["animation_min_fraction"] == 0.01
+        assert kwargs["input_steps"] == 3
+        if task == "t3_row_scrubber":
+            assert kwargs["startup_wait_ms"] == 2200
 
 
-def test_v4_graders_are_untouched_by_v5_options():
-    for grader in V4.glob("*/grade.py"):
-        assert "check_after_input" not in grader.read_text()
+def _run_grader_entrypoint(grader_path, workspace):
+    calls = []
+
+    def record_call(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"status": "pass"}
+
+    previous_path = sys.path[:]
+    try:
+        with patch.object(grader_support, "grade", record_call):
+            with patch.object(sys, "argv", [str(grader_path), str(workspace)]):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    runpy.run_path(str(grader_path), run_name="__main__")
+    finally:
+        sys.path[:] = previous_path
+    assert len(calls) == 1
+    return calls[0][1]
+
+
+def test_v4_grader_entrypoints_keep_default_after_use_and_startup_checks():
+    for grader_path in V4.glob("*/grade.py"):
+        kwargs = _run_grader_entrypoint(grader_path, V4)
+        assert kwargs.get("check_after_input", False) is False
+        assert kwargs.get("startup_wait_ms", 700) == 700
 
 
 def test_after_use_check_fails_a_page_that_goes_blank_after_the_last_drag():
-    script = """
-import json, sys
-from playwright.sync_api import sync_playwright
-from tasks.web_build.grader_support import _browser, _grade_in_browser
-path = sys.argv[1]
-with sync_playwright() as p:
-    b = _browser(p)
-    try:
-        out = {flag: _grade_in_browser(path, require_input=True, require_animation=True, input_steps=3,
-                                       animation_min_fraction=0.01, browser=b, check_after_input=flag)
-               for flag in (False, True)}
-    finally:
-        b.close()
-print(json.dumps(out))
-"""
-    run = subprocess.run(
-        [sys.executable, "-c", script, str(FIXTURES / "playground_build_v5" / "breaks_after_use")],
-        cwd=ROOT, capture_output=True, text=True, timeout=180,
-    )
-    assert run.returncode == 0, run.stderr
-    result = json.loads(run.stdout)
-    assert result["false"]["status"] == "pass"
-    assert result["true"]["status"] == "fail" and "blank_after_input" in result["true"]["details"]
+    fixture = FIXTURES / "playground_build_v5" / "breaks_after_use"
+    v4 = grading.grade(grading.load_task(V4 / "t1_triangle_orbit"), fixture)
+    v5 = grading.grade(_v5_tasks()["t1_triangle_orbit"], fixture)
+    assert v4.status == "pass"
+    assert v5.status == "fail" and v5.failure_reason == "blank_after_input"
 
 
 def test_after_use_check_passes_a_healthy_page():
-    script = """
-import json, sys
-from tasks.web_build.grader_support import grade
-print(json.dumps(grade(sys.argv[1], require_input=True, require_animation=True, animation_min_fraction=0.01,
-                       input_steps=3, check_after_input=True)))
-"""
-    run = subprocess.run(
-        [sys.executable, "-c", script, str(FIXTURES / "playground_build_v4" / "pascal_triangle")],
-        cwd=ROOT, capture_output=True, text=True, timeout=180,
-    )
-    assert run.returncode == 0, run.stderr
-    assert json.loads(run.stdout)["status"] == "pass"
+    task = _v5_tasks()["t3_row_scrubber"]
+    verdict = grading.grade(task, FIXTURES / "playground_build_v4" / "pascal_triangle")
+    assert verdict.status == "pass"

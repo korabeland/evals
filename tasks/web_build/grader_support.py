@@ -184,6 +184,7 @@ def grade(
     input_steps: int = 1,
     timeout_s: float = GRADER_TIMEOUT_SECONDS,
     check_after_input: bool = False,
+    startup_wait_ms: int = 700,
 ) -> dict:
     ws = Path(workspace).resolve()
     expected = ("index.html", "styles.css", "app.js")
@@ -201,7 +202,8 @@ def grade(
             "1" if require_animation else "0",
             str(input_steps),
             repr(float(animation_min_fraction)),
-            *(["1"] if check_after_input else []),
+            "1" if check_after_input else "0",
+            str(startup_wait_ms),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -247,6 +249,7 @@ def _grade_in_browser(
     input_steps: int = 1,
     browser=None,
     check_after_input: bool = False,
+    startup_wait_ms: int = 700,
 ) -> dict:
     ws = Path(workspace).resolve()
     handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
@@ -329,7 +332,7 @@ def _grade_in_browser(
                     control_page.goto(url, wait_until="load", timeout=7000)
                 except PlaywrightError:
                     errors.append("page.load")
-            _advance_clock(page, 700, errors)
+            _advance_clock(page, startup_wait_ms, errors)
             before = _sample(page, sample_page)
             variance = before.get("variance", 0) if before else 0
             if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
@@ -376,7 +379,7 @@ def _grade_in_browser(
                                 control_page.goto(url, wait_until="load", timeout=7000)
                             except PlaywrightError:
                                 errors.append("page.load")
-                            _advance_clock(page, 700, errors)
+                            _advance_clock(page, startup_wait_ms, errors)
                             for previous_step in range(step):
                                 previous_x, previous_y = endpoint(previous_step)
                                 begin_gesture(page, previous_x, previous_y)
@@ -770,7 +773,7 @@ def _neighbors(index: int, sample: dict):
                 yield ny * columns + nx
 
 
-if __name__ == "__main__" and len(sys.argv) in {5, 6, 7, 8} and sys.argv[1] == "--worker":
+if __name__ == "__main__" and len(sys.argv) in {5, 6, 7, 8, 9} and sys.argv[1] == "--worker":
     verdict = _grade_in_browser(
         sys.argv[2],
         require_input=sys.argv[3] == "1",
@@ -778,5 +781,6 @@ if __name__ == "__main__" and len(sys.argv) in {5, 6, 7, 8} and sys.argv[1] == "
         input_steps=int(sys.argv[5]) if len(sys.argv) > 5 else 1,
         animation_min_fraction=float(sys.argv[6]) if len(sys.argv) > 6 else DEFAULT_ANIMATION_MIN_FRACTION,
         check_after_input=len(sys.argv) > 7 and sys.argv[7] == "1",
+        startup_wait_ms=int(sys.argv[8]) if len(sys.argv) > 8 else 700,
     )
     print(json.dumps(verdict))

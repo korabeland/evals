@@ -49,8 +49,10 @@ def fingerprint(page_dir: str | Path) -> str:
     digest = hashlib.sha256()
     for name in PAGE_FILES:
         path = Path(page_dir) / name
+        if not path.is_file():
+            raise FileNotFoundError(f"missing page artifact: {path}")
         digest.update(name.encode() + b"\0")
-        digest.update(path.read_bytes() if path.is_file() else b"")
+        digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()[:16]
 
@@ -104,6 +106,15 @@ def convert_captain_json(
     unknown = sorted(page for page in scores if page not in mapping)
     if unknown:
         raise ValueError(f"pages with no entry in the page map: {', '.join(unknown)}")
+    pages_dir = Path(pages_dir)
+    if not pages_dir.is_dir():
+        raise FileNotFoundError(f"pages directory not found: {pages_dir}")
+    fingerprints = {}
+    for page in mapping:
+        page_dir = pages_dir / page
+        if not page_dir.is_dir():
+            raise FileNotFoundError(f"page directory not found: {page_dir}")
+        fingerprints[page] = fingerprint(page_dir)
     stamp = rated_on or date.today().isoformat()
     rows = []
     for page in sorted(scores):
@@ -115,7 +126,7 @@ def convert_captain_json(
                 "harness": where["harness"],
                 "task": where["task"],
                 "repetition_index": where["repetition_index"],
-                "fingerprint": fingerprint(Path(pages_dir) / page),
+                "fingerprint": fingerprints[page],
                 "rater": rater,
                 "date": stamp,
                 "motion": "" if score.get("motion") is None else score["motion"],
@@ -138,7 +149,7 @@ def _key(row: dict) -> tuple[str, str, str, str, str]:
 
 
 def summarize(result_rows: list[dict], rating_rows: list[dict]) -> dict:
-    """Join ratings to result rows; one entry per (model, task) group.
+    """Join ratings to result rows; one entry per (pack, model, task) group.
 
     Playground groups are summarized even when they have no ratings. Errors
     are not valid attempts, as in the main report. Where an attempt has
@@ -160,14 +171,28 @@ def summarize(result_rows: list[dict], rating_rows: list[dict]) -> dict:
             unmatched += 1
             continue
         if rating.get("overall") is not None:
-            scores.setdefault((result["model_tag"], result["task"]), []).append(rating["overall"])
+            score_key = (
+                result.get("task_pack"),
+                result.get("task_pack_version"),
+                result["model_tag"],
+                result["task"],
+            )
+            scores.setdefault(score_key, []).append(rating["overall"])
     groups: dict[tuple, dict] = {}
     for row in latest.values():
         if not (row.get("task_pack") or "").startswith("playground-build"):
             continue
+        key = (row.get("task_pack"), row.get("task_pack_version"), row["model_tag"], row["task"])
         group = groups.setdefault(
-            (row["model_tag"], row["task"]),
-            {"model_tag": row["model_tag"], "task": row["task"], "attempts": 0, "passes": 0},
+            key,
+            {
+                "task_pack": row.get("task_pack"),
+                "task_pack_version": row.get("task_pack_version"),
+                "model_tag": row["model_tag"],
+                "task": row["task"],
+                "attempts": 0,
+                "passes": 0,
+            },
         )
         group["attempts"] += 1
         group["passes"] += row.get("status") == "pass"
@@ -176,7 +201,18 @@ def summarize(result_rows: list[dict], rating_rows: list[dict]) -> dict:
         group["pass_rate"] = group["passes"] / group["attempts"]
         group["rated"] = len(values)
         group["overall_mean"] = sum(values) / len(values) if len(values) >= MIN_RATED else None
-    return {"groups": sorted(groups.values(), key=lambda g: (g["model_tag"], g["task"])), "unmatched": unmatched}
+    return {
+        "groups": sorted(
+            groups.values(),
+            key=lambda g: (
+                g["task_pack"] or "",
+                g["task_pack_version"] or "",
+                g["model_tag"],
+                g["task"],
+            ),
+        ),
+        "unmatched": unmatched,
+    }
 
 
 def describe(group: dict) -> str:

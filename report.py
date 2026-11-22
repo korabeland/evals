@@ -509,7 +509,10 @@ def run(
             print("", file=out)
             print("captain ratings (pass rate next to his average overall score):", file=out)
             for group in rated["groups"]:
-                print(f"  {group['model_tag']:<28} {group['task']:<24} {ratings_file.describe(group)}", file=out)
+                pack = group["task_pack"]
+                if group["task_pack_version"]:
+                    pack += f" v{group['task_pack_version']}"
+                print(f"  {pack:<32} {group['model_tag']:<28} {group['task']:<24} {ratings_file.describe(group)}", file=out)
             if rated["unmatched"]:
                 print(f"  {rated['unmatched']} rating(s) match no result row in this report.", file=out)
     return 0

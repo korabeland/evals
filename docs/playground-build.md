@@ -44,9 +44,9 @@ Create the file once from the older `captain-ratings.json`:
 python3 cli.py convert-ratings --ratings-json captain-ratings.json --page-map page-map.json --pages-dir PAGES_DIR --out ratings.csv --date YYYY-MM-DD
 ```
 
-`page-map.json` lists each page id with its `run_id`, `model_tag`, `harness`, `task` and `repetition_index`. `PAGES_DIR` holds one folder of page files per page id (the fingerprint is computed from them). The command refuses to overwrite an existing file. Do not commit the live `ratings.csv` to this repository.
+`page-map.json` lists each page id with its `run_id`, `model_tag`, `harness`, `task` and `repetition_index`. `PAGES_DIR` holds one folder with all three page files per page id. Conversion fails if a mapped page folder or any required page file is missing. The command refuses to overwrite an existing file. Do not commit the live `ratings.csv` to this repository.
 
-`python3 cli.py report` reads `ratings.csv` when it exists (`--ratings PATH` picks another file) and adds, for each Playground model and task, a line such as `41% pass, overall 2.1 (24 rated)`. A model and task with fewer than 5 rated pages (`MIN_RATED` in `ratings.py`), including zero ratings or a missing ratings file, shows `not enough ratings` instead of an average. Pages with no overall score are not counted as rated. JSON output gains a `ratings` key.
+`python3 cli.py report` reads `ratings.csv` when it exists (`--ratings PATH` picks another file) and adds, for each Playground pack, model and task, a line such as `41% pass, overall 2.1 (24 rated)`. A model and task with fewer than 5 rated pages (`MIN_RATED` in `ratings.py`), including zero ratings or a missing ratings file, shows `not enough ratings` instead of an average. Pages with no overall score are not counted as rated. JSON output gains a `ratings` key.
 
 ## Page check limit, duration, and re-check
 

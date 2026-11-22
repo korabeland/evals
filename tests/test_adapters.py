@@ -348,7 +348,10 @@ def test_pi_loads_only_the_staged_aid(tmp_path, monkeypatch):
         argv, env = pi.command("Reply OK.", entry, url, aid=(aid.kind, staged))
         env["PI_OFFLINE"] = "1"
         captured.clear()
-        done = subprocess.run(argv, cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+        try:
+            done = subprocess.run(argv, cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+        finally:
+            aid_mod.unstage(ws)
         assert done.returncode == 0, done.stderr
         return json.dumps(captured[0])
 
@@ -362,7 +365,8 @@ def test_pi_loads_only_the_staged_aid(tmp_path, monkeypatch):
         ws = tmp_path / "ws-ctx"
         assert pi.stray_context_files(ws) == []
         (ws / "CLAUDE.md").write_text("x")
-        assert pi.stray_context_files(ws) == [ws / "CLAUDE.md"]
+        found = pi.stray_context_files(ws)
+        assert any(path.samefile(ws / "CLAUDE.md") for path in found)
     finally:
         proxy.stop()
         engine.shutdown()

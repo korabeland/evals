@@ -1,6 +1,6 @@
 ---
 name: py-skill
-description: General Python practice for small command-line tools and data scripts: argparse and exit codes, exact decimal rounding, CSV and JSON edge cases, idempotent state updates, clock and ordering rules. Use when writing or fixing Python scripts that read files, transform records and write results.
+description: "General Python practice for small command-line tools and data scripts: argparse and exit codes, exact decimal rounding, CSV and JSON edge cases, idempotent state updates, clock and ordering rules. Use when writing or fixing Python scripts that read files, transform records and write results."
 ---
 
 # Python practice for small tools

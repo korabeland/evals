@@ -81,6 +81,30 @@ def test_pi_condition_marks_cap_and_new_protocol():
     assert pi.condition(uncapped) != pi.condition(capped)
 
 
+@pytest.mark.parametrize("filename", pi.CONTEXT_FILENAMES)
+@pytest.mark.parametrize("location", ["runtime", "ancestor", "workspace"])
+def test_pi_stray_context_scan_covers_all_names_and_locations(
+    tmp_path, monkeypatch, filename, location
+):
+    ws = tmp_path / "workspace" / "task"
+    ws.mkdir(parents=True)
+    runtime = tmp_path / "runtime" / "pi"
+    runtime.mkdir(parents=True)
+    monkeypatch.setattr(pi, "AGENT_DIR", runtime)
+    monkeypatch.setattr(pi, "MODELS_JSON", runtime / "models.json")
+
+    folder = {
+        "runtime": runtime,
+        "ancestor": ws.parent,
+        "workspace": ws,
+    }[location]
+    context_file = folder / filename
+    context_file.write_text("external context")
+
+    found = pi.stray_context_files(ws)
+    assert any(path.samefile(context_file) for path in found)
+
+
 def test_pi_reply_cap_reaches_fake_native_server(tmp_path, monkeypatch):
     """Exercise installed Pi through the real proxy, with no Ollama process."""
     if not shutil.which(pi.BINARY):

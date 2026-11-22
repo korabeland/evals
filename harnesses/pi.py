@@ -23,6 +23,14 @@ PROVIDER_NAME = "eval-proxy"
 # Runtime configuration belongs to this checkout, never the personal Pi home.
 AGENT_DIR = Path(__file__).resolve().parent.parent / ".runtime" / "pi"
 MODELS_JSON = AGENT_DIR / "models.json"
+CONTEXT_FILENAMES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "AGENTS.override.md",
+    "AGENTS.MD",
+    "CLAUDE.MD",
+    "AGENTS.override.MD",
+)
 
 # Tags already ensured this process — repeat cells for the same tag skip the
 # models.json rewrite.
@@ -80,16 +88,15 @@ def command(
 
 
 def stray_context_files(ws: Path) -> list[Path]:
-    """Context files Pi would load besides the staged aid: AGENTS.md or
-    CLAUDE.md in any folder above the workspace, or in Pi's agent dir. Pi
-    walks up from its working directory, so an aided context run is only
-    clean when this list is empty."""
+    """Return context files Pi could load besides the staged aid."""
     ws = Path(ws).resolve()
-    names = ("AGENTS.md", "CLAUDE.md")
-    folders = [AGENT_DIR, MODELS_JSON.parent, *ws.parents]
-    found = {d / n for d in folders for n in names if (d / n).is_file()}
-    if (ws / "CLAUDE.md").is_file():  # AGENTS.md here is the staged aid itself
-        found.add(ws / "CLAUDE.md")
+    folders = {AGENT_DIR, MODELS_JSON.parent, ws, *ws.parents}
+    found = {
+        folder / name
+        for folder in folders
+        for name in CONTEXT_FILENAMES
+        if (folder / name).is_file()
+    }
     return sorted(found)
 
 

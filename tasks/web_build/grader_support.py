@@ -411,7 +411,7 @@ def _grade_in_browser(
                             errors.append(failure)
                     input_changed = input_step_fractions[0] if input_step_fractions else 0.0
                     if check_after_input:
-                        _advance_clock(page, 300, errors)
+                        _advance_clock(page, 500, errors)
                         final = _sample(page, sample_page)
                         if not final or not final.get("ok") or final.get("variance", 0) < 20 or _displayed_content(final) < 20:
                             errors.append("blank_after_input")

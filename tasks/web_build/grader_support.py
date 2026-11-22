@@ -252,7 +252,9 @@ def _grade_in_browser(
     startup_wait_ms: int = 700,
 ) -> dict:
     ws = Path(workspace).resolve()
-    handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
+    def handler(*args, **kwargs):
+        return QuietHandler(*args, directory=str(ws), **kwargs)
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)

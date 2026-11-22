@@ -15,6 +15,13 @@ python3 cli.py report --results playground-results.csv
 
 `playground-build-v5` is a new pack built from the captain's ratings of the v4 pages. v4 stays a closed series: its task files, results and runs are unchanged. v5 has eight tasks (t1 t2 t3 t4 t5 t6 t8 t9; there is no t7). It is not registered in nightshift and nothing schedules it.
 
+Run v5 into its own results file, then report from that file:
+
+```sh
+python3 cli.py run --model MODEL --harness HARNESS --pack playground-build-v5 --results playground-v5-results.csv
+python3 cli.py report --results playground-v5-results.csv
+```
+
 | Task | v5 |
 |---|---|
 | t1 triangle orbit, t9 rival helm | Word for word from v4 (anchors), plus the stop line below. |

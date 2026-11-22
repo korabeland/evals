@@ -3,6 +3,7 @@
 import contextlib
 import io
 import runpy
+import shutil
 import sys
 from unittest.mock import patch
 from pathlib import Path
@@ -92,15 +93,21 @@ def test_v4_grader_entrypoints_keep_default_after_use_and_startup_checks():
         assert kwargs.get("startup_wait_ms", 700) == 700
 
 
-def test_after_use_check_fails_a_page_that_goes_blank_after_the_last_drag():
-    fixture = FIXTURES / "playground_build_v5" / "breaks_after_use"
-    v4 = grading.grade(grading.load_task(V4 / "t1_triangle_orbit"), fixture)
-    v5 = grading.grade(_v5_tasks()["t1_triangle_orbit"], fixture)
+def test_after_use_check_fails_a_page_that_goes_blank_after_the_last_drag(tmp_path):
+    source = FIXTURES / "playground_build_v5" / "breaks_after_use"
+    v4_fixture = shutil.copytree(source, tmp_path / "breaks-after-use-v4")
+    v5_fixture = shutil.copytree(source, tmp_path / "breaks-after-use-v5")
+    v4 = grading.grade(grading.load_task(V4 / "t1_triangle_orbit"), v4_fixture)
+    v5 = grading.grade(_v5_tasks()["t1_triangle_orbit"], v5_fixture)
     assert v4.status == "pass"
     assert v5.status == "fail" and v5.failure_reason == "blank_after_input"
 
 
-def test_after_use_check_passes_a_healthy_page():
+def test_after_use_check_passes_a_healthy_page(tmp_path):
     task = _v5_tasks()["t3_row_scrubber"]
-    verdict = grading.grade(task, FIXTURES / "playground_build_v4" / "pascal_triangle")
+    fixture = shutil.copytree(
+        FIXTURES / "playground_build_v4" / "pascal_triangle",
+        tmp_path / "pascal-triangle",
+    )
+    verdict = grading.grade(task, fixture)
     assert verdict.status == "pass"

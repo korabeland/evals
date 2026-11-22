@@ -65,6 +65,17 @@ context_length = 64000
 max_tokens = 49152
 thinking = "on"
 
+["inkling-2-mini-64k"]   # MLX nvfp4, 26.4B MoE (looped transformer), separate 64k eval copy of inkling-2-mini:latest
+tag = "inkling-2-mini:64k"
+backend = "local"
+# Sampling: the Hugging Face model card (thinkingmachines/Inkling-2-Mini) publishes no
+# recommended sampling settings, so none are set here (Ollama's own defaults apply).
+# Thinking levels reported by Ollama: false, true, none, minimal, low, medium, high, xhigh, max
+# (default high); "on" is sent as true. Card warns of repetitive reasoning loops, hence the token cap.
+context_length = 64000
+max_tokens = 49152
+thinking = "on"
+
 ["laguna-xs.2"]          # MLX nvfp4, separate 64k eval copy of Ollama's Laguna XS.2 build
 tag = "laguna-xs.2:nvfp4-64k"
 backend = "local"

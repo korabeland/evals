@@ -35,6 +35,24 @@ def test_maker_sampling_replaces_harness_settings(monkeypatch, parameters, expec
     assert not notes
 
 
+def test_thinking_on_maps_to_true_for_mixed_boolean_and_level_models(monkeypatch):
+    """Inkling 2 Mini lists [false, true, none, minimal, ..., max]; 'on' must send true, not raise."""
+    monkeypatch.setattr(runner.ollamaapi, 'post_json', lambda *a, **k: {
+        'parameters': '', 'details': {'format': 'gguf'},
+        'thinking': {'values': [False, True, 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+                     'default': 'high'},
+    })
+    settings, _, _ = runner._runtime_settings(
+        config.ModelEntry('m', 'm', 'local', thinking='on', context_length=32768), 'unused')
+    assert settings['thinking'] is True
+
+
+def test_inkling_registry_entry_matches_35b_setup():
+    entry = config.load_models(runner.MODELS_TOML)['inkling-2-mini-64k']
+    assert (entry.tag, entry.backend, entry.context_length, entry.max_tokens, entry.thinking) == (
+        'inkling-2-mini:64k', 'local', 64000, 49152, 'on')
+
+
 def test_registry_equal_context_explicit_thinking_and_ornith_card():
     models = config.load_models(runner.MODELS_TOML)
     for name in ('ornith-1.5-9b', 'qwen3.5-9b', 'qwen3.5-9b-mtp', 'lfm2.5-8b', 'qwen3.6-35b-a3b'):

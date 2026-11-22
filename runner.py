@@ -869,6 +869,9 @@ def _runtime_settings(entry, upstream):
             settings["thinking"] = (
                 True if entry.thinking in ("on", "low", "medium", "high") else None
             )
+        elif entry.thinking == "on" and True in values:
+            # Mixed lists (false, true, none, minimal ... max): "on" is plain true.
+            settings["thinking"] = True
         elif entry.thinking not in values:
             settings["thinking"] = None
         if settings["thinking"] is None:

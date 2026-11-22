@@ -1,0 +1,2 @@
+*{box-sizing:border-box}body{margin:0;background:#07101c;color:#f7d88d;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}main{width:800px;height:600px;position:relative}h1{position:absolute;z-index:1;left:28px;top:12px;font-size:18px;letter-spacing:.12em;text-transform:uppercase}canvas{width:800px;height:600px;display:block}
+.rows-control{position:absolute;z-index:1;right:28px;top:20px;font-size:13px}.rows-control input{vertical-align:middle;accent-color:#ffc65c}

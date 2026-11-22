@@ -207,7 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ratings_parser.add_argument("--ratings-json", required=True, metavar="PATH")
     ratings_parser.add_argument("--page-map", required=True, metavar="PATH",
-                                help="JSON list mapping each page id to run_id, model_tag, task and repetition_index.")
+                                help="JSON list mapping each page id to run_id, model_tag, harness, task and repetition_index.")
     ratings_parser.add_argument("--pages-dir", required=True, metavar="DIR",
                                 help="Folder holding one subfolder of page files per page id.")
     ratings_parser.add_argument("--out", default="ratings.csv", metavar="PATH")

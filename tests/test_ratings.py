@@ -18,9 +18,9 @@ def _page(root, name, text="x"):
         (folder / file).write_text(f"{name}{file}{text}")
 
 
-def _result(run, task, rep, model="m1", status="pass", pack="playground-build-v5", stamp="2026-11-22T00:00:00"):
+def _result(run, task, rep, model="m1", harness="pi", status="pass", pack="playground-build-v5", stamp="2026-11-22T00:00:00"):
     return {
-        "run_id": run, "task": task, "repetition_index": rep, "model_tag": model, "harness": "pi",
+        "run_id": run, "task": task, "repetition_index": rep, "model_tag": model, "harness": harness,
         "status": status, "task_pack": pack, "timestamp": stamp,
     }
 
@@ -31,7 +31,7 @@ def _convert(tmp_path, scores, pages=None):
     for name in names:
         _page(pages_dir, name)
     page_map = [
-        {"page": name, "run_id": "r1", "model_tag": "m1", "task": "t1_triangle_orbit", "repetition_index": index}
+        {"page": name, "run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1_triangle_orbit", "repetition_index": index}
         for index, name in enumerate(names)
     ]
     (tmp_path / "scores.json").write_text(json.dumps(scores))
@@ -49,7 +49,7 @@ def test_convert_writes_one_row_per_page_with_a_fingerprint_and_blank_overall(tm
     assert count == 2
     rows = list(csv.DictReader(out.open()))
     assert list(rows[0]) == ratings.COLUMNS
-    assert (rows[0]["run_id"], rows[0]["model_tag"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "m1", "0", "4", "captain")
+    assert (rows[0]["run_id"], rows[0]["model_tag"], rows[0]["harness"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "m1", "pi", "0", "4", "captain")
     assert rows[1]["overall"] == "" and rows[1]["motion"] == "0"
     assert len(rows[0]["fingerprint"]) == 16 and rows[0]["fingerprint"] != rows[1]["fingerprint"]
     assert [r["overall"] for r in ratings.read(out)] == [4, None]
@@ -72,7 +72,7 @@ def test_convert_never_overwrites_and_rejects_pages_missing_from_the_map(tmp_pat
 
 
 def _rating(run, task, rep, overall):
-    return {"run_id": run, "model_tag": "m1", "task": task, "repetition_index": str(rep), "motion": 1, "overall": overall}
+    return {"run_id": run, "model_tag": "m1", "harness": "pi", "task": task, "repetition_index": str(rep), "motion": 1, "overall": overall}
 
 
 def test_summary_joins_ratings_to_results_and_shows_average_with_count():
@@ -95,6 +95,21 @@ def test_summary_keeps_same_run_task_and_attempt_separate_by_model():
     assert summary["unmatched"] == 0
     assert {model: group["rated"] for model, group in groups.items()} == {"m1": 1, "m2": 1}
     assert all(group["overall_mean"] is None for group in groups.values())
+
+
+def test_summary_keeps_same_run_model_task_and_attempt_separate_by_harness():
+    results = [
+        _result("r1", "t1", 0, harness="pi", status="pass"),
+        _result("r1", "t1", 0, harness="goose", status="fail"),
+    ]
+    scores = [
+        {**_rating("r1", "t1", 0, 2), "harness": "pi"},
+        {**_rating("r1", "t1", 0, 5), "harness": "goose"},
+    ]
+    summary = ratings.summarize(results, scores)
+    (group,) = summary["groups"]
+    assert summary["unmatched"] == 0
+    assert (group["attempts"], group["passes"], group["rated"], group["pass_rate"]) == (2, 1, 2, 0.5)
 
 
 def test_summary_includes_unrated_playground_groups():
@@ -135,7 +150,7 @@ def test_report_shows_zero_ratings_when_file_is_missing_or_has_no_matching_rows(
         writer = csv.DictWriter(handle, fieldnames=ratings.COLUMNS)
         writer.writeheader()
         for rep in range(6):
-            writer.writerow({"run_id": "r1", "model_tag": "m1", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
+            writer.writerow({"run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
                              "date": "2026-11-22", "motion": 2, "overall": 4, "note": ""})
     plain, rated = io.StringIO(), io.StringIO()
     report.run(path=path, out=plain, ratings_path=tmp_path / "missing.csv")

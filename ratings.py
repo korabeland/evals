@@ -1,8 +1,8 @@
 """The ratings file: the captain's scores, kept apart from every results file.
 
 One row = one human rating of one result row. A rating is found by the same
-four values that identify a result row (run_id, model_tag, task,
-repetition_index), so different models in one run cannot share a score.
+five values that identify a result row (run_id, model_tag, harness, task,
+repetition_index), so models and harnesses in one run cannot share a score.
 `fingerprint` records which page files were rated, so a score can be traced to
 the exact pages even after the workspace is gone.
 
@@ -26,6 +26,7 @@ DEFAULT_PATH = Path(__file__).resolve().parent / "ratings.csv"
 COLUMNS = [
     "run_id",
     "model_tag",
+    "harness",
     "task",
     "repetition_index",
     "fingerprint",
@@ -92,7 +93,7 @@ def convert_captain_json(
 ) -> int:
     """Turn captain-ratings.json into a ratings CSV; returns rows written.
 
-    page_map maps each page id to its run_id, model_tag, task and repetition_index.
+    page_map maps each page id to its run_id, model_tag, harness, task and repetition_index.
     Refuses to overwrite an existing file: the ratings file is append-only.
     """
     out = Path(out)
@@ -111,6 +112,7 @@ def convert_captain_json(
             {
                 "run_id": where["run_id"],
                 "model_tag": where["model_tag"],
+                "harness": where["harness"],
                 "task": where["task"],
                 "repetition_index": where["repetition_index"],
                 "fingerprint": fingerprint(Path(pages_dir) / page),
@@ -125,10 +127,11 @@ def convert_captain_json(
     return len(rows)
 
 
-def _key(row: dict) -> tuple[str, str, str, str]:
+def _key(row: dict) -> tuple[str, str, str, str, str]:
     return (
         row.get("run_id") or "",
         row.get("model_tag") or "",
+        row.get("harness") or "",
         row.get("task") or "",
         str(row.get("repetition_index")),
     )

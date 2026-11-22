@@ -40,11 +40,19 @@ def prepare(entry, proxy_url: str) -> None:
     _ensured.add(key)
 
 
-def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], dict]:
+def command(
+    prompt_text: str, model_entry, proxy_url: str, aid: tuple[str, Path] | None = None
+) -> tuple[list[str], dict]:
     """Headless Pi invocation: `pi --provider eval-proxy --model TAG -p PROMPT`.
 
     PI_CODING_AGENT_DIR isolates the provider and all runtime settings.
     The explicit flags are part of the condition hash.
+
+    `aid` is the one optional exception to "every aid off": a (kind, path)
+    pair from aid.stage(). A "context" aid lifts only --no-context-files (Pi
+    then finds the staged AGENTS.md; --no-approve stays, and the runner checks
+    that no other context file is in reach). A "skill" aid adds one explicit
+    --skill path while --no-skills stays, so nothing else is discovered.
     """
     argv = [
         BINARY,
@@ -55,10 +63,34 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
         "--tools", "read,write,edit,bash", "--thinking", "medium", "--mode", "json",
         "-p", prompt_text,
     ]
+    if aid is not None:
+        kind, path = aid
+        if kind == "context":
+            argv.remove("--no-context-files")
+        elif kind == "skill":
+            argv[argv.index("--no-skills") + 1:argv.index("--no-skills") + 1] = [
+                "--skill", str(path),
+            ]
+        else:
+            raise ValueError(f"unknown aid kind {kind!r}")
     env = dict(os.environ)
     env["PI_CODING_AGENT_DIR"] = str(MODELS_JSON.parent)
     env["PI_TELEMETRY"] = "0"
     return argv, env
+
+
+def stray_context_files(ws: Path) -> list[Path]:
+    """Context files Pi would load besides the staged aid: AGENTS.md or
+    CLAUDE.md in any folder above the workspace, or in Pi's agent dir. Pi
+    walks up from its working directory, so an aided context run is only
+    clean when this list is empty."""
+    ws = Path(ws).resolve()
+    names = ("AGENTS.md", "CLAUDE.md")
+    folders = [AGENT_DIR, MODELS_JSON.parent, *ws.parents]
+    found = {d / n for d in folders for n in names if (d / n).is_file()}
+    if (ws / "CLAUDE.md").is_file():  # AGENTS.md here is the staged aid itself
+        found.add(ws / "CLAUDE.md")
+    return sorted(found)
 
 
 @functools.cache

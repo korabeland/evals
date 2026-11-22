@@ -50,3 +50,18 @@ def test_report_reads_named_results_file(tmp_path, monkeypatch):
     assert cli.main(["report", "--results", "playground-results.csv"]) == 0
 
     assert received["path"] == tmp_path / "playground-results.csv"
+
+
+def test_run_aid_routes_to_aid_results_unless_results_given(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(resultslog, "AID_PATH", tmp_path / "aid-results.csv")
+    received = []
+    monkeypatch.setattr(cli.runner, "run", lambda **kw: received.append(kw) or 0)
+    base = ["run", "--model", "m", "--harness", "pi", "--pack", "p"]
+
+    assert cli.main(base + ["--aid", "self-check"]) == 0
+    assert cli.main(base + ["--aid", "self-check", "--results", "mine.csv"]) == 0
+
+    assert received[0]["aid"] == "self-check"
+    assert received[0]["results_path"] == tmp_path / "aid-results.csv"
+    assert received[1]["results_path"] == tmp_path / "mine.csv"

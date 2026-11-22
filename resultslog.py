@@ -25,6 +25,8 @@ from pathlib import Path
 # so run/bench/report all agree on the same file regardless of where the CLI
 # was invoked from.
 DEFAULT_PATH = Path(__file__).resolve().parent / "results.csv"
+# Aided runs (--aid) never share a file with clean baselines.
+AID_PATH = Path(__file__).resolve().parent / "aid-results.csv"
 
 COLUMNS: list[str] = [
     # Identity / dimensions

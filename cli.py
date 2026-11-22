@@ -56,6 +56,14 @@ def _results_path(args: argparse.Namespace) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def _run_results_path(args: argparse.Namespace) -> Path:
+    """`run` writes to results.csv, or aid-results.csv with --aid, unless
+    --results names a file."""
+    if args.results is not None:
+        return _results_path(args)
+    return resultslog.AID_PATH if args.aid else resultslog.DEFAULT_PATH
+
+
 def _add_results_argument(parser: argparse.ArgumentParser, help_text: str) -> None:
     parser.add_argument("--results", default=resultslog.DEFAULT_PATH,
                         metavar="PATH", help=help_text)
@@ -103,7 +111,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Repetitions per (model, harness, task) cell (default: 1).",
     )
-    _add_results_argument(run_parser, "Results CSV (default: results.csv).")
+    run_parser.add_argument("--results", default=None, metavar="PATH",
+                            help="Results CSV (default: results.csv, or aid-results.csv with --aid).")
+    run_parser.add_argument("--aid", metavar="NAME",
+                            help="Pi only: give the agent one fixed aid file from aids/ "
+                                 "(self-check, py-skill). Logged in the condition column.")
 
     run_parser.add_argument("--long-time-pass", action="store_true",
                             help="Run only ladder T1 tasks with a separate agent limit (default: 600 seconds).")
@@ -219,7 +231,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         t2_agent_timeout_s=args.t2_agent_timeout_s,
         thinking_override=args.thinking,
         keep_passing_workspaces=args.keep_passing_workspaces,
-        results_path=_results_path(args),
+        aid=args.aid,
+        results_path=_run_results_path(args),
     )
 
 

@@ -92,6 +92,9 @@ class _BlockRemoteProxy:
 
 
 GRADER_TIMEOUT_SECONDS = 30
+# Share of drawn pixels that must change after the 240 ms animation wait. web-build keeps 5%;
+# playground-build-v4 passes 1% because its prompts allow a small animated region.
+DEFAULT_ANIMATION_MIN_FRACTION = 0.05
 CLOCK_ORIGIN = "2020-01-01T00:00:00Z"
 
 
@@ -177,6 +180,7 @@ def grade(
     *,
     require_input: bool,
     require_animation: bool = False,
+    animation_min_fraction: float = DEFAULT_ANIMATION_MIN_FRACTION,
     input_steps: int = 1,
     timeout_s: float = GRADER_TIMEOUT_SECONDS,
 ) -> dict:
@@ -195,6 +199,7 @@ def grade(
             "1" if require_input else "0",
             "1" if require_animation else "0",
             str(input_steps),
+            repr(float(animation_min_fraction)),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -236,6 +241,7 @@ def _grade_in_browser(
     *,
     require_input: bool,
     require_animation: bool = False,
+    animation_min_fraction: float = DEFAULT_ANIMATION_MIN_FRACTION,
     input_steps: int = 1,
     browser=None,
 ) -> dict:
@@ -334,7 +340,7 @@ def _grade_in_browser(
                 _advance_clock(page, 240, errors)
                 animated = _sample(page, sample_page)
                 animation_changed = _changed_fraction(before, animated)
-                if animation_changed < 0.05:
+                if animation_changed < animation_min_fraction:
                     errors.append("animation_not_observed")
 
             if require_input:
@@ -756,11 +762,12 @@ def _neighbors(index: int, sample: dict):
                 yield ny * columns + nx
 
 
-if __name__ == "__main__" and len(sys.argv) in {5, 6} and sys.argv[1] == "--worker":
+if __name__ == "__main__" and len(sys.argv) in {5, 6, 7} and sys.argv[1] == "--worker":
     verdict = _grade_in_browser(
         sys.argv[2],
         require_input=sys.argv[3] == "1",
         require_animation=sys.argv[4] == "1",
         input_steps=int(sys.argv[5]) if len(sys.argv) > 5 else 1,
+        animation_min_fraction=float(sys.argv[6]) if len(sys.argv) > 6 else DEFAULT_ANIMATION_MIN_FRACTION,
     )
     print(json.dumps(verdict))

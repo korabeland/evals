@@ -385,3 +385,63 @@ def test_spinning_page_times_out_and_leaves_no_grader_processes(tmp_path, monkey
         marker_server.shutdown()
         marker_server.server_close()
         marker_thread.join(timeout=2)
+
+
+def _small_region_page(workspace: Path, animated: bool) -> Path:
+    """A busy static scene plus a small patch that pulses (or sits still when not animated)."""
+    shutil.copytree(FIXTURES / "good_static", workspace)
+    pulse = (
+        "let t=0;function tick(){ctx.fillStyle=t%2?'#ffffff':'#101725';"
+        "ctx.fillRect(50,50,55,55);t++;requestAnimationFrame(tick)}tick();"
+        if animated
+        else "ctx.fillStyle='#ffffff';ctx.fillRect(50,50,55,55);"
+    )
+    with (workspace / "app.js").open("a") as script:
+        script.write("\n" + pulse)
+    return workspace
+
+
+def test_animation_bar_is_a_parameter_and_defaults_to_five_percent(tmp_path):
+    small = _small_region_page(tmp_path / "small", animated=True)
+
+    default_bar = grader_support.grade(small, require_input=False, require_animation=True)
+    v4_bar = grader_support.grade(
+        small, require_input=False, require_animation=True, animation_min_fraction=0.01
+    )
+
+    fraction = v4_bar["animation_changed_fraction"]
+    assert 0.01 <= fraction < 0.05, fraction
+    assert v4_bar["status"] == "pass", v4_bar
+    assert default_bar["status"] == "fail"
+    assert "animation_not_observed" in default_bar["details"]
+
+
+def test_static_page_fails_the_lowered_animation_bar(tmp_path):
+    static = _small_region_page(tmp_path / "static", animated=False)
+
+    verdict = grader_support.grade(
+        static, require_input=False, require_animation=True, animation_min_fraction=0.01
+    )
+
+    assert verdict["status"] == "fail"
+    assert verdict["animation_changed_fraction"] < 0.01
+    assert "animation_not_observed" in verdict["details"]
+
+
+def test_v4_grade_scripts_pass_the_one_percent_bar(monkeypatch):
+    import runpy
+    import sys
+    import types
+
+    seen = {}
+    fake = types.ModuleType("web_build.grader_support")
+    fake.grade = lambda workspace, **kwargs: seen.setdefault(kwargs["require_animation"], kwargs) or {}
+    monkeypatch.setitem(sys.modules, "web_build.grader_support", fake)
+    monkeypatch.setattr(sys, "argv", ["grade.py", "unused"])
+
+    v4_scripts = sorted((ROOT / "tasks" / "playground_build_v4").glob("*/grade.py"))
+    assert len(v4_scripts) == 9
+    for script in v4_scripts:
+        seen.clear()
+        runpy.run_path(str(script), run_name="__main__")
+        assert seen[True]["animation_min_fraction"] == 0.01, script

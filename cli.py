@@ -57,11 +57,10 @@ def _results_path(args: argparse.Namespace) -> Path:
 
 
 def _run_results_path(args: argparse.Namespace) -> Path:
-    """`run` writes to results.csv, or aid-results.csv with --aid, unless
-    --results names a file."""
+    """`run` writes to the default results file unless overridden."""
     if args.results is not None:
         return _results_path(args)
-    return resultslog.AID_PATH if args.aid else resultslog.DEFAULT_PATH
+    return resultslog.DEFAULT_PATH
 
 
 def _add_results_argument(parser: argparse.ArgumentParser, help_text: str) -> None:
@@ -218,6 +217,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    if args.aid and args.results is not None:
+        print(
+            "error: --results cannot be used with --aid; "
+            "aided runs always write to aid-results.csv",
+            file=sys.stderr,
+        )
+        return 1
     return runner.run(
         models=args.model,
         harnesses=args.harness,
@@ -232,7 +238,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         thinking_override=args.thinking,
         keep_passing_workspaces=args.keep_passing_workspaces,
         aid=args.aid,
-        results_path=_run_results_path(args),
+        results_path=None if args.aid else _run_results_path(args),
     )
 
 

@@ -2142,14 +2142,15 @@ def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
     assert not (ws / ".aid-skills").exists()
 
 
-def test_explicit_results_path_wins_over_aid_file(rig, monkeypatch):
+def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
     monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 
-    assert run_aided(rig, "self-check", results_path=rig.results_path) == 0
+    assert run_aided(rig, "self-check", results_path=rig.results_path) == 1
 
-    assert resultslog.read(rig.results_path)[0]["status"] == "pass"
+    assert "always write to aid-results.csv" in capsys.readouterr().err
+    assert not rig.results_path.exists()
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
@@ -2157,28 +2158,29 @@ def test_unknown_aid_is_refused_before_any_row(rig, capsys):
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 
-    assert run_aided(rig, "nope", results_path=rig.results_path) == 1
+    assert run_aided(rig, "nope") == 1
 
     err = capsys.readouterr().err
     assert "unknown aid 'nope'" in err and "self-check" in err and "py-skill" in err
-    assert not rig.results_path.exists()
+    assert not (rig.tmp_path / "aid-results.csv").exists()
     assert rig.created == []
 
 
-def test_aid_refused_for_non_pi_harness(rig, capsys):
+def test_aid_refused_for_non_pi_harness(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["fake-pass"] = fake_adapter(script)
 
     code = runner.run(
         models=["toy-model"], harnesses=["fake-pass"], pack="toy-pack",
         models_toml=rig.models_toml, tasks_dir=rig.tasks_dir,
-        results_path=rig.results_path, aid="self-check",
+        aid="self-check",
         aids_dir=make_aids(rig.tmp_path),
     )
 
     assert code == 1
     assert "only when every selected harness is pi" in capsys.readouterr().err
-    assert not rig.results_path.exists()
+    assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
 def test_context_aid_refused_when_other_context_file_in_reach(rig, monkeypatch):

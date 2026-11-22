@@ -913,7 +913,12 @@ def run(
         raise ValueError("agent_cap_s must be positive")
     models_toml = Path(models_toml) if models_toml else MODELS_TOML
     tasks_dir = Path(tasks_dir) if tasks_dir else TASKS_DIR
-    # An aided sweep logs to its own file unless the caller names one.
+    if aid is not None and results_path is not None:
+        print(
+            "error: --results cannot be used with --aid; aided runs always write to aid-results.csv",
+            file=sys.stderr,
+        )
+        return 1
     results_path = (
         Path(results_path)
         if results_path

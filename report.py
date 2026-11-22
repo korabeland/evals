@@ -18,6 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import IO
 
+import ratings as ratings_file
 import resultslog
 
 DEFAULT_LOG_PATH = resultslog.DEFAULT_PATH
@@ -96,7 +97,8 @@ def _settings_identity(row):
     return tuple(values)
 
 
-_REGRADED_MARKER = re.compile(r";regraded=[^;]*")
+# Per-run markers (re-graded later, finished past the time limit) never split a cell.
+_REGRADED_MARKER = re.compile(r";(?:regraded|finished_late)=[^;]*")
 
 
 def _condition_identity(row):
@@ -462,6 +464,8 @@ def _render_json(agg: dict, out: IO[str]) -> None:
         "error_notice": agg["error_notice"],
         "close_call": agg["close_call"],
     }
+    if agg.get("ratings"):
+        payload["ratings"] = agg["ratings"]
     print(json.dumps(payload, indent=2), file=out)
 
 
@@ -472,6 +476,7 @@ def run(
     path: str | Path = DEFAULT_LOG_PATH,
     out: IO[str] | None = None,
     fmt: str = "table",
+    ratings_path: str | Path | None = None,
 ) -> int:
     """Print the comparison report for the given filters. Returns an exit
     code. fmt is "table" (fixed-width text, the default) or "json" (one
@@ -492,8 +497,19 @@ def run(
         return 0
 
     agg = _aggregate(rows)
+    # The captain's scores live in their own file; they are only joined here.
+    rated = ratings_file.summarize(rows, ratings_file.read(ratings_path)) if ratings_path else None
     if fmt == "json":
+        if rated and rated["groups"]:
+            agg["ratings"] = rated
         _render_json(agg, out)
     else:
         _render_report(agg, out)
+        if rated and rated["groups"]:
+            print("", file=out)
+            print("captain ratings (pass rate next to his average overall score):", file=out)
+            for group in rated["groups"]:
+                print(f"  {group['model_tag']:<28} {group['task']:<24} {ratings_file.describe(group)}", file=out)
+            if rated["unmatched"]:
+                print(f"  {rated['unmatched']} rating(s) match no result row in this report.", file=out)
     return 0

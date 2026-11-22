@@ -1,0 +1,145 @@
+"""The ratings file: conversion from captain-ratings.json, the join, and the report line."""
+
+import csv
+import io
+import json
+
+import pytest
+
+import cli
+import ratings
+import report
+
+
+def _page(root, name, text="x"):
+    folder = root / name
+    folder.mkdir(parents=True)
+    for file in ratings.PAGE_FILES:
+        (folder / file).write_text(f"{name}{file}{text}")
+
+
+def _result(run, task, rep, model="m1", status="pass", pack="playground-build-v5", stamp="2026-11-22T00:00:00"):
+    return {
+        "run_id": run, "task": task, "repetition_index": rep, "model_tag": model, "harness": "pi",
+        "status": status, "task_pack": pack, "timestamp": stamp,
+    }
+
+
+def _convert(tmp_path, scores, pages=None):
+    pages_dir = tmp_path / "pages"
+    names = list(scores)
+    for name in names:
+        _page(pages_dir, name)
+    page_map = [
+        {"page": name, "run_id": "r1", "task": "t1_triangle_orbit", "repetition_index": index}
+        for index, name in enumerate(names)
+    ]
+    (tmp_path / "scores.json").write_text(json.dumps(scores))
+    (tmp_path / "map.json").write_text(json.dumps(page_map))
+    out = tmp_path / "ratings.csv"
+    count = ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", pages_dir, out, rated_on="2026-11-22")
+    return count, out
+
+
+def test_convert_writes_one_row_per_page_with_a_fingerprint_and_blank_overall(tmp_path):
+    count, out = _convert(tmp_path, {
+        "p-a1": {"motion": 3, "overall": 4, "note": "good"},
+        "p-a2": {"motion": 0, "note": ""},
+    })
+    assert count == 2
+    rows = list(csv.DictReader(out.open()))
+    assert list(rows[0]) == ratings.COLUMNS
+    assert (rows[0]["run_id"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "0", "4", "captain")
+    assert rows[1]["overall"] == "" and rows[1]["motion"] == "0"
+    assert len(rows[0]["fingerprint"]) == 16 and rows[0]["fingerprint"] != rows[1]["fingerprint"]
+    assert [r["overall"] for r in ratings.read(out)] == [4, None]
+
+
+def test_fingerprint_changes_when_a_page_file_changes(tmp_path):
+    _page(tmp_path, "a")
+    before = ratings.fingerprint(tmp_path / "a")
+    (tmp_path / "a" / "app.js").write_text("changed")
+    assert ratings.fingerprint(tmp_path / "a") != before
+
+
+def test_convert_never_overwrites_and_rejects_pages_missing_from_the_map(tmp_path):
+    _, out = _convert(tmp_path, {"p-a1": {"motion": 1, "overall": 1}})
+    with pytest.raises(FileExistsError):
+        ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", tmp_path / "pages", out)
+    (tmp_path / "scores.json").write_text(json.dumps({"ghost": {"motion": 1, "overall": 1}}))
+    with pytest.raises(ValueError):
+        ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", tmp_path / "pages", tmp_path / "new.csv")
+
+
+def _rating(run, task, rep, overall):
+    return {"run_id": run, "task": task, "repetition_index": str(rep), "motion": 1, "overall": overall}
+
+
+def test_summary_joins_ratings_to_results_and_shows_average_with_count():
+    results = [_result("r1", "t1", rep, status="pass" if rep < 2 else "fail") for rep in range(6)]
+    results.append(_result("r1", "t1", 9, status="error"))
+    scores = [_rating("r1", "t1", rep, overall) for rep, overall in enumerate([1, 2, 3, 2, 2, 1])]
+    scores.append(_rating("gone", "t1", 0, 5))
+    summary = ratings.summarize(results, scores)
+    (group,) = summary["groups"]
+    assert (group["attempts"], group["passes"], group["rated"]) == (6, 2, 6)
+    assert ratings.describe(group) == "33% pass, overall 1.8 (6 rated)"
+    assert summary["unmatched"] == 1
+
+
+def test_summary_says_not_enough_ratings_below_the_minimum():
+    results = [_result("r1", "t1", rep) for rep in range(6)]
+    scores = [_rating("r1", "t1", rep, 5) for rep in range(ratings.MIN_RATED - 1)]
+    (group,) = ratings.summarize(results, scores)["groups"]
+    assert group["overall_mean"] is None
+    assert ratings.describe(group) == f"100% pass, not enough ratings ({ratings.MIN_RATED - 1} rated)"
+
+
+def test_blank_overall_is_not_counted_and_unrated_packs_are_left_out():
+    results = [_result("r1", "t1", rep) for rep in range(ratings.MIN_RATED + 1)] + [_result("r2", "t1", 0, pack="coding-python")]
+    scores = [_rating("r1", "t1", rep, 3) for rep in range(ratings.MIN_RATED)]
+    scores.append({**_rating("r1", "t1", ratings.MIN_RATED, None)})
+    summary = ratings.summarize(results, scores)
+    (group,) = summary["groups"]
+    assert group["rated"] == ratings.MIN_RATED and group["overall_mean"] == 3
+
+
+def test_report_prints_the_rating_section_only_when_a_ratings_file_is_given(tmp_path):
+    import resultslog
+    path = tmp_path / "results.csv"
+    base = {column: None for column in resultslog.COLUMNS}
+    for rep in range(6):
+        row = {**base, **_result("r1", "t1", rep), "backend_type": "local", "backend_name": "local",
+               "task_pack_version": "1", "model_digest": "d", "harness_version": "1", "condition": "c"}
+        resultslog.append(path, row)
+    ratings_csv = tmp_path / "ratings.csv"
+    with ratings_csv.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=ratings.COLUMNS)
+        writer.writeheader()
+        for rep in range(6):
+            writer.writerow({"run_id": "r1", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
+                             "date": "2026-11-22", "motion": 2, "overall": 4, "note": ""})
+    plain, rated = io.StringIO(), io.StringIO()
+    report.run(path=path, out=plain)
+    report.run(path=path, out=rated, ratings_path=ratings_csv)
+    assert "captain ratings" not in plain.getvalue()
+    assert "100% pass, overall 4.0 (6 rated)" in rated.getvalue()
+    as_json = io.StringIO()
+    report.run(path=path, out=as_json, fmt="json", ratings_path=ratings_csv)
+    assert json.loads(as_json.getvalue())["ratings"]["groups"][0]["rated"] == 6
+
+
+def test_cli_convert_ratings_command(tmp_path, capsys):
+    _convert(tmp_path, {"p-a1": {"motion": 1, "overall": 2}})
+    out = tmp_path / "cli-ratings.csv"
+    code = cli.main(["convert-ratings", "--ratings-json", str(tmp_path / "scores.json"), "--page-map", str(tmp_path / "map.json"),
+                     "--pages-dir", str(tmp_path / "pages"), "--out", str(out), "--date", "2026-11-22"])
+    assert code == 0 and "wrote 1 ratings" in capsys.readouterr().out
+    assert cli.main(["convert-ratings", "--ratings-json", str(tmp_path / "scores.json"), "--page-map", str(tmp_path / "map.json"),
+                     "--pages-dir", str(tmp_path / "pages"), "--out", str(out)]) == 1
+
+
+def test_finished_late_marker_does_not_split_a_report_cell():
+    base = {"condition": "protocol=x"}
+    late = {"condition": "protocol=x;finished_late=1"}
+    assert report._condition_identity(base) == report._condition_identity(late)

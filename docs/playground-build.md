@@ -11,6 +11,43 @@ python3 cli.py run --model MODEL --harness HARNESS --pack playground-build-v4 --
 python3 cli.py report --results playground-results.csv
 ```
 
+## playground-build-v5
+
+`playground-build-v5` is a new pack built from the captain's ratings of the v4 pages. v4 stays a closed series: its task files, results and runs are unchanged. v5 has eight tasks (t1 t2 t3 t4 t5 t6 t8 t9; there is no t7). It is not registered in nightshift and nothing schedules it.
+
+| Task | v5 |
+|---|---|
+| t1 triangle orbit, t9 rival helm | Word for word from v4 (anchors), plus the stop line below. |
+| t2 pyramid controls | Replaces depth lights: centred pyramid, mouse-wheel zoom, controls for spacing and colour. Pulsing lights optional. |
+| t3 row scrubber | v4 task plus centring, zoom, a short fly-in on open, and a subtle background. |
+| t4 open water boat | Replaces the bottle: boat and wake on open water, seen from a high, near top-down angle. |
+| t5 bearing control | Wind control on open water with a readable wind arrow. |
+| t6 sail trim | Open water; keeps heel, sail shape and wake. |
+| t8 race course | Top-down course: buoys, two boats rounding the marks, a clock, no sky flags. |
+
+Every v5 prompt ends with "Finish when the three files are written. No closing summary is needed."
+
+Grading differences from v4, all behind options so v4 and web-build grade exactly as before:
+
+- **G1, grade late files.** `grade_late_timeouts = true` in the pack's `pack.toml`. When the 300 s agent limit hits and all three files are on disk, the runner grades them and appends `;finished_late=1` to the row's `condition`. An attempt with a missing file stays a plain `timeout` failure. Reports ignore the marker when grouping, so late and in-time attempts share a cell; filter on the marker to tell them apart.
+- **G3, the animation check** stays at 1% of drawn pixels and means only "the page is not frozen". The captain's motion score measures motion quality.
+- **G4, check after use.** After the last drag the page must still draw something (`blank_after_input`). Browser errors already fail a page at any point. This is the `check_after_input` option of `grade()` in `tasks/web_build/grader_support.py`; each v5 `grade.py` turns it on.
+- **G2, wait for eased drag response: not adopted.** A dry re-grade of the 124 saved v4 pages showed a 1 second wait after each drag fixes 4 of the 8 pages named for it, not all 8. The page 35b-s1-t4-a1 never moves more than 1.6% of the page on any drag, so it also fails the "any one drag clearly changes the page" variant. The blank pages still fail under every variant. The full table is in the v5 task data (`regrade.md`).
+
+## Captain ratings
+
+The captain's scores live in `ratings.csv` in the repo root, never in a results file. One row per rated page: `run_id`, `task`, `repetition_index` (these three find the result row), `fingerprint` (hash of the three page files), `rater`, `date`, `motion` (0 to 5), `overall` (1 to 5, blank when not given) and `note`.
+
+Create the file once from the older `captain-ratings.json`:
+
+```sh
+python3 cli.py convert-ratings --ratings-json captain-ratings.json --page-map page-map.json --pages-dir PAGES_DIR --out ratings.csv --date YYYY-MM-DD
+```
+
+`page-map.json` lists each page id with its `run_id`, `task` and `repetition_index`. `PAGES_DIR` holds one folder of page files per page id (the fingerprint is computed from them). The command refuses to overwrite an existing file. Do not commit the live `ratings.csv` to this repository.
+
+`python3 cli.py report` reads `ratings.csv` when it exists (`--ratings PATH` picks another file) and adds, for each model and task in a pack that has ratings, a line such as `41% pass, overall 2.1 (24 rated)`. A model and task with fewer than 5 rated pages (`MIN_RATED` in `ratings.py`) shows `not enough ratings` instead of an average. Pages with no overall score are not counted as rated. JSON output gains a `ratings` key.
+
 ## Page check limit, duration, and re-check
 
 The v4 page check gets 120 s (the web-build and v3 packs keep their own limits). Each v4 task's outer grading limit (`timeout_s` in task.toml) is 150 s so it never cuts the check short. The 300 s agent build limit is unchanged. On the night of 2026-11-20 the old 40 s limit produced 41 `grader_timeout` rows out of 54, while the same pages checked by day took 12 to 18 s. The cause of the slow night checks is unknown.

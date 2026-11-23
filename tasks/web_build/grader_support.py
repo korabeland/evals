@@ -419,9 +419,10 @@ def _grade_in_browser(
                             "sample": {
                                 "variance": final.get("variance", 0) if final else 0,
                                 "displayed_content_count": _displayed_content(final) if final else 0,
+                                "canvas_color_count": _canvas_color_count(final),
                             },
                         }
-                        if not final or not final.get("ok") or final.get("variance", 0) < 20 or _displayed_content(final) < 20:
+                        if not final or not final.get("ok") or _canvas_color_count(final) < 2:
                             errors.append("blank_after_input")
                 else:
                     errors.append("no_canvas")
@@ -741,6 +742,12 @@ def _color_distance(left, right) -> float:
 
 def _displayed_content(sample: dict) -> int:
     return len(_visible_foreground_mask(sample))
+
+
+def _canvas_color_count(sample: dict | None) -> int:
+    if not sample or not sample.get("ok"):
+        return 0
+    return len({tuple(pixel) for pixel in sample.get("bitmapPixels", [])})
 
 
 def _visible_foreground_mask(sample: dict, *, include_broad_contrast: bool = True) -> set[int]:

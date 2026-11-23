@@ -183,6 +183,8 @@ def grade(
     animation_min_fraction: float = DEFAULT_ANIMATION_MIN_FRACTION,
     input_steps: int = 1,
     timeout_s: float = GRADER_TIMEOUT_SECONDS,
+    check_after_input: bool = False,
+    startup_wait_ms: int = 700,
 ) -> dict:
     ws = Path(workspace).resolve()
     expected = ("index.html", "styles.css", "app.js")
@@ -200,6 +202,8 @@ def grade(
             "1" if require_animation else "0",
             str(input_steps),
             repr(float(animation_min_fraction)),
+            "1" if check_after_input else "0",
+            str(startup_wait_ms),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -244,9 +248,13 @@ def _grade_in_browser(
     animation_min_fraction: float = DEFAULT_ANIMATION_MIN_FRACTION,
     input_steps: int = 1,
     browser=None,
+    check_after_input: bool = False,
+    startup_wait_ms: int = 700,
 ) -> dict:
     ws = Path(workspace).resolve()
-    handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(ws), **kwargs)
+    def handler(*args, **kwargs):
+        return QuietHandler(*args, directory=str(ws), **kwargs)
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -261,6 +269,7 @@ def _grade_in_browser(
     input_step_fractions = []
     animation_changed = None
     variance = 0.0
+    after_input_diagnostics = None
     owns_browser = browser is None
     context = None
     try:
@@ -326,7 +335,7 @@ def _grade_in_browser(
                     control_page.goto(url, wait_until="load", timeout=7000)
                 except PlaywrightError:
                     errors.append("page.load")
-            _advance_clock(page, 700, errors)
+            _advance_clock(page, startup_wait_ms, errors)
             before = _sample(page, sample_page)
             variance = before.get("variance", 0) if before else 0
             if not before or not before.get("ok") or variance < 20 or _displayed_content(before) < 20:
@@ -373,7 +382,7 @@ def _grade_in_browser(
                                 control_page.goto(url, wait_until="load", timeout=7000)
                             except PlaywrightError:
                                 errors.append("page.load")
-                            _advance_clock(page, 700, errors)
+                            _advance_clock(page, startup_wait_ms, errors)
                             for previous_step in range(step):
                                 previous_x, previous_y = endpoint(previous_step)
                                 begin_gesture(page, previous_x, previous_y)
@@ -402,6 +411,19 @@ def _grade_in_browser(
                             failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
                             errors.append(failure)
                     input_changed = input_step_fractions[0] if input_step_fractions else 0.0
+                    if check_after_input:
+                        _advance_clock(page, 500, errors)
+                        final = _sample(page, sample_page)
+                        after_input_diagnostics = {
+                            "fixture_state": page.evaluate("() => window.__breaksAfterUse ?? null"),
+                            "sample": {
+                                "variance": final.get("variance", 0) if final else 0,
+                                "displayed_content_count": _displayed_content(final) if final else 0,
+                                "canvas_color_count": _canvas_color_count(final),
+                            },
+                        }
+                        if not final or not final.get("ok") or _canvas_color_count(final) < 2:
+                            errors.append("blank_after_input")
                 else:
                     errors.append("no_canvas")
             if workers_created:
@@ -432,7 +454,7 @@ def _grade_in_browser(
         failures.append("remote_request")
     if remote_websockets:
         failures.append("remote_websocket")
-    return {
+    result = {
         "status": "fail" if failures else "pass",
         "failure_reason": failures[0] if failures else "",
         "details": failures,
@@ -443,6 +465,9 @@ def _grade_in_browser(
         "remote_requests": remote_requests,
         "remote_websockets": remote_websockets,
     }
+    if after_input_diagnostics is not None:
+        result["after_input_diagnostics"] = after_input_diagnostics
+    return result
 
 
 def _advance_clock(page, duration: int, errors: list[str]):
@@ -719,6 +744,12 @@ def _displayed_content(sample: dict) -> int:
     return len(_visible_foreground_mask(sample))
 
 
+def _canvas_color_count(sample: dict | None) -> int:
+    if not sample or not sample.get("ok"):
+        return 0
+    return len({tuple(pixel) for pixel in sample.get("bitmapPixels", [])})
+
+
 def _visible_foreground_mask(sample: dict, *, include_broad_contrast: bool = True) -> set[int]:
     displayed = sample["displayedPixels"]
     visible = set()
@@ -762,12 +793,14 @@ def _neighbors(index: int, sample: dict):
                 yield ny * columns + nx
 
 
-if __name__ == "__main__" and len(sys.argv) in {5, 6, 7} and sys.argv[1] == "--worker":
+if __name__ == "__main__" and len(sys.argv) in {5, 6, 7, 8, 9} and sys.argv[1] == "--worker":
     verdict = _grade_in_browser(
         sys.argv[2],
         require_input=sys.argv[3] == "1",
         require_animation=sys.argv[4] == "1",
         input_steps=int(sys.argv[5]) if len(sys.argv) > 5 else 1,
         animation_min_fraction=float(sys.argv[6]) if len(sys.argv) > 6 else DEFAULT_ANIMATION_MIN_FRACTION,
+        check_after_input=len(sys.argv) > 7 and sys.argv[7] == "1",
+        startup_wait_ms=int(sys.argv[8]) if len(sys.argv) > 8 else 700,
     )
     print(json.dumps(verdict))

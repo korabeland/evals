@@ -15,6 +15,7 @@ from pathlib import Path
 
 import report
 import publish_results
+import ratings
 import recheck
 import resultslog
 import runner
@@ -195,6 +196,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format: fixed-width table (default) or machine-readable JSON.",
     )
     _add_results_argument(report_parser, "Results CSV to read (default: results.csv).")
+    report_parser.add_argument(
+        "--ratings", default="ratings.csv", metavar="PATH",
+        help="Ratings CSV to show beside pass rates (default: ratings.csv; missing files show zero ratings).",
+    )
+
+    ratings_parser = subparsers.add_parser(
+        "convert-ratings",
+        help="Write a ratings CSV from captain-ratings.json (never overwrites a file).",
+    )
+    ratings_parser.add_argument("--ratings-json", required=True, metavar="PATH")
+    ratings_parser.add_argument("--page-map", required=True, metavar="PATH",
+                                help="JSON list mapping each page id to run_id, model_tag, harness, task and repetition_index.")
+    ratings_parser.add_argument("--pages-dir", required=True, metavar="DIR",
+                                help="Folder holding one subfolder of page files per page id.")
+    ratings_parser.add_argument("--out", default="ratings.csv", metavar="PATH")
+    ratings_parser.add_argument("--rater", default="captain")
+    ratings_parser.add_argument("--date", default=None, metavar="YYYY-MM-DD",
+                                help="Rating date to record (default: today).")
 
     publish_parser = subparsers.add_parser(
         "publish-results", help="Commit and push results to main."
@@ -278,10 +297,28 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    ratings_path = Path(args.ratings)
+    if not ratings_path.is_absolute():
+        ratings_path = REPO_ROOT / ratings_path
     return report.run(
         pack=args.pack, since=args.since, until=args.until, fmt=args.format,
-        path=_results_path(args),
+        path=_results_path(args), ratings_path=ratings_path,
     )
+
+
+def cmd_convert_ratings(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    if not out.is_absolute():
+        out = REPO_ROOT / out
+    try:
+        count = ratings.convert_captain_json(
+            args.ratings_json, args.page_map, args.pages_dir, out, rater=args.rater, rated_on=args.date
+        )
+    except (FileExistsError, ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(f"wrote {count} ratings to {out}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -292,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
         return publish_results.publish(REPO_ROOT, args.results)
     if args.command == "recheck":
         return recheck.recheck(_results_path(args), args.pack, reason=args.reason, dry_run=args.dry_run)
+    if args.command == "convert-ratings":
+        return cmd_convert_ratings(args)
     if args.command == "run":
         return cmd_run(args)
     if args.command == "bench":

@@ -595,6 +595,54 @@ time.sleep(60)
     assert timing["submission_to_exit_s"] > 1
 
 
+def _timeout_rig(rig, *, late_grading, write_page):
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    if late_grading:
+        pack_toml.write_text(pack_toml.read_text() + "grade_late_timeouts = true\n")
+    manifest = rig.tasks_dir / "toy_pack" / "toy_task" / "task.toml"
+    manifest.write_text(manifest.read_text() + "agent_timeout_s = 2\n")
+    script = write_script(
+        rig.tmp_path,
+        "late_writer.py",
+        "import time\nfrom pathlib import Path\n"
+        + ("Path('output.txt').write_text('READY')\n" if write_page else "")
+        + "time.sleep(60)\n",
+    )
+    rig.adapters["pi"] = fake_adapter(script)
+    assert run_rig(rig, ["pi"]) == 0
+    return resultslog.read(rig.results_path)[0]
+
+
+def test_late_grading_pack_grades_files_on_disk_after_the_time_limit(rig):
+    row = _timeout_rig(rig, late_grading=True, write_page=True)
+    assert row["status"] == "pass" and not row["failure_reason"]
+    assert ";finished_late=1" in row["condition"]
+
+
+def test_late_grading_keeps_infrastructure_error_duration_and_marker(rig, monkeypatch):
+    monkeypatch.setattr(
+        runner.grading,
+        "grade",
+        lambda *_args: runner.grading.Verdict("error", "browser_grader_crash", 3.25),
+    )
+    row = _timeout_rig(rig, late_grading=True, write_page=True)
+    assert (row["status"], row["failure_reason"]) == ("error", "browser_grader_crash")
+    assert ";finished_late=1" in row["condition"]
+    assert json.loads(row["sampling_params"])["grade_duration_s"] == 3.25
+
+
+def test_late_grading_pack_keeps_a_plain_timeout_when_no_page_was_written(rig):
+    row = _timeout_rig(rig, late_grading=True, write_page=False)
+    assert row["status"] == "fail" and row["failure_reason"] == "timeout"
+    assert "finished_late" not in row["condition"]
+
+
+def test_pack_without_late_grading_still_fails_a_timeout_ungraded(rig):
+    row = _timeout_rig(rig, late_grading=False, write_page=True)
+    assert row["status"] == "fail" and row["failure_reason"] == "timeout"
+    assert "finished_late" not in row["condition"]
+
+
 def assert_process_gone(pid, timeout=5.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

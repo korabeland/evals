@@ -269,6 +269,7 @@ def _grade_in_browser(
     input_step_fractions = []
     animation_changed = None
     variance = 0.0
+    after_input_diagnostics = None
     owns_browser = browser is None
     context = None
     try:
@@ -413,6 +414,13 @@ def _grade_in_browser(
                     if check_after_input:
                         _advance_clock(page, 500, errors)
                         final = _sample(page, sample_page)
+                        after_input_diagnostics = {
+                            "fixture_state": page.evaluate("() => window.__breaksAfterUse ?? null"),
+                            "sample": {
+                                "variance": final.get("variance", 0) if final else 0,
+                                "displayed_content_count": _displayed_content(final) if final else 0,
+                            },
+                        }
                         if not final or not final.get("ok") or final.get("variance", 0) < 20 or _displayed_content(final) < 20:
                             errors.append("blank_after_input")
                 else:
@@ -445,7 +453,7 @@ def _grade_in_browser(
         failures.append("remote_request")
     if remote_websockets:
         failures.append("remote_websocket")
-    return {
+    result = {
         "status": "fail" if failures else "pass",
         "failure_reason": failures[0] if failures else "",
         "details": failures,
@@ -456,6 +464,9 @@ def _grade_in_browser(
         "remote_requests": remote_requests,
         "remote_websockets": remote_websockets,
     }
+    if after_input_diagnostics is not None:
+        result["after_input_diagnostics"] = after_input_diagnostics
+    return result
 
 
 def _advance_clock(page, duration: int, errors: list[str]):

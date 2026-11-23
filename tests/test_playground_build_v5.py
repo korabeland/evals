@@ -2,9 +2,12 @@
 
 import contextlib
 import io
+import json
 import runpy
 import shutil
+import subprocess
 import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -101,9 +104,24 @@ def test_after_use_check_fails_a_page_that_goes_blank_after_the_last_drag(tmp_pa
     v4_fixture = shutil.copytree(source, tmp_path / "breaks-after-use-v4")
     v5_fixture = shutil.copytree(source, tmp_path / "breaks-after-use-v5")
     v4 = grading.grade(grading.load_task(V4 / "t1_triangle_orbit"), v4_fixture)
-    v5 = grading.grade(_v5_tasks()["t1_triangle_orbit"], v5_fixture)
+    v5_task = _v5_tasks()["t1_triangle_orbit"]
+    run = subprocess.run(
+        [sys.executable, str(v5_task.path / "grade.py"), str(v5_fixture)],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    v5_result = json.loads(run.stdout.splitlines()[-1])
+    v5 = SimpleNamespace(status=v5_result["status"], failure_reason=v5_result["failure_reason"])
     assert v4.status == "pass"
-    assert v5.status == "fail" and v5.failure_reason == "blank_after_input"
+    diagnostics = v5_result.get("after_input_diagnostics", {})
+    sample = diagnostics.get("sample", {})
+    assert v5.status == "fail" and v5.failure_reason == "blank_after_input", (
+        f"v5 grader result={json.dumps(v5_result, sort_keys=True)}; "
+        f"fixture state={diagnostics.get('fixture_state')!r}; "
+        f"final after-input sample variance={sample.get('variance')!r}, "
+        f"displayed-content count={sample.get('displayed_content_count')!r}"
+    )
 
 
 def test_after_use_check_passes_a_healthy_page(tmp_path):

@@ -445,3 +445,70 @@ def test_v4_grade_scripts_pass_the_one_percent_bar(monkeypatch):
         seen.clear()
         runpy.run_path(str(script), run_name="__main__")
         assert seen[True]["animation_min_fraction"] == 0.01, script
+
+
+def _eased_drag_page(workspace: Path, *, responds: bool) -> Path:
+    """An animated scene whose drag response eases in over many frames (or ignores drag)."""
+    workspace.mkdir()
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head>'
+        '<body><canvas width="800" height="600"></canvas><script src="/app.js"></script></body></html>'
+    )
+    (workspace / "styles.css").write_text(
+        "html,body{margin:0;background:#091a2b}canvas{display:block;width:800px;height:600px}"
+    )
+    drag_handler = (
+        "let dragging=false;"
+        "canvas.addEventListener('pointerdown',()=>{dragging=true});"
+        "canvas.addEventListener('pointermove',()=>{if(dragging)targetWind=1});"
+        "canvas.addEventListener('pointerup',()=>{dragging=false});"
+        if responds
+        else ""
+    )
+    (workspace / "app.js").write_text(
+        "const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');"
+        "let t=0,targetWind=0,wind=0,speed=0,offset=0;"
+        + drag_handler
+        + "function frame(){"
+        "t+=0.025;"
+        "wind+=(targetWind-wind)*0.03;"
+        "speed+=(wind-speed)*0.03;"
+        "offset+=speed*4;"
+        "ctx.fillStyle='#091a2b';ctx.fillRect(0,0,800,600);"
+        "ctx.strokeStyle='#2c5d7c';ctx.lineWidth=2;"
+        "for(let row=0;row<10;row++){"
+        "const y=70+row*52+Math.sin(t*2+row)*3;"
+        "ctx.beginPath();ctx.moveTo(80,y);ctx.lineTo(720,y);ctx.stroke();"
+        "}"
+        "ctx.fillStyle='#f4cc62';"
+        "ctx.fillRect(220+offset,210,160,180);"
+        "ctx.fillStyle='#54dcff';"
+        "ctx.fillRect(250+offset,240,100,120);"
+        "requestAnimationFrame(frame);"
+        "}"
+        "requestAnimationFrame(frame);"
+    )
+    return workspace
+
+
+def test_eased_drag_response_passes_after_settle_wait_and_would_fail_at_160ms(tmp_path, monkeypatch):
+    eased = _eased_drag_page(tmp_path / "eased", responds=True)
+    unresponsive = _eased_drag_page(tmp_path / "unresponsive", responds=False)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(grader_support, "INPUT_SETTLE_WAIT_MS", 160)
+        short_wait = grader_support._grade_in_browser(eased, require_input=True)
+
+    settled = grader_support.grade(eased, require_input=True)
+    ignored = grader_support.grade(unresponsive, require_input=True)
+
+    assert short_wait["status"] == "fail", short_wait
+    assert "no_input_response" in short_wait["details"]
+    assert short_wait["input_changed_fraction"] < 0.05
+
+    assert settled["status"] == "pass", settled
+    assert settled["input_changed_fraction"] >= 0.05
+
+    assert ignored["status"] == "fail", ignored
+    assert "no_input_response" in ignored["details"]
+    assert ignored["input_changed_fraction"] == 0

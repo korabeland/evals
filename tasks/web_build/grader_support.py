@@ -95,6 +95,9 @@ GRADER_TIMEOUT_SECONDS = 30
 # Share of drawn pixels that must change after the 240 ms animation wait. web-build keeps 5%;
 # playground-build-v4 passes 1% because its prompts allow a small animated region.
 DEFAULT_ANIMATION_MIN_FRACTION = 0.05
+# Virtual time after mouse release before sampling the measured input response,
+# giving eased multi-frame changes time to become visible.
+INPUT_SETTLE_WAIT_MS = 1000
 CLOCK_ORIGIN = "2020-01-01T00:00:00Z"
 
 
@@ -402,7 +405,7 @@ def _grade_in_browser(
                         begin_gesture(page, endpoint_x, endpoint_y)
                         _advance_clock(page, 160, errors)
                         page.mouse.up()
-                        _advance_clock(page, 160, errors)
+                        _advance_clock(page, INPUT_SETTLE_WAIT_MS, errors)
                         after = _sample(page, sample_page, reference_animations)
                         control_after = _sample(control_page, sample_page, reference_animations)
                         response = _input_response_fraction(step_before, after, control_before, control_after)

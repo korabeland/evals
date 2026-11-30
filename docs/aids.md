@@ -18,7 +18,7 @@ An aid has one primary file kept in this repo under `aids/<name>/`. For each run
 
 - `self-check` (`aids/self-check/AGENTS.md`, a Pi context file): restate the task's inputs and outputs, write a quick script of checks from the examples and edge cases in the task text, run it, fix what fails, and finish only when it passes.
 - `py-skill` (`aids/py-skill/SKILL.md`, a Pi skill): general Python practice: argparse and exit codes, exact decimal rounding, CSV and JSON edge cases, idempotent state updates, clock and ordering rules.
-- `page-check` (`aids/page-check/SKILL.md` and `page_check.py`, a Pi skill and companion command): on `playground-build-v4`, run `/opt/homebrew/Caskroom/miniforge/base/bin/python3 page_check.py` in the task folder to inspect canvas pixels, console errors, and blocked requests to outside hosts. The runner checks that this interpreter can launch Chromium before it records aided runs. The command serves page files only and refuses dotfiles and harness transcripts.
+- `page-check` (`aids/page-check/SKILL.md` and `page_check.py`, a Pi skill and companion command): on `playground-build-v4`, run `/opt/homebrew/Caskroom/miniforge/base/bin/python3 page_check.py` in the task folder to inspect canvas pixels, console errors, and blocked requests to outside hosts. It reports page requests only. Requests from web workers and service workers are not observed. The runner checks that this interpreter can launch Chromium before it records aided runs. The command serves page files only and refuses dotfiles and harness transcripts.
 
 To run two aided repetitions for each model across playground-build-v4:
 

@@ -124,10 +124,6 @@ def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websocke
     (tmp_path / "harness_stderr.txt").write_text("private diagnostics", encoding="utf-8")
     (tmp_path / "HARNESS_STDOUT.TXT").write_text("private case variant", encoding="utf-8")
     (tmp_path / ".secret").write_text("private dotfile", encoding="utf-8")
-    (tmp_path / "app.js").write_text(
-        "self.addEventListener('install', event => event.waitUntil(fetch('https://outside.invalid/service-worker')));",
-        encoding="utf-8",
-    )
     (tmp_path / "transcript-copy.txt").write_text("private symlink target", encoding="utf-8")
     (tmp_path / "styles.css").symlink_to("transcript-copy.txt")
     (tmp_path / "index.html").write_text(
@@ -149,23 +145,16 @@ fetch('/harness_stdout.txt').then(r => console.error('TRANSCRIPT:' + r.status));
 fetch('/harness_stderr.txt').then(r => console.error('STDERR:' + r.status));
 fetch('/HARNESS_STDOUT.TXT').then(r => console.error('CASE:' + r.status));
 fetch('/.secret').then(r => console.error('DOTFILE:' + r.status));
-fetch('/worker.js').then(r => console.error('WORKER_FILE:' + r.status));
 fetch('/styles.css').then(r => console.error('SYMLINK:' + r.status));
-fetch('/app.js').then(r => console.error('APP:' + r.status));
 fetch('https://outside.invalid/favicon.ico').catch(() => {});
 fetch('/index.html', {method: 'POST'}).then(r => console.error('POST:' + r.status));
 fetch('/index.html', {method: 'HEAD'}).then(r => console.error('HEAD:' + r.status));
 fetch(`http://127.0.0.1:${Number(location.port) + 1}/dev.js`).catch(() => console.error('LOCAL_DEV_BLOCKED'));
-navigator.serviceWorker.register('/app.js');
 const pageSocket = new WebSocket('wss://outside.invalid/page');
 pageSocket.onopen = () => console.error('PAGE_WS_OPEN');
 const localSocket = new WebSocket('ws://127.0.0.1:__WEBSOCKET_PORT__/devsocket');
     localSocket.onopen = () => console.error('LOCAL_WS_OPEN');
     localSocket.onerror = () => console.error('LOCAL_WS_BLOCKED');
-const worker = new Worker(URL.createObjectURL(new Blob([
-  "postMessage('started'); const socket = new WebSocket('wss://outside.invalid/worker'); socket.onopen = () => postMessage('worker-socket-open');"
-], {type: 'text/javascript'})));
-worker.onmessage = event => console.error('WORKER:' + event.data);
 </script>""".replace("__WEBSOCKET_PORT__", str(websocket_server.server_address[1])),
         encoding="utf-8",
     )
@@ -195,19 +184,14 @@ worker.onmessage = event => console.error('WORKER:' + event.data);
     assert "STDERR:404" in report["console_errors"]
     assert "CASE:404" in report["console_errors"]
     assert "DOTFILE:404" in report["console_errors"]
-    assert "WORKER_FILE:404" in report["console_errors"]
     assert "SYMLINK:404" in report["console_errors"]
-    assert "APP:200" in report["console_errors"]
     assert "POST:404" in report["console_errors"]
     assert "HEAD:404" in report["console_errors"]
     assert "LOCAL_DEV_BLOCKED" in report["console_errors"]
-    assert "WORKER:started" in report["console_errors"]
     assert report["outside_requests"].count("wss://outside.invalid/page") == 1
-    assert report["outside_requests"].count("wss://outside.invalid/worker") == 1
     assert report["outside_requests"].count("https://outside.invalid/favicon.ico") == 1
     assert any(url.startswith("http://127.0.0.1:") and "/dev.js" in url for url in report["outside_requests"])
     assert report["outside_requests"].count(
         f"ws://127.0.0.1:{websocket_server.server_address[1]}/devsocket"
     ) == 1
     assert not websocket_server.accepted.is_set()
-    assert not any("service-worker" in url for url in report["outside_requests"])

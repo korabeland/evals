@@ -161,46 +161,6 @@ def inspect() -> dict:
                     lambda event: report_url(event["url"]),
                 )
 
-                def report_worker_event(event):
-                    try:
-                        message = json.loads(event["message"])
-                    except (KeyError, json.JSONDecodeError):
-                        return
-                    method = message.get("method")
-                    params = message.get("params", {})
-                    if method == "Network.requestWillBeSent":
-                        report_url(params.get("request", {}).get("url", ""))
-                    elif method == "Network.webSocketCreated":
-                        report_url(params.get("url", ""))
-
-                page_session.on("Target.receivedMessageFromTarget", report_worker_event)
-
-                def attach_worker(event):
-                    target = event.get("targetInfo", {})
-                    if target.get("type") not in {"worker", "shared_worker", "service_worker"}:
-                        return
-                    session_id = event["sessionId"]
-                    for command_id, method in enumerate(
-                        ("Network.enable", "Runtime.runIfWaitingForDebugger"), start=1
-                    ):
-                        page_session.send(
-                            "Target.sendMessageToTarget",
-                            {
-                                "sessionId": session_id,
-                                "message": json.dumps({"id": command_id, "method": method}),
-                            },
-                        )
-
-                page_session.on("Target.attachedToTarget", attach_worker)
-                page_session.send(
-                    "Target.setAutoAttach",
-                    {
-                        "autoAttach": True,
-                        "waitForDebuggerOnStart": True,
-                        "flatten": False,
-                    },
-                )
-                page_session.send("Target.setDiscoverTargets", {"discover": True})
                 page.on("console", lambda message: errors.append(message.text)
                         if message.type == "error" else None)
                 page.on("pageerror", lambda error: errors.append(str(error)))
@@ -266,7 +226,7 @@ def inspect_in_child(connection):
 
 def process_descendants(root_pid):
     result = subprocess.run(
-        ["ps", "-axo", "pid=,ppid=,pgid=,command="],
+        ["ps", "-axo", "pid=,ppid=,pgid="],
         capture_output=True,
         text=True,
         check=True,
@@ -274,9 +234,12 @@ def process_descendants(root_pid):
     )
     processes = []
     for line in result.stdout.splitlines():
-        fields = line.strip().split(None, 3)
-        if len(fields) == 4:
-            pid, parent, group = map(int, fields[:3])
+        fields = line.split()
+        if len(fields) == 3:
+            try:
+                pid, parent, group = map(int, fields)
+            except ValueError:
+                continue
             processes.append({"pid": pid, "parent": parent, "group": group})
     children = {}
     for process in processes:
@@ -292,20 +255,26 @@ def process_descendants(root_pid):
 
 
 def terminate_process_groups(worker):
-    descendants = process_descendants(worker.pid)
+    try:
+        descendants = process_descendants(worker.pid)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        descendants = []
     group_ids = {
         process["group"] for process in descendants if process["group"] != os.getpgrp()
     }
     for group_id in group_ids:
         try:
             os.killpg(group_id, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+        except OSError:
             pass
     try:
         os.kill(worker.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:
         pass
-    worker.join(timeout=0.25)
+    try:
+        worker.join(timeout=0.25)
+    except (AssertionError, OSError, ValueError):
+        pass
     deadline = time.monotonic() + 2
     while group_ids and time.monotonic() < deadline:
         remaining = set()
@@ -313,7 +282,7 @@ def terminate_process_groups(worker):
             try:
                 os.killpg(group_id, 0)
                 remaining.add(group_id)
-            except ProcessLookupError:
+            except OSError:
                 pass
         group_ids = remaining
         if group_ids:
@@ -348,7 +317,10 @@ def run_with_deadline() -> tuple[bool, dict]:
         worker.join(max(0, deadline - time.monotonic()))
     else:
         if worker.is_alive():
-            terminate_process_groups(worker)
+            try:
+                terminate_process_groups(worker)
+            except Exception:
+                pass
             receiver_thread.join(timeout=0.25)
             receiver.close()
             return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
@@ -358,7 +330,10 @@ def run_with_deadline() -> tuple[bool, dict]:
             return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
         succeeded, result = result_holder["message"]
     if worker.is_alive():
-        terminate_process_groups(worker)
+        try:
+            terminate_process_groups(worker)
+        except Exception:
+            pass
         receiver_thread.join(timeout=0.25)
         receiver.close()
         return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}

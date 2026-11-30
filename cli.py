@@ -114,8 +114,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--results", default=None, metavar="PATH",
                             help="Results CSV (default: results.csv, or aid-results.csv with --aid).")
     run_parser.add_argument("--aid", metavar="NAME",
-                            help="Pi only: give the agent one fixed aid file from aids/ "
-                                 "(self-check, py-skill). Logged in the condition column.")
+                            help="Pi only: give the agent one fixed aid from aids/ "
+                                 "(page-check, py-skill, self-check). Logged in the condition column.")
 
     run_parser.add_argument("--long-time-pass", action="store_true",
                             help="Run only ladder T1 tasks with a separate agent limit (default: 600 seconds).")

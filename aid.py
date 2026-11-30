@@ -35,6 +35,7 @@ class Aid:
     source: Path
     kind: str  # "context" or "skill"
     digest: str
+    support_files: tuple[Path, ...] = ()
 
     @property
     def condition_tag(self) -> str:
@@ -63,13 +64,23 @@ def resolve(name: str, aids_dir: Path = AIDS_DIR) -> Aid:
     if context.is_file() and skill.is_file():
         raise AidError(f"aid {name!r} must hold exactly one of {CONTEXT_FILE} or {SKILL_FILE}")
     source, kind = (context, "context") if context.is_file() else (skill, "skill")
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
-    return Aid(name=name, source=source, kind=kind, digest=digest)
+    support_files = tuple(sorted(
+        (path for path in folder.iterdir() if path.is_file() and path != source),
+        key=lambda path: path.name,
+    ))
+    digest_hash = hashlib.sha256(source.read_bytes())
+    for path in support_files:
+        digest_hash.update(b"\0" + path.name.encode("utf-8") + b"\0")
+        digest_hash.update(path.read_bytes())
+    return Aid(name=name, source=source, kind=kind, digest=digest_hash.hexdigest()[:12],
+               support_files=support_files)
 
 
 def stage(aid: Aid, ws: Path) -> Path:
     """Copy the aid into the workspace. Returns the path Pi should be given:
     the AGENTS.md file itself, or the skill's folder."""
+    for support_file in aid.support_files:
+        shutil.copyfile(support_file, ws / support_file.name)
     if aid.kind == "context":
         target = ws / STAGED_CONTEXT
         shutil.copyfile(aid.source, target)
@@ -80,7 +91,10 @@ def stage(aid: Aid, ws: Path) -> Path:
     return folder
 
 
-def unstage(ws: Path) -> None:
+def unstage(ws: Path, aid: Aid | None = None) -> None:
     """Remove every staged aid file, whether or not the agent touched it."""
     (ws / STAGED_CONTEXT).unlink(missing_ok=True)
     shutil.rmtree(ws / STAGED_SKILL_DIR, ignore_errors=True)
+    if aid is not None:
+        for support_file in aid.support_files:
+            (ws / support_file.name).unlink(missing_ok=True)

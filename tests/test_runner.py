@@ -2070,7 +2070,7 @@ open("output.txt", "w").write("READY")
 
 
 # ---------------------------------------------------------------------------
-# --aid: one fixed aid file, staged for the agent and gone before grading
+# --aid: one primary aid file, staged for the agent and gone before grading
 # ---------------------------------------------------------------------------
 
 import aid as aid_mod
@@ -2084,6 +2084,11 @@ def make_aids(tmp_path):
     (aids_dir / "py-skill" / "SKILL.md").write_text(
         "---\nname: py-skill\ndescription: x\n---\nuse decimal\n"
     )
+    (aids_dir / "page-check").mkdir()
+    (aids_dir / "page-check" / "SKILL.md").write_text(
+        "---\nname: page-check\ndescription: inspect pages\n---\nrun page_check.py\n"
+    )
+    (aids_dir / "page-check" / "page_check.py").write_text("print('checked')\n")
     return aids_dir
 
 
@@ -2108,9 +2113,12 @@ SEE_AID_SCRIPT = textwrap.dedent(
     import json, os
     seen = sorted(n for n in os.listdir(".") if n != "tmp")
     skill = os.path.join(".aid-skills", "py-skill", "SKILL.md")
+    page_skill = os.path.join(".aid-skills", "page-check", "SKILL.md")
     open("seen.json", "w").write(json.dumps({
         "agents": open("AGENTS.md").read() if os.path.exists("AGENTS.md") else None,
         "skill": open(skill).read() if os.path.exists(skill) else None,
+        "page_skill": open(page_skill).read() if os.path.exists(page_skill) else None,
+        "page_check": open("page_check.py").read() if os.path.exists("page_check.py") else None,
         "listing": seen,
     }))
     open("output.txt", "w").write("READY")
@@ -2187,6 +2195,27 @@ def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
     assert seen["agents"] is None
     assert seen["skill"].startswith("---\nname: py-skill")
     assert calls[0][0] == "skill" and calls[0][1].name == "py-skill"
+    assert not (ws / ".aid-skills").exists()
+
+
+def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(rig, monkeypatch):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    calls = []
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, calls)
+
+    assert run_aided(rig, "page-check", keep_passing_workspaces=True) == 0
+
+    row = resultslog.read(aid_path)[0]
+    aid = aid_mod.resolve("page-check", rig.tmp_path / "aids")
+    assert row["condition"].endswith(f";aid=page-check;aid-digest={aid.digest}")
+    ws = rig.created[0]
+    seen = json.loads((ws / "seen.json").read_text())
+    assert seen["page_check"] == "print('checked')\n"
+    assert seen["page_skill"].startswith("---\nname: page-check")
+    assert calls[0][0] == "skill" and calls[0][1].name == "page-check"
+    assert not (ws / "page_check.py").exists()
     assert not (ws / ".aid-skills").exists()
 
 

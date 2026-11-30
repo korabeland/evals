@@ -1296,7 +1296,7 @@ def run(
                     # The aid is the agent's input, never its output: take it
                     # out before anything grades or inspects the workspace.
                     if chosen_aid is not None:
-                        aid_mod.unstage(ws)
+                        aid_mod.unstage(ws, chosen_aid)
 
                 snap = proxy.metrics.snapshot()
                 row.update(_metric_fields(snap))

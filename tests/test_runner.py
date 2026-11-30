@@ -2201,7 +2201,7 @@ def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
 def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(rig, monkeypatch):
     aid_path = rig.tmp_path / "aid-results.csv"
     monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
-    monkeypatch.setattr(aid_mod, "verify_runtime", lambda _aid: None)
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
     pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
     pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
     calls = []
@@ -2223,7 +2223,7 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
 
 
 def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
-    monkeypatch.setattr(aid_mod, "verify_runtime", lambda _aid: pytest.fail("runtime should not be checked"))
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: pytest.fail("runtime should not be checked"))
     rig.adapters["pi"] = aid_adapter(Path("unused"), [])
 
     assert run_aided(rig, "page-check") == 1

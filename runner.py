@@ -979,7 +979,7 @@ def run(
         if chosen_aid is not None and chosen_aid.name == "page-check":
             if pack != "playground-build-v4":
                 raise config.ConfigError("--aid page-check requires --pack playground-build-v4")
-            runtime_error = aid_mod.verify_runtime(chosen_aid)
+            runtime_error = aid_mod.verify_page_check_runtime()
             if runtime_error:
                 raise config.ConfigError(f"page-check runtime unavailable: {runtime_error}")
         pack_info = packs[pack]

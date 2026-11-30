@@ -3,43 +3,66 @@
 from __future__ import annotations
 
 import json
+import base64
+import os
+import stat
 import socketserver
 import sys
 import threading
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
 
 LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "::1"}
+PAGE_ASSETS = {"/index.html", "/styles.css", "/app.js"}
 
 
-class PageHandler(SimpleHTTPRequestHandler):
-    denied_names = {"harness_stdout.txt", "harness_stderr.txt"}
+def read_page_asset(path: str) -> bytes:
+    if path not in PAGE_ASSETS:
+        raise FileNotFoundError(path)
+    name = path[1:]
+    try:
+        descriptor = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as error:
+        raise FileNotFoundError(path) from error
+    with os.fdopen(descriptor, "rb") as asset:
+        if not stat.S_ISREG(os.fstat(asset.fileno()).st_mode):
+            raise FileNotFoundError(path)
+        return asset.read()
 
+
+class PageHandler(BaseHTTPRequestHandler):
     def log_message(self, _format, *_args):
         pass
 
-    def translate_path(self, path):
-        root = Path(self.directory).resolve()
-        parts = [part for part in unquote(urlsplit(path).path).split("/") if part]
-        if any(part.startswith(".") or part in self.denied_names for part in parts):
-            return str(root / "__page_check_denied__")
-        candidate = root.joinpath(*parts).resolve()
-        try:
-            candidate.relative_to(root)
-        except ValueError:
-            return str(root / "__page_check_denied__")
-        if not candidate.is_file():
-            return str(root / "__page_check_denied__")
-        return str(candidate)
+    def do_GET(self):
+        self.serve_asset(include_body=True)
 
-    def list_directory(self, _path):
-        self.send_error(404)
-        return None
+    def do_HEAD(self):
+        self.serve_asset(include_body=False)
+
+    def serve_asset(self, include_body: bool):
+        path = urlsplit(self.path).path
+        try:
+            contents = read_page_asset(path)
+        except OSError:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        content_type = {
+            "/index.html": "text/html; charset=utf-8",
+            "/styles.css": "text/css; charset=utf-8",
+            "/app.js": "text/javascript; charset=utf-8",
+        }[path]
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(contents)))
+        self.end_headers()
+        if include_body:
+            self.wfile.write(contents)
 
 
 class OutsideBlocker:
@@ -100,16 +123,16 @@ class OutsideBlocker:
 
 
 def inspect() -> dict:
-    page_path = (Path.cwd() / "index.html").resolve()
-    if not page_path.is_file():
-        raise FileNotFoundError(f"HTML page not found: {page_path}")
+    try:
+        read_page_asset("/index.html")
+    except FileNotFoundError as error:
+        raise FileNotFoundError("HTML page not found: index.html") from error
 
     errors: list[str] = []
     outside_requests: list[str] = []
     outside_blocker = OutsideBlocker()
     outside_blocker.start()
-    handler = partial(PageHandler, directory=str(page_path.parent))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
     server.daemon_threads = True
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
@@ -122,7 +145,11 @@ def inspect() -> dict:
             except Exception as error:
                 raise RuntimeError(f"Chromium launch failed: {error}") from error
             try:
-                context = browser.new_context(service_workers="block", proxy=outside_blocker.config)
+                context = browser.new_context(
+                    viewport={"width": 800, "height": 600},
+                    service_workers="block",
+                    proxy=outside_blocker.config,
+                )
 
                 def guard_request(route):
                     request_url = route.request.url
@@ -133,55 +160,75 @@ def inspect() -> dict:
                     else:
                         route.continue_()
 
-                def guard_websocket(websocket):
-                    websocket_url = websocket.url
-                    parsed = urlsplit(websocket_url)
-                    if parsed.hostname not in LOCAL_HOSTS:
-                        outside_requests.append(websocket_url)
-                    else:
-                        websocket.connect_to_server()
-
                 context.route("**/*", guard_request)
-                context.route_web_socket("**/*", guard_websocket)
                 page = context.new_page()
                 page.on("console", lambda message: errors.append(message.text)
                         if message.type == "error" else None)
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                url = f"http://127.0.0.1:{server.server_port}/{page_path.name}"
+                url = f"http://127.0.0.1:{server.server_port}/index.html"
                 page.goto(url, wait_until="load", timeout=15000)
                 page.wait_for_timeout(1000)
-                canvases = page.locator("canvas").evaluate_all(
+                canvas_meta = page.locator("canvas").evaluate_all(
                     "items => items.map(canvas => {"
                     "const width = canvas.width, height = canvas.height;"
-                    "if (!width || !height) return {width, height, drawn_pixels: 0, non_blank: false};"
-                    "try {"
                     "const context = canvas.getContext('2d');"
-                    "if (!context) return {width, height, drawn_pixels: 0, non_blank: false};"
-                    "const pixels = context.getImageData(0, 0, width, height).data;"
-                    "let drawn_pixels = 0;"
-                    "let first = null, variation = false;"
-                    "for (let i = 3; i < pixels.length; i += 4)"
-                    "if (pixels[i] !== 0) {"
-                    "drawn_pixels++;"
-                    "const color = [pixels[i-3], pixels[i-2], pixels[i-1], pixels[i]];"
-                    "if (first === null) first = color;"
-                    "else if (color.some((value, index) => value !== first[index])) variation = true;"
-                    "}"
-                    "let opacity = 1, element = canvas;"
-                    "while (element) { const current = getComputedStyle(element);"
-                    "if (current.display === 'none' || current.visibility === 'hidden' || current.visibility === 'collapse') opacity = 0;"
-                    "opacity *= Number(current.opacity); element = element.parentElement; }"
                     "const rect = canvas.getBoundingClientRect();"
-                    "const visible = opacity > 0 && rect.width > 0 && rect.height > 0 &&"
-                    "rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;"
-                    "return {width, height, drawn_pixels, non_blank: visible && variation};"
-                    "} catch (error) {"
-                    "return {width, height, drawn_pixels: 0, non_blank: false, read_error: String(error)};"
-                    "}"
+                    "return {width, height, two_d: Boolean(context), rect: {"
+                    "left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom}};"
                     "})"
                 )
+                before = base64.b64encode(
+                    page.screenshot(animations="disabled", caret="hide")
+                ).decode("ascii")
+                canvases = []
+                for index, meta in enumerate(canvas_meta):
+                    pixels = 0
+                    if meta["two_d"] and meta["width"] and meta["height"]:
+                        canvas = page.locator("canvas").nth(index)
+                        canvas.evaluate(
+                            "element => { const context = element.getContext('2d');"
+                            "element.__pageCheckSnapshot = context.getImageData(0, 0, element.width, element.height);"
+                            "context.clearRect(0, 0, element.width, element.height); }"
+                        )
+                        try:
+                            after = base64.b64encode(
+                                page.screenshot(animations="disabled", caret="hide")
+                            ).decode("ascii")
+                        finally:
+                            canvas.evaluate(
+                                "element => { const context = element.getContext('2d');"
+                                "context.putImageData(element.__pageCheckSnapshot, 0, 0);"
+                                "delete element.__pageCheckSnapshot; }"
+                            )
+                        pixels = page.evaluate(
+                            "async ([beforeData, afterData, rect]) => {"
+                            "const decode = data => new Promise((resolve, reject) => {"
+                            "const image = new Image(); image.onload = () => resolve(image);"
+                            "image.onerror = reject; image.src = 'data:image/png;base64,' + data; });"
+                            "const [before, after] = await Promise.all([decode(beforeData), decode(afterData)]);"
+                            "const sample = document.createElement('canvas');"
+                            "sample.width = before.width; sample.height = before.height;"
+                            "const context = sample.getContext('2d', {willReadFrequently: true});"
+                            "context.drawImage(before, 0, 0); const first = context.getImageData(0, 0, sample.width, sample.height).data;"
+                            "context.clearRect(0, 0, sample.width, sample.height); context.drawImage(after, 0, 0);"
+                            "const second = context.getImageData(0, 0, sample.width, sample.height).data;"
+                            "const left = Math.max(0, Math.floor(rect.left)), top = Math.max(0, Math.floor(rect.top));"
+                            "const right = Math.min(sample.width, Math.ceil(rect.right)), bottom = Math.min(sample.height, Math.ceil(rect.bottom));"
+                            "let changed = 0; for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {"
+                            "const i = (y * sample.width + x) * 4;"
+                            "if (first[i] !== second[i] || first[i+1] !== second[i+1] ||"
+                            "first[i+2] !== second[i+2] || first[i+3] !== second[i+3]) changed++; }"
+                            "return changed; }",
+                            [before, after, meta["rect"]],
+                        )
+                    canvases.append({
+                        "width": meta["width"],
+                        "height": meta["height"],
+                        "drawn_pixels": pixels,
+                        "non_blank": pixels > 0,
+                    })
                 return {
-                    "page": str(page_path),
+                    "page": "index.html",
                     "canvases": canvases,
                     "console_errors": errors,
                     "outside_requests": (

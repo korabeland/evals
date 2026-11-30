@@ -79,9 +79,7 @@ def resolve(name: str, aids_dir: Path = AIDS_DIR) -> Aid:
                support_files=support_files)
 
 
-def verify_runtime(aid: Aid) -> str | None:
-    if aid.name != "page-check":
-        return None
+def verify_page_check_runtime() -> str | None:
     try:
         check = subprocess.run(
             [

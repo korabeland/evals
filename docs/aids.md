@@ -23,7 +23,7 @@ An aid has one primary file kept in this repo under `aids/<name>/`. For each run
 To run two aided repetitions for each model across playground-build-v4:
 
 ```
-python3 cli.py run --model qwen3.8-27b-dflash2-64k --model qwen3.6-35b-a3b --harness pi --pack playground-build-v4 --reps 2 --aid page-check
+/opt/homebrew/Caskroom/miniforge/base/bin/python3 cli.py run --model qwen3.8-27b-dflash2-64k --model qwen3.6-35b-a3b --harness pi --pack playground-build-v4 --reps 2 --aid page-check
 ```
 
 Adding an aid: create `aids/<name>/` holding exactly one of `AGENTS.md` or `SKILL.md` (a skill's front matter `name:` should match the folder name). Named companion files must be listed explicitly in `aid.py`. Not covered: other harnesses (mini, OpenCode).

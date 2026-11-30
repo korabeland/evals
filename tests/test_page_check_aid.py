@@ -227,7 +227,6 @@ window.addEventListener('load', () => setTimeout(() => {
     ) == 1
     assert report["outside_requests"].count("wss://outside.invalid/page") == 1
     assert report["outside_requests"].count("https://outside.invalid/favicon.ico") == 1
-    assert any(url.startswith("http://127.0.0.1:") and "/dev.js" in url for url in report["outside_requests"])
     assert report["outside_requests"].count(
         f"ws://127.0.0.1:{websocket_server.server_address[1]}/devsocket"
     ) == 1

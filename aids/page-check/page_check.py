@@ -3,28 +3,36 @@
 from __future__ import annotations
 
 import json
-import base64
+import ipaddress
+import multiprocessing
 import os
-import stat
+import signal
+import socket
 import socketserver
+import stat
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
 
-LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "::1"}
-PAGE_ASSETS = {"/index.html", "/styles.css", "/app.js"}
+PAGE_ROUTES = {
+    "/index.html": "text/html; charset=utf-8",
+    "/styles.css": "text/css; charset=utf-8",
+    "/app.js": "text/javascript; charset=utf-8",
+}
+PAGE_CHECK_DEADLINE_SECONDS = 45
+CANVAS_SAMPLE_COUNT = 3
+CANVAS_SAMPLE_INTERVAL_MS = 137
 
 
 def read_page_asset(path: str) -> bytes:
-    if path not in PAGE_ASSETS:
+    if path not in PAGE_ROUTES:
         raise FileNotFoundError(path)
-    name = path[1:]
     try:
-        descriptor = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        descriptor = os.open(path[1:], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError as error:
         raise FileNotFoundError(path) from error
     with os.fdopen(descriptor, "rb") as asset:
@@ -33,43 +41,24 @@ def read_page_asset(path: str) -> bytes:
         return asset.read()
 
 
-class PageHandler(BaseHTTPRequestHandler):
-    def log_message(self, _format, *_args):
-        pass
-
-    def do_GET(self):
-        self.serve_asset(include_body=True)
-
-    def do_HEAD(self):
-        self.serve_asset(include_body=False)
-
-    def serve_asset(self, include_body: bool):
-        path = urlsplit(self.path).path
-        try:
-            contents = read_page_asset(path)
-        except OSError:
-            self.send_response(404)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        content_type = {
-            "/index.html": "text/html; charset=utf-8",
-            "/styles.css": "text/css; charset=utf-8",
-            "/app.js": "text/javascript; charset=utf-8",
-        }[path]
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(contents)))
-        self.end_headers()
-        if include_body:
-            self.wfile.write(contents)
-
-
 class OutsideBlocker:
     def __init__(self):
+        self.origin_socket = socket.socket()
+        self.origin_socket.bind(("127.0.0.1", 0))
+        self.page_port = self.origin_socket.getsockname()[1]
         owner = self
 
         class Handler(socketserver.StreamRequestHandler):
+            def respond(self, status: int, body: bytes = b"", content_type: str = "text/plain"):
+                reason = {200: "OK", 403: "Forbidden", 404: "Not Found"}[status]
+                self.wfile.write(
+                    f"HTTP/1.1 {status} {reason}\r\n".encode("ascii")
+                    + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                    + f"Content-Type: {content_type}\r\n".encode("ascii")
+                    + b"Connection: close\r\n\r\n"
+                    + body
+                )
+
             def handle(self):
                 try:
                     first = self.rfile.readline(8192).decode("latin1").strip()
@@ -82,20 +71,37 @@ class OutsideBlocker:
                         key, _, value = line.decode("latin1").partition(":")
                         headers[key.lower()] = value.strip()
                     if method.upper() == "CONNECT":
-                        host = urlsplit("//" + target).hostname or target.split(":", 1)[0]
-                        owner.remote_websockets.append(f"wss://{host}")
-                    else:
-                        parsed = urlsplit(target)
-                        is_websocket = parsed.scheme in {"ws", "wss"} or headers.get("upgrade", "").lower() == "websocket"
-                        if is_websocket:
-                            host = parsed.hostname or headers.get("host", "").split(":", 1)[0]
-                            path = parsed.path or "/"
-                            owner.remote_websockets.append(f"{parsed.scheme or 'ws'}://{host}{path}")
-                        else:
-                            owner.remote_requests.append(target)
-                    self.wfile.write(
-                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        tunnel = urlsplit("//" + target)
+                        host = tunnel.hostname or target.split(":", 1)[0]
+                        port = tunnel.port
+                        scheme = "wss" if port == 443 else "ws"
+                        default_port = 443 if scheme == "wss" else 80
+                        authority = host if port in (None, default_port) else f"{host}:{port}"
+                        owner.remote_websockets.append(f"{scheme}://{authority}")
+                        self.respond(403)
+                        return
+                    parsed = urlsplit(target)
+                    is_websocket = (
+                        parsed.scheme in {"ws", "wss"}
+                        or headers.get("upgrade", "").lower() == "websocket"
                     )
+                    if owner.is_page_origin(parsed):
+                        if method.upper() != "GET" or is_websocket:
+                            self.respond(404)
+                            return
+                        try:
+                            body = read_page_asset(parsed.path)
+                        except OSError:
+                            self.respond(404)
+                            return
+                        self.respond(200, body, PAGE_ROUTES[parsed.path])
+                        return
+                    if is_websocket:
+                        host = parsed.hostname or headers.get("host", "").split(":", 1)[0]
+                        owner.remote_websockets.append(f"{parsed.scheme or 'ws'}://{host}{parsed.path or '/'}")
+                    else:
+                        owner.remote_requests.append(target)
+                    self.respond(403)
                 except (OSError, ValueError):
                     pass
 
@@ -111,7 +117,20 @@ class OutsideBlocker:
     @property
     def config(self):
         port = self.server.server_address[1]
-        return {"server": f"http://127.0.0.1:{port}", "bypass": "127.0.0.1,localhost,::1"}
+        return {
+            "server": f"http://127.0.0.1:{port}",
+            "bypass": "<-loopback>",
+        }
+
+    def is_page_origin(self, parsed):
+        try:
+            return (
+                parsed.scheme.lower() == "http"
+                and parsed.hostname == "127.0.0.1"
+                and parsed.port == self.page_port
+            )
+        except ValueError:
+            return False
 
     def start(self):
         self.thread.start()
@@ -120,6 +139,7 @@ class OutsideBlocker:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
+        self.origin_socket.close()
 
 
 def inspect() -> dict:
@@ -132,101 +152,67 @@ def inspect() -> dict:
     outside_requests: list[str] = []
     outside_blocker = OutsideBlocker()
     outside_blocker.start()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
-    server.daemon_threads = True
-    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    server_thread.start()
     try:
         with sync_playwright() as playwright:
             try:
                 browser = playwright.chromium.launch(
-                    headless=True, args=["--disable-background-networking"]
+                    headless=True,
+                    args=["--disable-background-networking", "--proxy-bypass-list=<-loopback>"],
+                    proxy=outside_blocker.config,
                 )
             except Exception as error:
                 raise RuntimeError(f"Chromium launch failed: {error}") from error
             try:
+                context = None
                 context = browser.new_context(
                     viewport={"width": 800, "height": 600},
                     service_workers="block",
-                    proxy=outside_blocker.config,
                 )
+                page_origin = f"http://127.0.0.1:{outside_blocker.page_port}"
 
                 def guard_request(route):
                     request_url = route.request.url
                     parsed = urlsplit(request_url)
-                    if parsed.hostname not in LOCAL_HOSTS:
+                    if outside_blocker.is_page_origin(parsed):
+                        route.continue_()
+                    else:
                         outside_requests.append(request_url)
                         route.abort()
-                    else:
-                        route.continue_()
 
                 context.route("**/*", guard_request)
                 page = context.new_page()
                 page.on("console", lambda message: errors.append(message.text)
                         if message.type == "error" else None)
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                url = f"http://127.0.0.1:{server.server_port}/index.html"
-                page.goto(url, wait_until="load", timeout=15000)
+                def report_loopback_websocket(websocket):
+                    parsed = urlsplit(websocket.url)
+                    try:
+                        is_loopback = ipaddress.ip_address(parsed.hostname).is_loopback
+                    except (ValueError, TypeError):
+                        is_loopback = parsed.hostname == "localhost"
+                    if is_loopback:
+                        outside_requests.append(websocket.url)
+
+                page.on("websocket", report_loopback_websocket)
+                page.goto(f"{page_origin}/index.html", wait_until="load", timeout=15000)
                 page.wait_for_timeout(1000)
-                canvas_meta = page.locator("canvas").evaluate_all(
-                    "items => items.map(canvas => {"
+                canvases = page.locator("canvas").evaluate_all(
+                    "async items => Promise.all(items.map(async canvas => {"
                     "const width = canvas.width, height = canvas.height;"
                     "const context = canvas.getContext('2d');"
-                    "const rect = canvas.getBoundingClientRect();"
-                    "return {width, height, two_d: Boolean(context), rect: {"
-                    "left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom}};"
-                    "})"
+                    "if (!width || !height || !context) return {width, height, drawn_pixels: 0, non_blank: false, changed_between_samples: false};"
+                    "let previous = null, changed = false, drawn_pixels = 0;"
+                    f"for (let sample = 0; sample < {CANVAS_SAMPLE_COUNT}; sample++) {{"
+                    "const pixels = context.getImageData(0, 0, width, height).data;"
+                    "drawn_pixels = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) drawn_pixels++;"
+                    "if (previous) { for (let i = 0; i < pixels.length; i++)"
+                    "if (pixels[i] !== previous[i]) { changed = true; break; } }"
+                    "previous = new Uint8ClampedArray(pixels);"
+                    f"if (sample + 1 < {CANVAS_SAMPLE_COUNT}) await new Promise(resolve => setTimeout(resolve, {CANVAS_SAMPLE_INTERVAL_MS}));"
+                    "}"
+                    "return {width, height, drawn_pixels, non_blank: drawn_pixels > 0, changed_between_samples: changed};"
+                    "}))"
                 )
-                before = base64.b64encode(
-                    page.screenshot(animations="disabled", caret="hide")
-                ).decode("ascii")
-                canvases = []
-                for index, meta in enumerate(canvas_meta):
-                    pixels = 0
-                    if meta["two_d"] and meta["width"] and meta["height"]:
-                        canvas = page.locator("canvas").nth(index)
-                        canvas.evaluate(
-                            "element => { const context = element.getContext('2d');"
-                            "element.__pageCheckSnapshot = context.getImageData(0, 0, element.width, element.height);"
-                            "context.clearRect(0, 0, element.width, element.height); }"
-                        )
-                        try:
-                            after = base64.b64encode(
-                                page.screenshot(animations="disabled", caret="hide")
-                            ).decode("ascii")
-                        finally:
-                            canvas.evaluate(
-                                "element => { const context = element.getContext('2d');"
-                                "context.putImageData(element.__pageCheckSnapshot, 0, 0);"
-                                "delete element.__pageCheckSnapshot; }"
-                            )
-                        pixels = page.evaluate(
-                            "async ([beforeData, afterData, rect]) => {"
-                            "const decode = data => new Promise((resolve, reject) => {"
-                            "const image = new Image(); image.onload = () => resolve(image);"
-                            "image.onerror = reject; image.src = 'data:image/png;base64,' + data; });"
-                            "const [before, after] = await Promise.all([decode(beforeData), decode(afterData)]);"
-                            "const sample = document.createElement('canvas');"
-                            "sample.width = before.width; sample.height = before.height;"
-                            "const context = sample.getContext('2d', {willReadFrequently: true});"
-                            "context.drawImage(before, 0, 0); const first = context.getImageData(0, 0, sample.width, sample.height).data;"
-                            "context.clearRect(0, 0, sample.width, sample.height); context.drawImage(after, 0, 0);"
-                            "const second = context.getImageData(0, 0, sample.width, sample.height).data;"
-                            "const left = Math.max(0, Math.floor(rect.left)), top = Math.max(0, Math.floor(rect.top));"
-                            "const right = Math.min(sample.width, Math.ceil(rect.right)), bottom = Math.min(sample.height, Math.ceil(rect.bottom));"
-                            "let changed = 0; for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {"
-                            "const i = (y * sample.width + x) * 4;"
-                            "if (first[i] !== second[i] || first[i+1] !== second[i+1] ||"
-                            "first[i+2] !== second[i+2] || first[i+3] !== second[i+3]) changed++; }"
-                            "return changed; }",
-                            [before, after, meta["rect"]],
-                        )
-                    canvases.append({
-                        "width": meta["width"],
-                        "height": meta["height"],
-                        "drawn_pixels": pixels,
-                        "non_blank": pixels > 0,
-                    })
                 return {
                     "page": "index.html",
                     "canvases": canvases,
@@ -238,26 +224,65 @@ def inspect() -> dict:
                     ),
                 }
             finally:
-                context.close()
+                if context is not None:
+                    context.close()
                 browser.close()
     finally:
         outside_blocker.close()
-        server.shutdown()
-        server.server_close()
-        server_thread.join(timeout=2)
+
+
+def inspect_in_child(connection):
+    try:
+        os.setsid()
+        connection.send((True, inspect()))
+    except BaseException as error:
+        connection.send((False, str(error)))
+    finally:
+        connection.close()
+
+
+def run_with_deadline() -> tuple[bool, dict]:
+    process_context = multiprocessing.get_context("spawn")
+    receiver, sender = process_context.Pipe(duplex=False)
+    worker = process_context.Process(target=inspect_in_child, args=(sender,))
+    deadline = time.monotonic() + PAGE_CHECK_DEADLINE_SECONDS
+    worker.start()
+    sender.close()
+    if receiver.poll(max(0, deadline - time.monotonic())):
+        try:
+            succeeded, result = receiver.recv()
+        except EOFError:
+            succeeded, result = False, f"page-check stopped without a report (exit {worker.exitcode})"
+        worker.join(max(0, deadline - time.monotonic()))
+    else:
+        succeeded, result = False, None
+        if not worker.is_alive():
+            result = f"page-check stopped without a report (exit {worker.exitcode})"
+    if worker.is_alive():
+        try:
+            if os.getpgid(worker.pid) == worker.pid:
+                os.killpg(worker.pid, signal.SIGKILL)
+            else:
+                worker.kill()
+        except OSError:
+            worker.kill()
+        worker.join()
+        receiver.close()
+        return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
+    receiver.close()
+    worker.close()
+    if succeeded:
+        return True, result
+    return False, {"error": result}
 
 
 def main() -> int:
-    try:
-        if len(sys.argv) != 1:
-            raise ValueError("page-check reads index.html from the task folder")
-        report = inspect()
-    except Exception as error:
-        message = str(error)
-        print(json.dumps({"error": message}))
+    if len(sys.argv) != 1:
+        print(json.dumps({"error": "page-check reads index.html from the task folder"}))
         return 1
-    print(json.dumps(report, indent=2))
-    return 0
+    succeeded, result = run_with_deadline()
+    print(json.dumps(result, indent=2))
+    return 0 if succeeded else 1
 
 
 if __name__ == "__main__":

@@ -2126,11 +2126,11 @@ SEE_AID_SCRIPT = textwrap.dedent(
 )
 
 
-def run_aided(rig, aid, **kwargs):
+def run_aided(rig, aid, pack="toy-pack", **kwargs):
     return runner.run(
         models=["toy-model"],
         harnesses=["pi"],
-        pack="toy-pack",
+        pack=pack,
         models_toml=rig.models_toml,
         tasks_dir=rig.tasks_dir,
         aid=aid,
@@ -2201,11 +2201,14 @@ def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
 def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(rig, monkeypatch):
     aid_path = rig.tmp_path / "aid-results.csv"
     monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(aid_mod, "verify_runtime", lambda _aid: None)
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
     calls = []
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, calls)
 
-    assert run_aided(rig, "page-check", keep_passing_workspaces=True) == 0
+    assert run_aided(rig, "page-check", pack="playground-build-v4", keep_passing_workspaces=True) == 0
 
     row = resultslog.read(aid_path)[0]
     aid = aid_mod.resolve("page-check", rig.tmp_path / "aids")
@@ -2217,6 +2220,34 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
     assert calls[0][0] == "skill" and calls[0][1].name == "page-check"
     assert not (ws / "page_check.py").exists()
     assert not (ws / ".aid-skills").exists()
+
+
+def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
+    monkeypatch.setattr(aid_mod, "verify_runtime", lambda _aid: pytest.fail("runtime should not be checked"))
+    rig.adapters["pi"] = aid_adapter(Path("unused"), [])
+
+    assert run_aided(rig, "page-check") == 1
+    assert "requires --pack playground-build-v4" in capsys.readouterr().err
+    assert not (rig.tmp_path / "aid-results.csv").exists()
+
+
+def test_aid_stages_only_named_companions(rig, tmp_path):
+    aids_dir = make_aids(rig.tmp_path)
+    (aids_dir / "page-check" / "unrelated.txt").write_text("extra")
+    (aids_dir / "self-check" / ".DS_Store").write_text("incidental")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    aid = aid_mod.resolve("page-check", aids_dir)
+    staged = aid_mod.stage(aid, workspace)
+
+    assert staged.name == "page-check"
+    assert aid.support_files == (aids_dir / "page-check" / "page_check.py",)
+    assert (workspace / "page_check.py").read_text() == "print('checked')\n"
+    assert not (workspace / "unrelated.txt").exists()
+    assert not (workspace / ".DS_Store").exists()
+    aid_mod.unstage(workspace, aid)
+    assert not (workspace / "page_check.py").exists()
 
 
 def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):

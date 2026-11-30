@@ -13,6 +13,7 @@ Aids are written from task prompts and general practice only.
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,8 @@ SKILL_FILE = "SKILL.md"
 # Staging locations inside a workspace; both are removed by `unstage`.
 STAGED_CONTEXT = CONTEXT_FILE
 STAGED_SKILL_DIR = ".aid-skills"
+SUPPORT_FILES = {"page-check": ("page_check.py",)}
+PAGE_CHECK_PYTHON = "/opt/homebrew/Caskroom/miniforge/base/bin/python3"
 
 
 class AidError(ValueError):
@@ -64,16 +67,40 @@ def resolve(name: str, aids_dir: Path = AIDS_DIR) -> Aid:
     if context.is_file() and skill.is_file():
         raise AidError(f"aid {name!r} must hold exactly one of {CONTEXT_FILE} or {SKILL_FILE}")
     source, kind = (context, "context") if context.is_file() else (skill, "skill")
-    support_files = tuple(sorted(
-        (path for path in folder.iterdir() if path.is_file() and path != source),
-        key=lambda path: path.name,
-    ))
+    support_files = tuple(folder / name for name in SUPPORT_FILES.get(name, ()))
+    missing_support = [path.name for path in support_files if not path.is_file()]
+    if missing_support:
+        raise AidError(f"aid {name!r} is missing companion file(s): {', '.join(missing_support)}")
     digest_hash = hashlib.sha256(source.read_bytes())
     for path in support_files:
         digest_hash.update(b"\0" + path.name.encode("utf-8") + b"\0")
         digest_hash.update(path.read_bytes())
     return Aid(name=name, source=source, kind=kind, digest=digest_hash.hexdigest()[:12],
                support_files=support_files)
+
+
+def verify_runtime(aid: Aid) -> str | None:
+    if aid.name != "page-check":
+        return None
+    try:
+        check = subprocess.run(
+            [
+                PAGE_CHECK_PYTHON,
+                "-c",
+                "from playwright.sync_api import sync_playwright; "
+                "p = sync_playwright().start(); b = p.chromium.launch(headless=True); "
+                "b.close(); p.stop()",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"{PAGE_CHECK_PYTHON} failed its Chromium check: {error}"
+    if check.returncode == 0:
+        return None
+    detail = check.stderr.strip() or check.stdout.strip() or f"exit status {check.returncode}"
+    return f"{PAGE_CHECK_PYTHON} could not launch Chromium: {detail}"
 
 
 def stage(aid: Aid, ws: Path) -> Path:

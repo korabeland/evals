@@ -976,6 +976,12 @@ def run(
             raise config.ConfigError(
                 f"unknown pack {pack!r}; valid packs: {', '.join(sorted(packs)) or '(none found)'}"
             )
+        if chosen_aid is not None and chosen_aid.name == "page-check":
+            if pack != "playground-build-v4":
+                raise config.ConfigError("--aid page-check requires --pack playground-build-v4")
+            runtime_error = aid_mod.verify_runtime(chosen_aid)
+            if runtime_error:
+                raise config.ConfigError(f"page-check runtime unavailable: {runtime_error}")
         pack_info = packs[pack]
         tasks = _load_pack_tasks(pack_info, task)
         if long_time_pass:

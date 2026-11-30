@@ -1,8 +1,8 @@
 """Offline behavior checks for the page-check aid's browser command."""
 
-import json
 import base64
 import hashlib
+import json
 import socketserver
 import subprocess
 import sys
@@ -53,7 +53,6 @@ fetch('https://outside.invalid/pixel').catch(() => {});
             "width": 16,
             "height": 12,
             "drawn_pixels": 20,
-            "non_blank": True,
             "changed_between_samples": False,
         }
     ]
@@ -78,7 +77,6 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
             "width": 8,
             "height": 6,
             "drawn_pixels": 0,
-            "non_blank": False,
             "changed_between_samples": False,
         }
     ]
@@ -96,7 +94,7 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
     assert "HTML page not found" in json.loads(missing.stdout)["error"]
 
 
-def test_page_check_uses_visible_variation_and_blocks_private_files_and_websockets(tmp_path):
+def test_page_check_reports_canvas_samples_and_blocks_private_files_and_websockets(tmp_path):
     class WebSocketProbe(socketserver.StreamRequestHandler):
         def handle(self):
             headers = {}
@@ -140,6 +138,7 @@ def test_page_check_uses_visible_variation_and_blocks_private_files_and_websocke
 <canvas id="occluded" width="4" height="4" style="position:absolute;left:20px;top:20px;z-index:1"></canvas>
 <canvas id="css-only" width="4" height="4" style="background:linear-gradient(red, blue)"></canvas>
 <canvas id="animated" width="4" height="4"></canvas>
+<canvas id="resized" width="4" height="4"></canvas>
 <div style="position:absolute;left:20px;top:20px;width:4px;height:4px;background:blue;z-index:2"></div>
 <script>
 const uniform = document.querySelector('#uniform').getContext('2d');
@@ -149,7 +148,18 @@ hidden.fillStyle = 'red'; hidden.fillRect(0, 0, 4, 4);
 const occluded = document.querySelector('#occluded').getContext('2d');
 occluded.fillStyle = 'red'; occluded.fillRect(0, 0, 4, 4);
 const animated = document.querySelector('#animated').getContext('2d');
-setTimeout(() => animated.fillRect(0, 0, 1, 1), 1100);
+let animationFrame = 0;
+function animateCanvas() {
+  animated.fillStyle = `rgb(${animationFrame++ % 255}, 0, 0)`;
+  animated.fillRect(0, 0, 4, 4);
+  requestAnimationFrame(animateCanvas);
+}
+animateCanvas();
+window.addEventListener('load', () => setTimeout(() => {
+  const resized = document.querySelector('#resized');
+  resized.width = 8; resized.height = 8;
+  resized.getContext('2d').fillRect(7, 7, 1, 1);
+}, 1050));
 fetch('/harness_stdout.txt').then(r => console.error('TRANSCRIPT:' + r.status));
 fetch('/harness_stderr.txt').then(r => console.error('STDERR:' + r.status));
 fetch('/HARNESS_STDOUT.TXT').then(r => console.error('CASE:' + r.status));
@@ -190,10 +200,14 @@ worker.onmessage = event => console.error('WORKER:' + event.data);
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     assert [canvas["drawn_pixels"] for canvas in report["canvases"][:4]] == [4, 16, 16, 0]
-    assert [canvas["non_blank"] for canvas in report["canvases"][:4]] == [True, True, True, False]
-    assert report["canvases"][4]["drawn_pixels"] in {0, 1}
-    assert report["canvases"][4]["non_blank"] == (report["canvases"][4]["drawn_pixels"] > 0)
+    assert report["canvases"][4]["drawn_pixels"] == 16
     assert report["canvases"][4]["changed_between_samples"] is True
+    assert report["canvases"][5] == {
+        "width": 8,
+        "height": 8,
+        "drawn_pixels": 1,
+        "changed_between_samples": True,
+    }
     assert "TRANSCRIPT:404" in report["console_errors"]
     assert "STDERR:404" in report["console_errors"]
     assert "CASE:404" in report["console_errors"]
@@ -209,7 +223,10 @@ worker.onmessage = event => console.error('WORKER:' + event.data);
     assert "LOCAL_WS_OPEN" not in report["console_errors"]
     assert "LOCAL_WS_BLOCKED" in report["console_errors"]
     assert "worker-socket-open" not in report["console_errors"]
-    assert report["outside_requests"].count("wss://outside.invalid") == 2
+    assert report["outside_requests"].count("outside.invalid:443") == 2
     assert any(url.startswith("http://127.0.0.1:") and "/dev.js" in url for url in report["outside_requests"])
-    assert any(url.startswith("ws://127.0.0.1:") for url in report["outside_requests"])
+    assert any(
+        f"127.0.0.1:{websocket_server.server_address[1]}" in url
+        for url in report["outside_requests"]
+    )
     assert not any("service-worker" in url for url in report["outside_requests"])

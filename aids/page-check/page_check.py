@@ -84,7 +84,7 @@ class OutsideBlocker:
         port = self.server.server_address[1]
         return {
             "server": f"http://127.0.0.1:{port}",
-            "bypass": f"<-loopback>,127.0.0.1:{self.page_port}",
+            "bypass": f"<-loopback>,http://127.0.0.1:{self.page_port}",
         }
 
     def start(self):

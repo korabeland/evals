@@ -2204,6 +2204,23 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
     monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
     pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
     pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
+    (rig.tasks_dir / "toy_pack" / "toy_task" / "grade.py").write_text(
+        textwrap.dedent(
+            """\
+            import json, sys
+            from pathlib import Path
+
+            ws = Path(sys.argv[1])
+            staged = (ws / "page_check.py").exists() or (ws / ".aid-skills" / "page-check" / "SKILL.md").exists()
+            if staged:
+                print(json.dumps({"status": "fail", "failure_reason": "aid_files_present"}))
+            elif (ws / "output.txt").read_text().strip() == "READY":
+                print(json.dumps({"status": "pass", "failure_reason": ""}))
+            else:
+                print(json.dumps({"status": "fail", "failure_reason": "wrong_answer"}))
+            """
+        )
+    )
     calls = []
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, calls)
@@ -2211,6 +2228,7 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
     assert run_aided(rig, "page-check", pack="playground-build-v4", keep_passing_workspaces=True) == 0
 
     row = resultslog.read(aid_path)[0]
+    assert row["status"] == "pass"
     aid = aid_mod.resolve("page-check", rig.tmp_path / "aids")
     assert row["condition"].endswith(f";aid=page-check;aid-digest={aid.digest}")
     ws = rig.created[0]
@@ -2223,6 +2241,7 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
 
 
 def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: pytest.fail("runtime should not be checked"))
     rig.adapters["pi"] = aid_adapter(Path("unused"), [])
 
@@ -2262,7 +2281,8 @@ def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
-def test_unknown_aid_is_refused_before_any_row(rig, capsys):
+def test_unknown_aid_is_refused_before_any_row(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 

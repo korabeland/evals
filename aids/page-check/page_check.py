@@ -115,7 +115,6 @@ def inspect() -> dict:
             try:
                 browser = playwright.chromium.launch(
                     headless=True,
-                    args=["--disable-background-networking"],
                     proxy=outside_blocker.config,
                 )
             except Exception as error:
@@ -127,16 +126,6 @@ def inspect() -> dict:
                     service_workers="block",
                 )
                 page_origin = f"http://127.0.0.1:{page_server.server_port}"
-
-                def guard_request(route):
-                    request_url = route.request.url
-                    parsed = urlsplit(request_url)
-                    if is_page_origin(parsed, page_server.server_port):
-                        route.continue_()
-                    else:
-                        route.abort()
-
-                context.route("**/*", guard_request)
 
                 page = context.new_page()
                 page_session = context.new_cdp_session(page)

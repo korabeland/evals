@@ -24,8 +24,6 @@ PAGE_ROUTES = {
     "/app.js": "text/javascript; charset=utf-8",
 }
 PAGE_CHECK_DEADLINE_SECONDS = 45
-CANVAS_SAMPLE_COUNT = 3
-CANVAS_SAMPLE_INTERVAL_MS = 137
 
 
 def read_page_asset(path: str) -> bytes:
@@ -39,65 +37,6 @@ def read_page_asset(path: str) -> bytes:
         if not stat.S_ISREG(os.fstat(asset.fileno()).st_mode):
             raise FileNotFoundError(path)
         return asset.read()
-
-
-class OutsideBlocker:
-    def __init__(self, page_port):
-        self.page_port = page_port
-        owner = self
-
-        class Handler(socketserver.StreamRequestHandler):
-            def handle(self):
-                try:
-                    first = self.rfile.readline(8192).decode("latin1").strip()
-                    method, target, *_ = first.split(" ", 2)
-                    headers = {}
-                    while True:
-                        line = self.rfile.readline(8192)
-                        if not line or line in (b"\r\n", b"\n"):
-                            break
-                        key, _, value = line.decode("latin1").partition(":")
-                        headers[key.lower()] = value.strip()
-                    if method.upper() == "CONNECT":
-                        owner.outside_requests.append(target)
-                        self.wfile.write(
-                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        )
-                        return
-                    if (
-                        urlsplit(target).scheme in {"ws", "wss"}
-                        or headers.get("upgrade", "").lower() == "websocket"
-                    ):
-                        owner.outside_requests.append(target)
-                except (OSError, ValueError):
-                    pass
-                self.wfile.write(
-                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                )
-
-        class Server(socketserver.ThreadingTCPServer):
-            allow_reuse_address = True
-            daemon_threads = True
-
-        self.server = Server(("127.0.0.1", 0), Handler)
-        self.outside_requests = []
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-
-    @property
-    def config(self):
-        port = self.server.server_address[1]
-        return {
-            "server": f"http://127.0.0.1:{port}",
-            "bypass": f"<-loopback>,127.0.0.1:{self.page_port}",
-        }
-
-    def start(self):
-        self.thread.start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=2)
 
 
 class PageHandler(BaseHTTPRequestHandler):
@@ -121,6 +60,40 @@ class PageHandler(BaseHTTPRequestHandler):
         self.send_response(404)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+
+class OutsideBlocker:
+    def __init__(self, page_port):
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.rfile.readline(8192)
+                self.wfile.write(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.page_port = page_port
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def config(self):
+        port = self.server.server_address[1]
+        return {
+            "server": f"http://127.0.0.1:{port}",
+            "bypass": f"<-loopback>,127.0.0.1:{self.page_port}",
+        }
+
+    def start(self):
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
 
 
 def inspect() -> dict:
@@ -163,45 +136,91 @@ def inspect() -> dict:
                     else:
                         route.abort()
 
-                context.on(
-                    "request",
-                    lambda request: outside_requests.append(request.url)
-                    if not is_page_origin(urlsplit(request.url), page_server.server_port)
-                    else None,
-                )
                 context.route("**/*", guard_request)
+
                 page = context.new_page()
+                page_session = context.new_cdp_session(page)
+                page_session.send("Network.enable")
+
+                def report_url(url):
+                    parsed = urlsplit(url)
+                    if parsed.scheme.lower() not in {"http", "https", "ws", "wss"}:
+                        return
+                    if is_page_origin(parsed, page_server.server_port):
+                        return
+                    if is_page_websocket(parsed, page_server.server_port):
+                        return
+                    outside_requests.append(url)
+
+                page_session.on(
+                    "Network.requestWillBeSent",
+                    lambda event: report_url(event["request"]["url"]),
+                )
+                page_session.on(
+                    "Network.webSocketCreated",
+                    lambda event: report_url(event["url"]),
+                )
+
+                def report_worker_event(event):
+                    try:
+                        message = json.loads(event["message"])
+                    except (KeyError, json.JSONDecodeError):
+                        return
+                    method = message.get("method")
+                    params = message.get("params", {})
+                    if method == "Network.requestWillBeSent":
+                        report_url(params.get("request", {}).get("url", ""))
+                    elif method == "Network.webSocketCreated":
+                        report_url(params.get("url", ""))
+
+                page_session.on("Target.receivedMessageFromTarget", report_worker_event)
+
+                def attach_worker(event):
+                    target = event.get("targetInfo", {})
+                    if target.get("type") not in {"worker", "shared_worker", "service_worker"}:
+                        return
+                    session_id = event["sessionId"]
+                    for command_id, method in enumerate(
+                        ("Network.enable", "Runtime.runIfWaitingForDebugger"), start=1
+                    ):
+                        page_session.send(
+                            "Target.sendMessageToTarget",
+                            {
+                                "sessionId": session_id,
+                                "message": json.dumps({"id": command_id, "method": method}),
+                            },
+                        )
+
+                page_session.on("Target.attachedToTarget", attach_worker)
+                page_session.send(
+                    "Target.setAutoAttach",
+                    {
+                        "autoAttach": True,
+                        "waitForDebuggerOnStart": True,
+                        "flatten": False,
+                    },
+                )
+                page_session.send("Target.setDiscoverTargets", {"discover": True})
                 page.on("console", lambda message: errors.append(message.text)
                         if message.type == "error" else None)
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(f"{page_origin}/index.html", wait_until="load", timeout=15000)
                 page.wait_for_timeout(1000)
                 canvases = page.locator("canvas").evaluate_all(
-                    "async items => Promise.all(items.map(async canvas => {"
+                    "items => items.map(canvas => {"
                     "const context = canvas.getContext('2d');"
-                    "let width = canvas.width, height = canvas.height;"
-                    "if (!context) return {width, height, drawn_pixels: 0, changed_between_samples: false};"
-                    "let previous = null, changed = false, drawn_pixels = 0;"
-                    "let previousWidth = null, previousHeight = null;"
-                    f"for (let sample = 0; sample < {CANVAS_SAMPLE_COUNT}; sample++) {{"
-                    "width = canvas.width; height = canvas.height;"
-                    "const pixels = width && height ? context.getImageData(0, 0, width, height).data : new Uint8ClampedArray();"
-                    "drawn_pixels = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) drawn_pixels++;"
-                    "if (previous && (width !== previousWidth || height !== previousHeight)) changed = true;"
-                    "if (previous) { for (let i = 0; i < Math.min(pixels.length, previous.length); i++)"
-                    "if (pixels[i] !== previous[i]) { changed = true; break; } }"
-                    "previous = new Uint8ClampedArray(pixels);"
-                    "previousWidth = width; previousHeight = height;"
-                    f"if (sample + 1 < {CANVAS_SAMPLE_COUNT}) await new Promise(resolve => setTimeout(resolve, {CANVAS_SAMPLE_INTERVAL_MS}));"
-                    "}"
-                    "return {width, height, drawn_pixels, changed_between_samples: changed};"
-                    "}))"
+                    "const width = canvas.width, height = canvas.height;"
+                    "if (!context || !width || !height) return {width, height, drawn_pixels: 0};"
+                    "const pixels = context.getImageData(0, 0, width, height).data;"
+                    "let drawn_pixels = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) drawn_pixels++;"
+                    "return {width, height, drawn_pixels};"
+                    "})"
                 )
                 return {
                     "page": "index.html",
                     "canvases": canvases,
                     "console_errors": errors,
-                    "outside_requests": outside_requests + outside_blocker.outside_requests,
+                    "outside_requests": outside_requests,
                 }
             finally:
                 if context is not None:
@@ -225,6 +244,17 @@ def is_page_origin(parsed, page_port):
         return False
 
 
+def is_page_websocket(parsed, page_port):
+    try:
+        return (
+            parsed.scheme.lower() in {"ws", "wss"}
+            and parsed.hostname == "127.0.0.1"
+            and parsed.port == page_port
+        )
+    except ValueError:
+        return False
+
+
 def inspect_in_child(connection):
     try:
         connection.send((True, inspect()))
@@ -236,49 +266,58 @@ def inspect_in_child(connection):
 
 def process_descendants(root_pid):
     result = subprocess.run(
-        ["ps", "-axo", "pid=,ppid="],
+        ["ps", "-axo", "pid=,ppid=,pgid=,command="],
         capture_output=True,
         text=True,
         check=True,
+        timeout=1,
     )
-    children = {}
+    processes = []
     for line in result.stdout.splitlines():
-        pid, parent = map(int, line.split())
-        children.setdefault(parent, []).append(pid)
+        fields = line.strip().split(None, 3)
+        if len(fields) == 4:
+            pid, parent, group = map(int, fields[:3])
+            processes.append({"pid": pid, "parent": parent, "group": group})
+    children = {}
+    for process in processes:
+        children.setdefault(process["parent"], []).append(process)
     descendants = []
     pending = [root_pid]
     while pending:
         parent = pending.pop()
-        descendants.extend(children.get(parent, []))
-        pending.extend(children.get(parent, []))
+        for child in children.get(parent, []):
+            descendants.append(child)
+            pending.append(child["pid"])
     return descendants
 
 
-def terminate_process_tree(worker):
+def terminate_process_groups(worker):
     descendants = process_descendants(worker.pid)
-    process_ids = descendants + [worker.pid]
-    for process_id in reversed(process_ids):
+    group_ids = {
+        process["group"] for process in descendants if process["group"] != os.getpgrp()
+    }
+    for group_id in group_ids:
         try:
-            os.kill(process_id, signal.SIGKILL)
-        except ProcessLookupError:
+            os.killpg(group_id, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
             pass
-    worker.join()
-    while process_ids:
-        result = subprocess.run(
-            ["ps", "-o", "pid=,stat=", "-p", ",".join(map(str, process_ids))],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        alive = []
-        for line in result.stdout.splitlines():
-            pid, state = line.split(maxsplit=1)
-            if not state.startswith("Z"):
-                alive.append(int(pid))
-        if not alive:
-            break
-        process_ids = alive
-        time.sleep(0.02)
+    try:
+        os.kill(worker.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    worker.join(timeout=0.25)
+    deadline = time.monotonic() + 2
+    while group_ids and time.monotonic() < deadline:
+        remaining = set()
+        for group_id in group_ids:
+            try:
+                os.killpg(group_id, 0)
+                remaining.add(group_id)
+            except ProcessLookupError:
+                pass
+        group_ids = remaining
+        if group_ids:
+            time.sleep(0.05)
 
 
 def run_with_deadline() -> tuple[bool, dict]:
@@ -294,7 +333,7 @@ def run_with_deadline() -> tuple[bool, dict]:
     def receive_result():
         try:
             result_holder["message"] = receiver.recv()
-        except EOFError:
+        except (EOFError, OSError):
             result_holder["message"] = (
                 False,
                 f"page-check stopped without a report (exit {worker.exitcode})",
@@ -309,15 +348,18 @@ def run_with_deadline() -> tuple[bool, dict]:
         worker.join(max(0, deadline - time.monotonic()))
     else:
         if worker.is_alive():
-            terminate_process_tree(worker)
-            receiver_thread.join()
+            terminate_process_groups(worker)
+            receiver_thread.join(timeout=0.25)
             receiver.close()
             return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
-        receiver_thread.join()
+        receiver_thread.join(timeout=0.25)
+        if not received.is_set():
+            receiver.close()
+            return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
         succeeded, result = result_holder["message"]
     if worker.is_alive():
-        terminate_process_tree(worker)
-        receiver_thread.join()
+        terminate_process_groups(worker)
+        receiver_thread.join(timeout=0.25)
         receiver.close()
         return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
     receiver_thread.join()

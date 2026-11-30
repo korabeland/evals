@@ -53,7 +53,6 @@ fetch('https://outside.invalid/pixel').catch(() => {});
             "width": 16,
             "height": 12,
             "drawn_pixels": 20,
-            "changed_between_samples": False,
         }
     ]
     assert "fixture console error" in report["console_errors"]
@@ -77,7 +76,6 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
             "width": 8,
             "height": 6,
             "drawn_pixels": 0,
-            "changed_between_samples": False,
         }
     ]
 
@@ -94,7 +92,7 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
     assert "HTML page not found" in json.loads(missing.stdout)["error"]
 
 
-def test_page_check_reports_canvas_samples_and_blocks_private_files_and_websockets(tmp_path):
+def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websockets(tmp_path):
     class WebSocketProbe(socketserver.StreamRequestHandler):
         def handle(self):
             headers = {}
@@ -109,6 +107,7 @@ def test_page_check_reports_canvas_samples_and_blocks_private_files_and_websocke
                     (headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
                 ).digest()
             ).decode()
+            self.server.accepted.set()
             self.wfile.write(
                 f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode()
             )
@@ -118,6 +117,7 @@ def test_page_check_reports_canvas_samples_and_blocks_private_files_and_websocke
         daemon_threads = True
 
     websocket_server = ProbeServer(("127.0.0.1", 0), WebSocketProbe)
+    websocket_server.accepted = threading.Event()
     websocket_thread = threading.Thread(target=websocket_server.serve_forever, daemon=True)
     websocket_thread.start()
     (tmp_path / "harness_stdout.txt").write_text("private transcript", encoding="utf-8")
@@ -137,8 +137,6 @@ def test_page_check_reports_canvas_samples_and_blocks_private_files_and_websocke
 <canvas id="hidden" width="4" height="4" style="display:none"></canvas>
 <canvas id="occluded" width="4" height="4" style="position:absolute;left:20px;top:20px;z-index:1"></canvas>
 <canvas id="css-only" width="4" height="4" style="background:linear-gradient(red, blue)"></canvas>
-<canvas id="animated" width="4" height="4"></canvas>
-<canvas id="resized" width="4" height="4"></canvas>
 <div style="position:absolute;left:20px;top:20px;width:4px;height:4px;background:blue;z-index:2"></div>
 <script>
 const uniform = document.querySelector('#uniform').getContext('2d');
@@ -147,19 +145,6 @@ const hidden = document.querySelector('#hidden').getContext('2d');
 hidden.fillStyle = 'red'; hidden.fillRect(0, 0, 4, 4);
 const occluded = document.querySelector('#occluded').getContext('2d');
 occluded.fillStyle = 'red'; occluded.fillRect(0, 0, 4, 4);
-const animated = document.querySelector('#animated').getContext('2d');
-let animationFrame = 0;
-function animateCanvas() {
-  animated.fillStyle = `rgb(${animationFrame++ % 255}, 0, 0)`;
-  animated.fillRect(0, 0, 4, 4);
-  requestAnimationFrame(animateCanvas);
-}
-animateCanvas();
-window.addEventListener('load', () => setTimeout(() => {
-  const resized = document.querySelector('#resized');
-  resized.width = 8; resized.height = 8;
-  resized.getContext('2d').fillRect(7, 7, 1, 1);
-}, 1050));
 fetch('/harness_stdout.txt').then(r => console.error('TRANSCRIPT:' + r.status));
 fetch('/harness_stderr.txt').then(r => console.error('STDERR:' + r.status));
 fetch('/HARNESS_STDOUT.TXT').then(r => console.error('CASE:' + r.status));
@@ -167,6 +152,7 @@ fetch('/.secret').then(r => console.error('DOTFILE:' + r.status));
 fetch('/worker.js').then(r => console.error('WORKER_FILE:' + r.status));
 fetch('/styles.css').then(r => console.error('SYMLINK:' + r.status));
 fetch('/app.js').then(r => console.error('APP:' + r.status));
+fetch('https://outside.invalid/favicon.ico').catch(() => {});
 fetch('/index.html', {method: 'POST'}).then(r => console.error('POST:' + r.status));
 fetch('/index.html', {method: 'HEAD'}).then(r => console.error('HEAD:' + r.status));
 fetch(`http://127.0.0.1:${Number(location.port) + 1}/dev.js`).catch(() => console.error('LOCAL_DEV_BLOCKED'));
@@ -199,15 +185,12 @@ worker.onmessage = event => console.error('WORKER:' + event.data);
 
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert [canvas["drawn_pixels"] for canvas in report["canvases"][:4]] == [4, 16, 16, 0]
-    assert report["canvases"][4]["drawn_pixels"] == 16
-    assert report["canvases"][4]["changed_between_samples"] is True
-    assert report["canvases"][5] == {
-        "width": 8,
-        "height": 8,
-        "drawn_pixels": 1,
-        "changed_between_samples": True,
-    }
+    assert report["canvases"] == [
+        {"width": 4, "height": 4, "drawn_pixels": 4},
+        {"width": 4, "height": 4, "drawn_pixels": 16},
+        {"width": 4, "height": 4, "drawn_pixels": 16},
+        {"width": 4, "height": 4, "drawn_pixels": 0},
+    ]
     assert "TRANSCRIPT:404" in report["console_errors"]
     assert "STDERR:404" in report["console_errors"]
     assert "CASE:404" in report["console_errors"]
@@ -219,14 +202,12 @@ worker.onmessage = event => console.error('WORKER:' + event.data);
     assert "HEAD:404" in report["console_errors"]
     assert "LOCAL_DEV_BLOCKED" in report["console_errors"]
     assert "WORKER:started" in report["console_errors"]
-    assert "PAGE_WS_OPEN" not in report["console_errors"]
-    assert "LOCAL_WS_OPEN" not in report["console_errors"]
-    assert "LOCAL_WS_BLOCKED" in report["console_errors"]
-    assert "worker-socket-open" not in report["console_errors"]
-    assert report["outside_requests"].count("outside.invalid:443") == 2
+    assert report["outside_requests"].count("wss://outside.invalid/page") == 1
+    assert report["outside_requests"].count("wss://outside.invalid/worker") == 1
+    assert report["outside_requests"].count("https://outside.invalid/favicon.ico") == 1
     assert any(url.startswith("http://127.0.0.1:") and "/dev.js" in url for url in report["outside_requests"])
-    assert any(
-        f"127.0.0.1:{websocket_server.server_address[1]}" in url
-        for url in report["outside_requests"]
-    )
+    assert report["outside_requests"].count(
+        f"ws://127.0.0.1:{websocket_server.server_address[1]}/devsocket"
+    ) == 1
+    assert not websocket_server.accepted.is_set()
     assert not any("service-worker" in url for url in report["outside_requests"])

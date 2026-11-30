@@ -30,7 +30,7 @@ def read_page_asset(path: str) -> bytes:
     if path not in PAGE_ROUTES:
         raise FileNotFoundError(path)
     try:
-        descriptor = os.open(path[1:], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        descriptor = os.open(path[1:], os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as error:
         raise FileNotFoundError(path) from error
     with os.fdopen(descriptor, "rb") as asset:
@@ -148,8 +148,6 @@ def inspect() -> dict:
                         return
                     if is_page_origin(parsed, page_server.server_port):
                         return
-                    if is_page_websocket(parsed, page_server.server_port):
-                        return
                     outside_requests.append(url)
 
                 page_session.on(
@@ -197,17 +195,6 @@ def is_page_origin(parsed, page_port):
     try:
         return (
             parsed.scheme.lower() == "http"
-            and parsed.hostname == "127.0.0.1"
-            and parsed.port == page_port
-        )
-    except ValueError:
-        return False
-
-
-def is_page_websocket(parsed, page_port):
-    try:
-        return (
-            parsed.scheme.lower() in {"ws", "wss"}
             and parsed.hostname == "127.0.0.1"
             and parsed.port == page_port
         )
@@ -289,6 +276,12 @@ def terminate_process_groups(worker):
             time.sleep(0.05)
 
 
+def exit_timeout():
+    report = {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
+    print(json.dumps(report, indent=2), flush=True)
+    os._exit(1)
+
+
 def run_with_deadline() -> tuple[bool, dict]:
     process_context = multiprocessing.get_context("spawn")
     receiver, sender = process_context.Pipe(duplex=False)
@@ -321,22 +314,17 @@ def run_with_deadline() -> tuple[bool, dict]:
                 terminate_process_groups(worker)
             except Exception:
                 pass
-            receiver_thread.join(timeout=0.25)
-            receiver.close()
-            return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
+            exit_timeout()
         receiver_thread.join(timeout=0.25)
         if not received.is_set():
-            receiver.close()
-            return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
+            exit_timeout()
         succeeded, result = result_holder["message"]
     if worker.is_alive():
         try:
             terminate_process_groups(worker)
         except Exception:
             pass
-        receiver_thread.join(timeout=0.25)
-        receiver.close()
-        return False, {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
+        exit_timeout()
     receiver_thread.join()
     receiver.close()
     worker.close()

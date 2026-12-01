@@ -2280,14 +2280,31 @@ def test_aid_stages_only_named_companions(rig, tmp_path):
     workspace.mkdir()
 
     aid = aid_mod.resolve("page-check", aids_dir)
+    (aids_dir / "page-check" / "SKILL.md").write_text("changed skill\n")
+    (aids_dir / "page-check" / "page_check.py").write_text("changed companion\n")
     staged = aid_mod.stage(aid, workspace)
 
     assert staged.name == "page-check"
     assert aid.support_files == (aids_dir / "page-check" / "page_check.py",)
+    assert (staged / "SKILL.md").read_text().startswith("---\nname: page-check")
     assert (workspace / "page_check.py").read_text() == "print('checked')\n"
     assert not (workspace / "unrelated.txt").exists()
     aid_mod.unstage(workspace, aid)
     assert not (workspace / "page_check.py").exists()
+
+
+def test_context_aid_stages_resolved_bytes(rig, tmp_path):
+    aids_dir = make_aids(rig.tmp_path)
+    aid = aid_mod.resolve("self-check", aids_dir)
+    original = aid.source.read_bytes()
+    aid.source.write_text("changed context\n")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    staged = aid_mod.stage(aid, workspace)
+
+    assert staged.read_bytes() == original
+    aid_mod.unstage(workspace, aid)
 
 
 def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
@@ -2302,8 +2319,7 @@ def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
-def test_unknown_aid_is_refused_before_any_row(rig, monkeypatch, capsys):
-    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+def test_unknown_aid_is_refused_before_any_row(rig, capsys):
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 

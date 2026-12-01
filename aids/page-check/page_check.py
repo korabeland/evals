@@ -118,7 +118,6 @@ def inspect() -> tuple[bool, dict]:
         "console_errors": errors,
         "outside_requests": outside_requests,
     }
-    failures = []
     page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
     page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
     page_thread.start()
@@ -187,35 +186,33 @@ def inspect() -> tuple[bool, dict]:
                 )
                 report["canvases"] = canvases
             except Exception as error:
-                failures.append(str(error) or type(error).__name__)
+                report.setdefault("error", str(error) or type(error).__name__)
             finally:
                 if context is not None:
                     try:
                         context.close()
                     except Exception as error:
-                        failures.append(str(error) or type(error).__name__)
+                        report.setdefault("error", str(error) or type(error).__name__)
                 try:
                     browser.close()
                 except Exception as error:
-                    failures.append(str(error) or type(error).__name__)
+                    report.setdefault("error", str(error) or type(error).__name__)
     except Exception as error:
-        failures.append(str(error) or type(error).__name__)
+        report.setdefault("error", str(error) or type(error).__name__)
     finally:
         try:
             outside_blocker.close()
         except Exception as error:
-            failures.append(str(error) or type(error).__name__)
+            report.setdefault("error", str(error) or type(error).__name__)
         try:
             page_server.shutdown()
         except Exception as error:
-            failures.append(str(error) or type(error).__name__)
+            report.setdefault("error", str(error) or type(error).__name__)
         try:
             page_server.server_close()
         except Exception as error:
-            failures.append(str(error) or type(error).__name__)
-    if failures:
-        report["error"] = failures[0]
-    return not failures, report
+            report.setdefault("error", str(error) or type(error).__name__)
+    return "error" not in report, report
 
 
 def is_page_origin(parsed, page_origin):

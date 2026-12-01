@@ -73,7 +73,7 @@ class PageHandler(BaseHTTPRequestHandler):
 
 
 class OutsideBlocker:
-    def __init__(self, page_port):
+    def __init__(self, page_origin):
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
                 self.rfile.readline(8192)
@@ -84,7 +84,7 @@ class OutsideBlocker:
         class Server(socketserver.ThreadingTCPServer):
             daemon_threads = True
 
-        self.page_port = page_port
+        self.page_origin = page_origin
         self.server = Server(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
@@ -93,7 +93,7 @@ class OutsideBlocker:
         port = self.server.server_address[1]
         return {
             "server": f"http://127.0.0.1:{port}",
-            "bypass": f"<-loopback>,http://127.0.0.1:{self.page_port}",
+            "bypass": f"<-loopback>,{self.page_origin}",
         }
 
     def start(self):
@@ -122,7 +122,8 @@ def inspect() -> tuple[bool, dict]:
     page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
     page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
     page_thread.start()
-    outside_blocker = OutsideBlocker(page_server.server_port)
+    page_origin = f"http://127.0.0.1:{page_server.server_port}"
+    outside_blocker = OutsideBlocker(page_origin)
     outside_blocker.start()
     context = None
     try:
@@ -138,7 +139,6 @@ def inspect() -> tuple[bool, dict]:
                 context = browser.new_context(
                     viewport={"width": 800, "height": 600},
                 )
-                page_origin = f"http://127.0.0.1:{page_server.server_port}"
 
                 page = context.new_page()
                 page_session = context.new_cdp_session(page)
@@ -148,7 +148,7 @@ def inspect() -> tuple[bool, dict]:
                     parsed = urlsplit(url)
                     if parsed.scheme.lower() not in {"http", "https", "ws", "wss"}:
                         return
-                    if is_page_origin(parsed, page_server.server_port):
+                    if is_page_origin(parsed, page_origin):
                         return
                     outside_requests.append(url)
 
@@ -167,9 +167,8 @@ def inspect() -> tuple[bool, dict]:
                 response = page.goto(
                     f"{page_origin}/index.html", wait_until="load", timeout=15000
                 )
-                if response is None or not 200 <= response.status < 300:
-                    status = "no response" if response is None else response.status
-                    raise RuntimeError(f"HTML page returned HTTP {status}")
+                if not 200 <= response.status < 300:
+                    raise RuntimeError(f"HTML page returned HTTP {response.status}")
                 page.wait_for_timeout(1000)
                 canvases = page.locator("canvas").evaluate_all(
                     "items => items.map(canvas => {"
@@ -219,12 +218,13 @@ def inspect() -> tuple[bool, dict]:
     return not failures, report
 
 
-def is_page_origin(parsed, page_port):
+def is_page_origin(parsed, page_origin):
+    expected = urlsplit(page_origin)
     try:
         return (
-            parsed.scheme.lower() == "http"
-            and parsed.hostname == "127.0.0.1"
-            and parsed.port == page_port
+            parsed.scheme.lower() == expected.scheme
+            and parsed.hostname == expected.hostname
+            and parsed.port == expected.port
         )
     except ValueError:
         return False

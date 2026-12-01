@@ -118,10 +118,23 @@ def stage(aid: Aid, ws: Path) -> Path:
     return folder
 
 
-def unstage(ws: Path, aid: Aid | None = None) -> None:
+def unstage(ws: Path, aid: Aid) -> None:
     """Remove every staged aid file, whether or not the agent touched it."""
-    (ws / STAGED_CONTEXT).unlink(missing_ok=True)
-    shutil.rmtree(ws / STAGED_SKILL_DIR, ignore_errors=True)
-    if aid is not None:
-        for name, _contents in aid.support_files:
-            (ws / name).unlink(missing_ok=True)
+    removals = [
+        (ws / STAGED_CONTEXT, False),
+        (ws / STAGED_SKILL_DIR, True),
+        *((ws / name, False) for name, _contents in aid.support_files),
+    ]
+    errors = []
+    for path, is_directory in removals:
+        try:
+            if is_directory:
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(error)
+    if errors:
+        raise errors[0]

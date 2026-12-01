@@ -1305,10 +1305,10 @@ def run(
                     elapsed = ended - started
                 finally:
                     try:
+                        peak_mb = poller.stop() if poller_started else None
+                    finally:
                         if aid_cleanup_needed:
                             aid_mod.unstage(ws, chosen_aid)
-                    finally:
-                        peak_mb = poller.stop() if poller_started else None
 
                 snap = proxy.metrics.snapshot()
                 row.update(_metric_fields(snap))

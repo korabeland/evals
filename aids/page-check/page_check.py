@@ -95,7 +95,7 @@ class OutsideBlocker:
         self.thread.join(timeout=2)
 
 
-def inspect() -> dict:
+def inspect() -> tuple[bool, dict]:
     try:
         read_page_asset("/index.html")
     except FileNotFoundError as error:
@@ -103,12 +103,24 @@ def inspect() -> dict:
 
     errors: list[str] = []
     outside_requests: list[str] = []
-    page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
-    page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
-    page_thread.start()
-    outside_blocker = OutsideBlocker(page_server.server_port)
-    outside_blocker.start()
+    report = {
+        "page": "index.html",
+        "canvases": [],
+        "console_errors": errors,
+        "outside_requests": outside_requests,
+    }
+    failures = []
+    page_server = None
+    page_thread = None
+    outside_blocker = None
+    browser = None
+    context = None
     try:
+        page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
+        page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
+        page_thread.start()
+        outside_blocker = OutsideBlocker(page_server.server_port)
+        outside_blocker.start()
         with sync_playwright() as playwright:
             try:
                 browser = playwright.chromium.launch(
@@ -118,7 +130,6 @@ def inspect() -> dict:
             except Exception as error:
                 raise RuntimeError(f"Chromium launch failed: {error}") from error
             try:
-                context = None
                 context = browser.new_context(
                     viewport={"width": 800, "height": 600},
                 )
@@ -165,21 +176,45 @@ def inspect() -> dict:
                     "}"
                     "})"
                 )
-                return {
-                    "page": "index.html",
-                    "canvases": canvases,
-                    "console_errors": errors,
-                    "outside_requests": outside_requests,
-                }
+                report["canvases"] = canvases
+            except Exception as error:
+                failures.append(str(error) or type(error).__name__)
             finally:
                 if context is not None:
-                    context.close()
-                browser.close()
+                    try:
+                        context.close()
+                    except Exception as error:
+                        failures.append(str(error) or type(error).__name__)
+                if browser is not None:
+                    try:
+                        browser.close()
+                    except Exception as error:
+                        failures.append(str(error) or type(error).__name__)
+    except Exception as error:
+        failures.append(str(error) or type(error).__name__)
     finally:
-        outside_blocker.close()
-        page_server.shutdown()
-        page_server.server_close()
-        page_thread.join(timeout=2)
+        if outside_blocker is not None:
+            try:
+                outside_blocker.close()
+            except Exception as error:
+                failures.append(str(error) or type(error).__name__)
+        if page_server is not None:
+            try:
+                page_server.shutdown()
+            except Exception as error:
+                failures.append(str(error) or type(error).__name__)
+            try:
+                page_server.server_close()
+            except Exception as error:
+                failures.append(str(error) or type(error).__name__)
+        if page_thread is not None:
+            try:
+                page_thread.join(timeout=2)
+            except Exception as error:
+                failures.append(str(error) or type(error).__name__)
+    if failures:
+        report["error"] = failures[0]
+    return not failures, report
 
 
 def is_page_origin(parsed, page_port):
@@ -195,9 +230,9 @@ def is_page_origin(parsed, page_port):
 
 def inspect_in_child(connection):
     try:
-        connection.send((True, inspect()))
+        connection.send(inspect())
     except BaseException as error:
-        connection.send((False, str(error)))
+        connection.send((False, {"error": str(error) or type(error).__name__}))
     finally:
         connection.close()
 
@@ -289,7 +324,7 @@ def run_with_deadline() -> tuple[bool, dict]:
         except (EOFError, OSError):
             result_holder["message"] = (
                 False,
-                f"page-check stopped without a report (exit {worker.exitcode})",
+                {"error": f"page-check stopped without a report (exit {worker.exitcode})"},
             )
         finally:
             received.set()
@@ -321,7 +356,7 @@ def run_with_deadline() -> tuple[bool, dict]:
     worker.close()
     if succeeded:
         return True, result
-    return False, {"error": result}
+    return False, result
 
 
 def main() -> int:

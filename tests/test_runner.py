@@ -2319,6 +2319,7 @@ def test_memory_poller_cleanup_is_independent_of_aid_cleanup(rig, monkeypatch, f
     monkeypatch.setattr(runner, "_MemoryPoller", lambda *_args: poller)
     if failure == "aid_cleanup":
         def fail_unstage(*_args):
+            assert poller.stopped
             raise OSError("aid cleanup failed")
 
         monkeypatch.setattr(aid_mod, "unstage", fail_unstage)
@@ -2351,6 +2352,21 @@ def test_aid_stages_only_named_companions(rig, tmp_path):
     assert (workspace / "page_check.py").read_text() == "print('checked')\n"
     assert not (workspace / "unrelated.txt").exists()
     aid_mod.unstage(workspace, aid)
+    assert not (workspace / "page_check.py").exists()
+
+
+def test_aid_unstage_attempts_all_removals_and_surfaces_failures(rig, tmp_path):
+    aids_dir = make_aids(rig.tmp_path)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    aid = aid_mod.resolve("page-check", aids_dir)
+    aid_mod.stage(aid, workspace)
+    (workspace / "AGENTS.md").mkdir()
+
+    with pytest.raises(OSError):
+        aid_mod.unstage(workspace, aid)
+
+    assert not (workspace / ".aid-skills").exists()
     assert not (workspace / "page_check.py").exists()
 
 

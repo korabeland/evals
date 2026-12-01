@@ -1,5 +1,6 @@
 """Offline behavior checks for the page-check aid's browser command."""
 
+import importlib.util
 import json
 import socketserver
 import subprocess
@@ -7,6 +8,9 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 import aid
 
@@ -100,6 +104,95 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
     )
     assert missing.returncode == 1
     assert "HTML page not found" in json.loads(missing.stdout)["error"]
+
+
+@pytest.mark.parametrize("failure", ["navigation", "sampling", "browser_close"])
+def test_page_check_preserves_diagnostics_on_failure(tmp_path, monkeypatch, failure):
+    (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    spec = importlib.util.spec_from_file_location("page_check_under_test", SCRIPT)
+    page_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(page_check)
+
+    class Session:
+        callbacks = {}
+
+        def send(self, _method):
+            pass
+
+        def on(self, event, callback):
+            self.callbacks[event] = callback
+
+    class Page:
+        def __init__(self):
+            self.session = Session()
+            self.handlers = {}
+
+        def on(self, event, callback):
+            self.handlers[event] = callback
+
+        def goto(self, *_args, **_kwargs):
+            self.handlers["console"](SimpleNamespace(type="error", text="startup error"))
+            self.session.callbacks["Network.requestWillBeSent"](
+                {"request": {"url": "https://outside.invalid/seen"}}
+            )
+            if failure == "navigation":
+                raise RuntimeError("navigation failed")
+
+        def wait_for_timeout(self, _milliseconds):
+            pass
+
+        def locator(self, _selector):
+            class Locator:
+                def evaluate_all(self, _expression):
+                    if failure == "sampling":
+                        raise RuntimeError("sampling failed")
+                    return []
+
+            return Locator()
+
+    class Context:
+        def __init__(self):
+            self.page = Page()
+
+        def new_page(self):
+            return self.page
+
+        def new_cdp_session(self, _page):
+            return self.page.session
+
+        def close(self):
+            pass
+
+    class Browser:
+        def __init__(self):
+            self.context = Context()
+
+        def new_context(self, **_kwargs):
+            return self.context
+
+        def close(self):
+            if failure == "browser_close":
+                raise RuntimeError("browser close failed")
+
+    class Driver:
+        def __enter__(self):
+            return SimpleNamespace(chromium=self)
+
+        def __exit__(self, *_args):
+            pass
+
+        def launch(self, **_kwargs):
+            return Browser()
+
+    monkeypatch.setattr(page_check, "sync_playwright", Driver)
+
+    succeeded, report = page_check.inspect()
+
+    assert not succeeded
+    assert report["error"] == f"{failure.replace('_', ' ')} failed"
+    assert report["console_errors"] == ["startup error"]
+    assert report["outside_requests"] == ["https://outside.invalid/seen"]
 
 
 def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websockets(tmp_path):

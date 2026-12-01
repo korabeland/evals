@@ -351,7 +351,7 @@ def test_pi_loads_only_the_staged_aid(tmp_path, monkeypatch):
         try:
             done = subprocess.run(argv, cwd=ws, env=env, capture_output=True, text=True, timeout=60)
         finally:
-            aid_mod.unstage(ws)
+            aid_mod.unstage(ws, aid)
         assert done.returncode == 0, done.stderr
         return json.dumps(captured[0])
 

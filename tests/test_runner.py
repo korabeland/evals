@@ -2070,7 +2070,7 @@ open("output.txt", "w").write("READY")
 
 
 # ---------------------------------------------------------------------------
-# --aid: one fixed aid file, staged for the agent and gone before grading
+# --aid: one primary aid file, staged for the agent and gone before grading
 # ---------------------------------------------------------------------------
 
 import aid as aid_mod
@@ -2084,6 +2084,11 @@ def make_aids(tmp_path):
     (aids_dir / "py-skill" / "SKILL.md").write_text(
         "---\nname: py-skill\ndescription: x\n---\nuse decimal\n"
     )
+    (aids_dir / "page-check").mkdir()
+    (aids_dir / "page-check" / "SKILL.md").write_text(
+        "---\nname: page-check\ndescription: inspect pages\n---\nrun page_check.py\n"
+    )
+    (aids_dir / "page-check" / "page_check.py").write_text("print('checked')\n")
     return aids_dir
 
 
@@ -2108,9 +2113,12 @@ SEE_AID_SCRIPT = textwrap.dedent(
     import json, os
     seen = sorted(n for n in os.listdir(".") if n != "tmp")
     skill = os.path.join(".aid-skills", "py-skill", "SKILL.md")
+    page_skill = os.path.join(".aid-skills", "page-check", "SKILL.md")
     open("seen.json", "w").write(json.dumps({
         "agents": open("AGENTS.md").read() if os.path.exists("AGENTS.md") else None,
         "skill": open(skill).read() if os.path.exists(skill) else None,
+        "page_skill": open(page_skill).read() if os.path.exists(page_skill) else None,
+        "page_check": open("page_check.py").read() if os.path.exists("page_check.py") else None,
         "listing": seen,
     }))
     open("output.txt", "w").write("READY")
@@ -2118,15 +2126,15 @@ SEE_AID_SCRIPT = textwrap.dedent(
 )
 
 
-def run_aided(rig, aid, **kwargs):
+def run_aided(rig, aid, pack="toy-pack", aids_dir=None, **kwargs):
     return runner.run(
         models=["toy-model"],
         harnesses=["pi"],
-        pack="toy-pack",
+        pack=pack,
         models_toml=rig.models_toml,
         tasks_dir=rig.tasks_dir,
         aid=aid,
-        aids_dir=make_aids(rig.tmp_path),
+        aids_dir=aids_dir or make_aids(rig.tmp_path),
         **kwargs,
     )
 
@@ -2190,6 +2198,202 @@ def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
     assert not (ws / ".aid-skills").exists()
 
 
+def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(rig, monkeypatch):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
+    (rig.tasks_dir / "toy_pack" / "toy_task" / "grade.py").write_text(
+        textwrap.dedent(
+            """\
+            import json, sys
+            from pathlib import Path
+
+            ws = Path(sys.argv[1])
+            staged = (ws / "page_check.py").exists() or (ws / ".aid-skills" / "page-check" / "SKILL.md").exists()
+            if staged:
+                print(json.dumps({"status": "fail", "failure_reason": "aid_files_present"}))
+            elif (ws / "output.txt").read_text().strip() == "READY":
+                print(json.dumps({"status": "pass", "failure_reason": ""}))
+            else:
+                print(json.dumps({"status": "fail", "failure_reason": "wrong_answer"}))
+            """
+        )
+    )
+    calls = []
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, calls)
+    aids_dir = make_aids(rig.tmp_path)
+
+    assert run_aided(
+        rig,
+        "page-check",
+        pack="playground-build-v4",
+        aids_dir=aids_dir,
+        keep_passing_workspaces=True,
+    ) == 0
+
+    rows = resultslog.read(aid_path)
+    first_row = rows[0]
+    assert first_row["status"] == "pass"
+    aid = aid_mod.resolve("page-check", aids_dir)
+    assert first_row["condition"].endswith(f";aid=page-check;aid-digest={aid.digest}")
+    ws = rig.created[0]
+    seen = json.loads((ws / "seen.json").read_text())
+    assert seen["page_check"] == "print('checked')\n"
+    assert seen["page_skill"].startswith("---\nname: page-check")
+    assert calls[0][0] == "skill" and calls[0][1].name == "page-check"
+    assert not (ws / "page_check.py").exists()
+    assert not (ws / ".aid-skills").exists()
+
+    companion = aids_dir / "page-check" / "page_check.py"
+    companion.write_text("print('updated')\n")
+    assert run_aided(
+        rig,
+        "page-check",
+        pack="playground-build-v4",
+        aids_dir=aids_dir,
+        keep_passing_workspaces=True,
+    ) == 0
+
+    rows = resultslog.read(aid_path)
+    assert len(rows) == 2
+    assert rows[1]["status"] == "pass"
+    assert rows[1]["condition"] != first_row["condition"]
+
+
+def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: pytest.fail("runtime should not be checked"))
+    rig.adapters["pi"] = aid_adapter(Path("unused"), [])
+
+    assert run_aided(rig, "page-check") == 1
+    assert "requires --pack playground-build-v4" in capsys.readouterr().err
+    assert not (rig.tmp_path / "aid-results.csv").exists()
+
+
+def test_page_check_partial_staging_is_cleaned_on_error(rig, monkeypatch):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
+    rig.adapters["pi"] = aid_adapter(Path("unused"), [])
+
+    def fail_after_companion_write(_aid, workspace):
+        (workspace / "page_check.py").write_text("partial staging")
+        raise OSError("skill staging failed")
+
+    monkeypatch.setattr(aid_mod, "stage", fail_after_companion_write)
+
+    assert run_aided(rig, "page-check", pack="playground-build-v4") == 0
+
+    row = resultslog.read(aid_path)[0]
+    assert row["status"] == "error"
+    assert row["failure_reason"] == "skill staging failed"
+    assert not (rig.created[0] / "page_check.py").exists()
+
+
+@pytest.mark.parametrize("failure", ["poller_start", "aid_cleanup"])
+def test_memory_poller_cleanup_is_independent_of_aid_cleanup(rig, monkeypatch, failure):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, [])
+
+    class Poller:
+        stopped = False
+
+        def start(self):
+            if failure == "poller_start":
+                raise RuntimeError("poller start failed")
+
+        def stop(self):
+            self.stopped = True
+
+    poller = Poller()
+    monkeypatch.setattr(runner, "_MemoryPoller", lambda *_args: poller)
+    if failure == "aid_cleanup":
+        def fail_unstage(*_args):
+            assert poller.stopped
+            raise OSError("aid cleanup failed")
+
+        monkeypatch.setattr(aid_mod, "unstage", fail_unstage)
+
+    assert run_aided(rig, "page-check", pack="playground-build-v4") == 0
+
+    row = resultslog.read(aid_path)[0]
+    assert row["status"] == "error"
+    if failure == "poller_start":
+        assert row["failure_reason"] == "poller start failed"
+        assert not poller.stopped
+    else:
+        assert row["failure_reason"] == "aid cleanup failed"
+        assert poller.stopped
+
+
+def test_aid_stages_only_named_companions(rig, tmp_path):
+    aids_dir = make_aids(rig.tmp_path)
+    (aids_dir / "page-check" / "unrelated.txt").write_text("extra")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    aid = aid_mod.resolve("page-check", aids_dir)
+    (aids_dir / "page-check" / "SKILL.md").write_text("changed skill\n")
+    (aids_dir / "page-check" / "page_check.py").write_text("changed companion\n")
+    staged = aid_mod.stage(aid, workspace)
+
+    assert staged.name == "page-check"
+    assert (staged / "SKILL.md").read_text().startswith("---\nname: page-check")
+    assert (workspace / "page_check.py").read_text() == "print('checked')\n"
+    assert not (workspace / "unrelated.txt").exists()
+    (workspace / "AGENTS.md").write_text("unrelated context")
+    aid_mod.unstage(workspace, aid)
+    assert not (workspace / "page_check.py").exists()
+    assert (workspace / "AGENTS.md").read_text() == "unrelated context"
+
+
+def test_aid_unstage_attempts_all_removals_and_surfaces_failures(rig, tmp_path):
+    aids_dir = make_aids(rig.tmp_path)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    aid = aid_mod.resolve("page-check", aids_dir)
+    aid_mod.stage(aid, workspace)
+    skill_directory = workspace / ".aid-skills"
+    shutil.rmtree(skill_directory)
+    skill_directory.write_text("unremovable staged location")
+    (workspace / "AGENTS.md").write_text("unrelated context")
+
+    with pytest.raises(OSError):
+        aid_mod.unstage(workspace, aid)
+
+    assert skill_directory.is_file()
+    assert not (workspace / "page_check.py").exists()
+    assert (workspace / "AGENTS.md").read_text() == "unrelated context"
+
+
+def test_context_aid_stages_resolved_bytes(rig, tmp_path):
+    aids_dir = make_aids(rig.tmp_path)
+    aid = aid_mod.resolve("self-check", aids_dir)
+    source = aids_dir / "self-check" / "AGENTS.md"
+    original = source.read_bytes()
+    source.write_text("changed context\n")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    skill_location = workspace / ".aid-skills"
+    skill_location.write_text("unrelated skill location")
+
+    staged = aid_mod.stage(aid, workspace)
+
+    assert staged.read_bytes() == original
+    aid_mod.unstage(workspace, aid)
+    assert skill_location.read_text() == "unrelated skill location"
+
+
 def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
     monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
@@ -2202,7 +2406,8 @@ def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
-def test_unknown_aid_is_refused_before_any_row(rig, capsys):
+def test_unknown_aid_is_refused_before_any_row(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 

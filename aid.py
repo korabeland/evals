@@ -129,7 +129,7 @@ def unstage(ws: Path, aid: Aid) -> None:
         primary,
         *((ws / name, False) for name, _contents in aid.support_files),
     ]
-    errors = []
+    first_error = None
     for path, is_directory in removals:
         try:
             if is_directory:
@@ -139,6 +139,7 @@ def unstage(ws: Path, aid: Aid) -> None:
         except FileNotFoundError:
             pass
         except OSError as error:
-            errors.append(error)
-    if errors:
-        raise errors[0]
+            if first_error is None:
+                first_error = error
+    if first_error is not None:
+        raise first_error

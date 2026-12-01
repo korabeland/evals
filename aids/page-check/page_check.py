@@ -105,7 +105,6 @@ def inspect() -> dict:
     errors: list[str] = []
     outside_requests: list[str] = []
     page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
-    page_server.daemon_threads = True
     page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
     page_thread.start()
     outside_blocker = OutsideBlocker(page_server.server_port)
@@ -154,12 +153,16 @@ def inspect() -> dict:
                 page.wait_for_timeout(1000)
                 canvases = page.locator("canvas").evaluate_all(
                     "items => items.map(canvas => {"
-                    "const context = canvas.getContext('2d');"
                     "const width = canvas.width, height = canvas.height;"
-                    "if (!context || !width || !height) return {width, height, non_transparent_pixels: 0};"
+                    "try {"
+                    "const context = canvas.getContext('2d');"
+                    "if (!context || !width || !height) return {width, height, non_transparent_pixels: null};"
                     "const pixels = context.getImageData(0, 0, width, height).data;"
                     "let non_transparent_pixels = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) non_transparent_pixels++;"
                     "return {width, height, non_transparent_pixels};"
+                    "} catch {"
+                    "return {width, height, non_transparent_pixels: null};"
+                    "}"
                     "})"
                 )
                 return {

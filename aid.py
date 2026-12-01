@@ -35,7 +35,6 @@ class AidError(ValueError):
 @dataclass(frozen=True)
 class Aid:
     name: str
-    source: Path
     kind: str  # "context" or "skill"
     digest: str
     source_bytes: bytes
@@ -78,7 +77,7 @@ def resolve(name: str, aids_dir: Path = AIDS_DIR) -> Aid:
     for support_name, contents in support_files:
         digest_hash.update(b"\0" + support_name.encode("utf-8") + b"\0")
         digest_hash.update(contents)
-    return Aid(name=name, source=source, kind=kind, digest=digest_hash.hexdigest()[:12],
+    return Aid(name=name, kind=kind, digest=digest_hash.hexdigest()[:12],
                support_files=support_files, source_bytes=source_bytes)
 
 

@@ -2273,6 +2273,28 @@ def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
+def test_page_check_partial_staging_is_cleaned_on_error(rig, monkeypatch):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
+    rig.adapters["pi"] = aid_adapter(Path("unused"), [])
+
+    def fail_after_companion_write(_aid, workspace):
+        (workspace / "page_check.py").write_text("partial staging")
+        raise OSError("skill staging failed")
+
+    monkeypatch.setattr(aid_mod, "stage", fail_after_companion_write)
+
+    assert run_aided(rig, "page-check", pack="playground-build-v4") == 0
+
+    row = resultslog.read(aid_path)[0]
+    assert row["status"] == "error"
+    assert row["failure_reason"] == "skill staging failed"
+    assert not (rig.created[0] / "page_check.py").exists()
+
+
 def test_aid_stages_only_named_companions(rig, tmp_path):
     aids_dir = make_aids(rig.tmp_path)
     (aids_dir / "page-check" / "unrelated.txt").write_text("extra")
@@ -2295,8 +2317,9 @@ def test_aid_stages_only_named_companions(rig, tmp_path):
 def test_context_aid_stages_resolved_bytes(rig, tmp_path):
     aids_dir = make_aids(rig.tmp_path)
     aid = aid_mod.resolve("self-check", aids_dir)
-    original = aid.source.read_bytes()
-    aid.source.write_text("changed context\n")
+    source = aids_dir / "self-check" / "AGENTS.md"
+    original = source.read_bytes()
+    source.write_text("changed context\n")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 

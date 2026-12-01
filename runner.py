@@ -1232,48 +1232,52 @@ def run(
 
                 ws = workspace.create(task_obj)
                 proxy.metrics.reset()
-                if harness_name == "mini-swe-agent":
-                    proxy.retain_mini_evidence(ws, task_obj.prompt_text)
-                if chosen_aid is None:
-                    argv, env = adapter.command(
-                        task_obj.prompt_text, runtime_entry, proxy_url
-                    )
-                else:
-                    if chosen_aid.kind == "context" and (
-                        stray := adapter.stray_context_files(ws)
-                    ):
-                        raise RuntimeError(
-                            "aid_not_isolated: other context files in reach: "
-                            + ", ".join(map(str, stray))
-                        )
-                    staged = aid_mod.stage(chosen_aid, ws)
-                    argv, env = adapter.command(
-                        task_obj.prompt_text,
-                        runtime_entry,
-                        proxy_url,
-                        aid=(chosen_aid.kind, staged),
-                    )
-                run_temp = ws / "tmp"
-                run_temp.mkdir()
-                for key in ("TMPDIR", "TEMP", "TMP"):
-                    env[key] = str(run_temp)
-                if harness_name == "mini-swe-agent":
-                    env["EVAL_MINI_REQUEST_TIMEOUT_S"] = str(request_timeout)
-                if task_obj.id == "write_tests":
-                    interpreter = grading.pytest_interpreter()
-                    if interpreter is None:
-                        raise RuntimeError("pytest_missing: no verified interpreter")
-                    env["PATH"] = (
-                        str(Path(interpreter).parent) + os.pathsep + env.get("PATH", "")
-                    )
-
                 poller = None
-                if entry.backend == "local":
-                    poller = _MemoryPoller(
-                        upstream, entry.tag, MEMORY_POLL_INTERVAL_S, headers
-                    )
-                    poller.start()
+                aid_cleanup_needed = False
                 try:
+                    if harness_name == "mini-swe-agent":
+                        proxy.retain_mini_evidence(ws, task_obj.prompt_text)
+                    if chosen_aid is None:
+                        argv, env = adapter.command(
+                            task_obj.prompt_text, runtime_entry, proxy_url
+                        )
+                    else:
+                        if chosen_aid.kind == "context" and (
+                            stray := adapter.stray_context_files(ws)
+                        ):
+                            raise RuntimeError(
+                                "aid_not_isolated: other context files in reach: "
+                                + ", ".join(map(str, stray))
+                            )
+                        aid_cleanup_needed = True
+                        staged = aid_mod.stage(chosen_aid, ws)
+                        argv, env = adapter.command(
+                            task_obj.prompt_text,
+                            runtime_entry,
+                            proxy_url,
+                            aid=(chosen_aid.kind, staged),
+                        )
+                    run_temp = ws / "tmp"
+                    run_temp.mkdir()
+                    for key in ("TMPDIR", "TEMP", "TMP"):
+                        env[key] = str(run_temp)
+                    if harness_name == "mini-swe-agent":
+                        env["EVAL_MINI_REQUEST_TIMEOUT_S"] = str(request_timeout)
+                    if task_obj.id == "write_tests":
+                        interpreter = grading.pytest_interpreter()
+                        if interpreter is None:
+                            raise RuntimeError("pytest_missing: no verified interpreter")
+                        env["PATH"] = (
+                            str(Path(interpreter).parent)
+                            + os.pathsep
+                            + env.get("PATH", "")
+                        )
+
+                    if entry.backend == "local":
+                        poller = _MemoryPoller(
+                            upstream, entry.tag, MEMORY_POLL_INTERVAL_S, headers
+                        )
+                        poller.start()
                     started = time.monotonic()
                     process_ended = []
 
@@ -1298,11 +1302,11 @@ def run(
                     ended = process_ended[0] if process_ended else time.monotonic()
                     elapsed = ended - started
                 finally:
-                    peak_mb = poller.stop() if poller else None
                     # The aid is the agent's input, never its output: take it
                     # out before anything grades or inspects the workspace.
-                    if chosen_aid is not None:
+                    if aid_cleanup_needed:
                         aid_mod.unstage(ws, chosen_aid)
+                    peak_mb = poller.stop() if poller else None
 
                 snap = proxy.metrics.snapshot()
                 row.update(_metric_fields(snap))

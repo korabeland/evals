@@ -236,6 +236,7 @@ def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websocke
 <canvas id="css-only" width="4" height="4" style="background:linear-gradient(red, blue)"></canvas>
 <canvas id="transferred" width="4" height="4"></canvas>
 <canvas id="zero-area" width="0" height="4"></canvas>
+<canvas id="zero-height" width="4" height="0"></canvas>
 <div style="position:absolute;left:20px;top:20px;width:4px;height:4px;background:blue;z-index:2"></div>
 <script>
 const uniform = document.querySelector('#uniform').getContext('2d');
@@ -275,10 +276,8 @@ window.addEventListener('load', () => setTimeout(() => {
     finally:
         http_server.shutdown()
         http_server.server_close()
-        http_thread.join(timeout=2)
         websocket_server.shutdown()
         websocket_server.server_close()
-        websocket_thread.join(timeout=2)
 
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
@@ -289,6 +288,7 @@ window.addEventListener('load', () => setTimeout(() => {
         {"width": 4, "height": 4, "non_transparent_pixels": 0},
         {"width": 4, "height": 4, "non_transparent_pixels": None},
         {"width": 0, "height": 4, "non_transparent_pixels": 0},
+        {"width": 4, "height": 0, "non_transparent_pixels": 0},
     ]
     assert "TRANSCRIPT:404" in report["console_errors"]
     assert "STDERR:404" in report["console_errors"]

@@ -26,16 +26,26 @@ PAGE_ROUTES = {
 PAGE_CHECK_DEADLINE_SECONDS = 45
 
 
-def read_page_asset(path: str) -> bytes:
+def open_page_asset(path: str) -> int:
     if path not in PAGE_ROUTES:
         raise FileNotFoundError(path)
     try:
         descriptor = os.open(path[1:], os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as error:
         raise FileNotFoundError(path) from error
-    with os.fdopen(descriptor, "rb") as asset:
-        if not stat.S_ISREG(os.fstat(asset.fileno()).st_mode):
-            raise FileNotFoundError(path)
+    try:
+        is_regular_file = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except OSError as error:
+        os.close(descriptor)
+        raise FileNotFoundError(path) from error
+    if not is_regular_file:
+        os.close(descriptor)
+        raise FileNotFoundError(path)
+    return descriptor
+
+
+def read_page_asset(path: str) -> bytes:
+    with os.fdopen(open_page_asset(path), "rb") as asset:
         return asset.read()
 
 
@@ -92,12 +102,12 @@ class OutsideBlocker:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
-        self.thread.join(timeout=2)
 
 
 def inspect() -> tuple[bool, dict]:
     try:
-        read_page_asset("/index.html")
+        with os.fdopen(open_page_asset("/index.html"), "rb"):
+            pass
     except FileNotFoundError as error:
         raise FileNotFoundError("HTML page not found: index.html") from error
 
@@ -115,7 +125,6 @@ def inspect() -> tuple[bool, dict]:
     page_thread.start()
     outside_blocker = OutsideBlocker(page_server.server_port)
     outside_blocker.start()
-    browser = None
     context = None
     try:
         with sync_playwright() as playwright:
@@ -182,11 +191,10 @@ def inspect() -> tuple[bool, dict]:
                         context.close()
                     except Exception as error:
                         failures.append(str(error) or type(error).__name__)
-                if browser is not None:
-                    try:
-                        browser.close()
-                    except Exception as error:
-                        failures.append(str(error) or type(error).__name__)
+                try:
+                    browser.close()
+                except Exception as error:
+                    failures.append(str(error) or type(error).__name__)
     except Exception as error:
         failures.append(str(error) or type(error).__name__)
     finally:
@@ -200,10 +208,6 @@ def inspect() -> tuple[bool, dict]:
             failures.append(str(error) or type(error).__name__)
         try:
             page_server.server_close()
-        except Exception as error:
-            failures.append(str(error) or type(error).__name__)
-        try:
-            page_thread.join(timeout=2)
         except Exception as error:
             failures.append(str(error) or type(error).__name__)
     if failures:

@@ -39,8 +39,7 @@ class Aid:
     kind: str  # "context" or "skill"
     digest: str
     source_bytes: bytes
-    support_files: tuple[Path, ...] = ()
-    support_file_bytes: tuple[bytes, ...] = ()
+    support_files: tuple[tuple[str, bytes], ...] = ()
 
     @property
     def condition_tag(self) -> str:
@@ -69,19 +68,18 @@ def resolve(name: str, aids_dir: Path = AIDS_DIR) -> Aid:
     if context.is_file() and skill.is_file():
         raise AidError(f"aid {name!r} must hold exactly one of {CONTEXT_FILE} or {SKILL_FILE}")
     source, kind = (context, "context") if context.is_file() else (skill, "skill")
-    support_files = tuple(folder / name for name in SUPPORT_FILES.get(name, ()))
-    missing_support = [path.name for path in support_files if not path.is_file()]
+    support_paths = tuple(folder / name for name in SUPPORT_FILES.get(name, ()))
+    missing_support = [path.name for path in support_paths if not path.is_file()]
     if missing_support:
         raise AidError(f"aid {name!r} is missing companion file(s): {', '.join(missing_support)}")
     source_bytes = source.read_bytes()
-    support_file_bytes = tuple(path.read_bytes() for path in support_files)
+    support_files = tuple((path.name, path.read_bytes()) for path in support_paths)
     digest_hash = hashlib.sha256(source_bytes)
-    for path, contents in zip(support_files, support_file_bytes, strict=True):
-        digest_hash.update(b"\0" + path.name.encode("utf-8") + b"\0")
+    for support_name, contents in support_files:
+        digest_hash.update(b"\0" + support_name.encode("utf-8") + b"\0")
         digest_hash.update(contents)
     return Aid(name=name, source=source, kind=kind, digest=digest_hash.hexdigest()[:12],
-               support_files=support_files, source_bytes=source_bytes,
-               support_file_bytes=support_file_bytes)
+               support_files=support_files, source_bytes=source_bytes)
 
 
 def verify_page_check_runtime() -> str | None:
@@ -109,8 +107,8 @@ def verify_page_check_runtime() -> str | None:
 def stage(aid: Aid, ws: Path) -> Path:
     """Copy the aid into the workspace. Returns the path Pi should be given:
     the AGENTS.md file itself, or the skill's folder."""
-    for support_file, contents in zip(aid.support_files, aid.support_file_bytes, strict=True):
-        (ws / support_file.name).write_bytes(contents)
+    for name, contents in aid.support_files:
+        (ws / name).write_bytes(contents)
     if aid.kind == "context":
         target = ws / STAGED_CONTEXT
         target.write_bytes(aid.source_bytes)
@@ -126,5 +124,5 @@ def unstage(ws: Path, aid: Aid | None = None) -> None:
     (ws / STAGED_CONTEXT).unlink(missing_ok=True)
     shutil.rmtree(ws / STAGED_SKILL_DIR, ignore_errors=True)
     if aid is not None:
-        for support_file in aid.support_files:
-            (ws / support_file.name).unlink(missing_ok=True)
+        for name, _contents in aid.support_files:
+            (ws / name).unlink(missing_ok=True)

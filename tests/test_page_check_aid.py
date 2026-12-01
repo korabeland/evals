@@ -1,7 +1,5 @@
 """Offline behavior checks for the page-check aid's browser command."""
 
-import base64
-import hashlib
 import json
 import socketserver
 import subprocess
@@ -64,7 +62,7 @@ window.addEventListener('load', () => setTimeout(() => {
         {
             "width": 16,
             "height": 12,
-            "drawn_pixels": 20,
+            "non_transparent_pixels": 20,
         }
     ]
     assert "fixture console error" in report["console_errors"]
@@ -87,7 +85,7 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
         {
             "width": 8,
             "height": 6,
-            "drawn_pixels": 0,
+            "non_transparent_pixels": 0,
         }
     ]
 
@@ -117,29 +115,14 @@ def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websocke
 
     class WebSocketProbe(socketserver.StreamRequestHandler):
         def handle(self):
-            headers = {}
-            while True:
-                line = self.rfile.readline().decode("latin1")
-                if not line or line in ("\r\n", "\n"):
-                    break
-                key, _, value = line.partition(":")
-                headers[key.lower()] = value.strip()
-            accept = base64.b64encode(
-                hashlib.sha1(
-                    (headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
-                ).digest()
-            ).decode()
-            self.server.accepted.set()
-            self.wfile.write(
-                f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode()
-            )
+            self.server.connected.set()
 
     class ProbeServer(socketserver.ThreadingTCPServer):
         allow_reuse_address = True
         daemon_threads = True
 
     websocket_server = ProbeServer(("127.0.0.1", 0), WebSocketProbe)
-    websocket_server.accepted = threading.Event()
+    websocket_server.connected = threading.Event()
     websocket_thread = threading.Thread(target=websocket_server.serve_forever, daemon=True)
     websocket_thread.start()
     http_server = ThreadingHTTPServer(("127.0.0.1", 0), HTTPProbe)
@@ -176,11 +159,8 @@ fetch('https://outside.invalid/favicon.ico').catch(() => {});
 fetch('/index.html', {method: 'POST'}).then(r => console.error('POST:' + r.status));
 fetch('/index.html', {method: 'HEAD'}).then(r => console.error('HEAD:' + r.status));
 fetch('http://127.0.0.1:__HTTP_PORT__/dev.js').catch(() => console.error('LOCAL_DEV_BLOCKED'));
-const pageSocket = new WebSocket('wss://outside.invalid/page');
-pageSocket.onopen = () => console.error('PAGE_WS_OPEN');
-const localSocket = new WebSocket('ws://127.0.0.1:__WEBSOCKET_PORT__/devsocket');
-    localSocket.onopen = () => console.error('LOCAL_WS_OPEN');
-    localSocket.onerror = () => console.error('LOCAL_WS_BLOCKED');
+new WebSocket('wss://outside.invalid/page');
+new WebSocket('ws://127.0.0.1:__WEBSOCKET_PORT__/devsocket');
 window.addEventListener('load', () => setTimeout(() => {
   uniform.fillStyle = 'red'; uniform.fillRect(1, 1, 2, 2);
 }, 250));
@@ -209,10 +189,10 @@ window.addEventListener('load', () => setTimeout(() => {
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     assert report["canvases"] == [
-        {"width": 4, "height": 4, "drawn_pixels": 4},
-        {"width": 4, "height": 4, "drawn_pixels": 16},
-        {"width": 4, "height": 4, "drawn_pixels": 16},
-        {"width": 4, "height": 4, "drawn_pixels": 0},
+        {"width": 4, "height": 4, "non_transparent_pixels": 4},
+        {"width": 4, "height": 4, "non_transparent_pixels": 16},
+        {"width": 4, "height": 4, "non_transparent_pixels": 16},
+        {"width": 4, "height": 4, "non_transparent_pixels": 0},
     ]
     assert "TRANSCRIPT:404" in report["console_errors"]
     assert "STDERR:404" in report["console_errors"]
@@ -231,4 +211,4 @@ window.addEventListener('load', () => setTimeout(() => {
         f"ws://127.0.0.1:{websocket_server.server_address[1]}/devsocket"
     ) == 1
     assert not http_server.received.is_set()
-    assert not websocket_server.accepted.is_set()
+    assert not websocket_server.connected.is_set()

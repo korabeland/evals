@@ -156,10 +156,10 @@ def inspect() -> dict:
                     "items => items.map(canvas => {"
                     "const context = canvas.getContext('2d');"
                     "const width = canvas.width, height = canvas.height;"
-                    "if (!context || !width || !height) return {width, height, drawn_pixels: 0};"
+                    "if (!context || !width || !height) return {width, height, non_transparent_pixels: 0};"
                     "const pixels = context.getImageData(0, 0, width, height).data;"
-                    "let drawn_pixels = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) drawn_pixels++;"
-                    "return {width, height, drawn_pixels};"
+                    "let non_transparent_pixels = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) non_transparent_pixels++;"
+                    "return {width, height, non_transparent_pixels};"
                     "})"
                 )
                 return {

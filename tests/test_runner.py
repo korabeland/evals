@@ -2285,7 +2285,6 @@ def test_aid_stages_only_named_companions(rig, tmp_path):
     staged = aid_mod.stage(aid, workspace)
 
     assert staged.name == "page-check"
-    assert aid.support_files == (aids_dir / "page-check" / "page_check.py",)
     assert (staged / "SKILL.md").read_text().startswith("---\nname: page-check")
     assert (workspace / "page_check.py").read_text() == "print('checked')\n"
     assert not (workspace / "unrelated.txt").exists()

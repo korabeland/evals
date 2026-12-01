@@ -106,8 +106,7 @@ class OutsideBlocker:
 
 def inspect() -> tuple[bool, dict]:
     try:
-        with os.fdopen(open_page_asset("/index.html"), "rb"):
-            pass
+        os.close(open_page_asset("/index.html"))
     except FileNotFoundError as error:
         raise FileNotFoundError("HTML page not found: index.html") from error
 
@@ -165,7 +164,12 @@ def inspect() -> tuple[bool, dict]:
                 page.on("console", lambda message: errors.append(message.text)
                         if message.type == "error" else None)
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                page.goto(f"{page_origin}/index.html", wait_until="load", timeout=15000)
+                response = page.goto(
+                    f"{page_origin}/index.html", wait_until="load", timeout=15000
+                )
+                if response is None or not 200 <= response.status < 300:
+                    status = "no response" if response is None else response.status
+                    raise RuntimeError(f"HTML page returned HTTP {status}")
                 page.wait_for_timeout(1000)
                 canvases = page.locator("canvas").evaluate_all(
                     "items => items.map(canvas => {"
@@ -306,6 +310,14 @@ def exit_timeout():
     os._exit(1)
 
 
+def terminate_worker_and_exit_timeout(worker):
+    try:
+        terminate_process_groups(worker)
+    except Exception:
+        pass
+    exit_timeout()
+
+
 def run_with_deadline() -> tuple[bool, dict]:
     process_context = multiprocessing.get_context("spawn")
     receiver, sender = process_context.Pipe(duplex=False)
@@ -334,21 +346,13 @@ def run_with_deadline() -> tuple[bool, dict]:
         worker.join(max(0, deadline - time.monotonic()))
     else:
         if worker.is_alive():
-            try:
-                terminate_process_groups(worker)
-            except Exception:
-                pass
-            exit_timeout()
+            terminate_worker_and_exit_timeout(worker)
         receiver_thread.join(timeout=0.25)
         if not received.is_set():
             exit_timeout()
         succeeded, result = result_holder["message"]
     if worker.is_alive():
-        try:
-            terminate_process_groups(worker)
-        except Exception:
-            pass
-        exit_timeout()
+        terminate_worker_and_exit_timeout(worker)
     receiver_thread.join()
     receiver.close()
     worker.close()

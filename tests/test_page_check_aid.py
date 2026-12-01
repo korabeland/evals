@@ -106,7 +106,9 @@ def test_page_check_reports_blank_canvas_and_missing_file(tmp_path):
     assert "HTML page not found" in json.loads(missing.stdout)["error"]
 
 
-@pytest.mark.parametrize("failure", ["navigation", "sampling", "browser_close"])
+@pytest.mark.parametrize(
+    "failure", ["navigation", "sampling", "browser_close", "document_status"]
+)
 def test_page_check_preserves_diagnostics_on_failure(tmp_path, monkeypatch, failure):
     (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
@@ -138,6 +140,9 @@ def test_page_check_preserves_diagnostics_on_failure(tmp_path, monkeypatch, fail
             )
             if failure == "navigation":
                 raise RuntimeError("navigation failed")
+            if failure == "document_status":
+                return SimpleNamespace(status=404)
+            return SimpleNamespace(status=200)
 
         def wait_for_timeout(self, _milliseconds):
             pass
@@ -190,7 +195,12 @@ def test_page_check_preserves_diagnostics_on_failure(tmp_path, monkeypatch, fail
     succeeded, report = page_check.inspect()
 
     assert not succeeded
-    assert report["error"] == f"{failure.replace('_', ' ')} failed"
+    expected_error = (
+        "HTML page returned HTTP 404"
+        if failure == "document_status"
+        else f"{failure.replace('_', ' ')} failed"
+    )
+    assert report["error"] == expected_error
     assert report["console_errors"] == ["startup error"]
     assert report["outside_requests"] == ["https://outside.invalid/seen"]
 

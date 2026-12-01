@@ -123,7 +123,6 @@ def inspect() -> dict:
                 context = None
                 context = browser.new_context(
                     viewport={"width": 800, "height": 600},
-                    service_workers="block",
                 )
                 page_origin = f"http://127.0.0.1:{page_server.server_port}"
 

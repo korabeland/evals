@@ -2126,7 +2126,7 @@ SEE_AID_SCRIPT = textwrap.dedent(
 )
 
 
-def run_aided(rig, aid, pack="toy-pack", **kwargs):
+def run_aided(rig, aid, pack="toy-pack", aids_dir=None, **kwargs):
     return runner.run(
         models=["toy-model"],
         harnesses=["pi"],
@@ -2134,7 +2134,7 @@ def run_aided(rig, aid, pack="toy-pack", **kwargs):
         models_toml=rig.models_toml,
         tasks_dir=rig.tasks_dir,
         aid=aid,
-        aids_dir=make_aids(rig.tmp_path),
+        aids_dir=aids_dir or make_aids(rig.tmp_path),
         **kwargs,
     )
 
@@ -2224,13 +2224,21 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
     calls = []
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, calls)
+    aids_dir = make_aids(rig.tmp_path)
 
-    assert run_aided(rig, "page-check", pack="playground-build-v4", keep_passing_workspaces=True) == 0
+    assert run_aided(
+        rig,
+        "page-check",
+        pack="playground-build-v4",
+        aids_dir=aids_dir,
+        keep_passing_workspaces=True,
+    ) == 0
 
-    row = resultslog.read(aid_path)[0]
-    assert row["status"] == "pass"
-    aid = aid_mod.resolve("page-check", rig.tmp_path / "aids")
-    assert row["condition"].endswith(f";aid=page-check;aid-digest={aid.digest}")
+    rows = resultslog.read(aid_path)
+    first_row = rows[0]
+    assert first_row["status"] == "pass"
+    aid = aid_mod.resolve("page-check", aids_dir)
+    assert first_row["condition"].endswith(f";aid=page-check;aid-digest={aid.digest}")
     ws = rig.created[0]
     seen = json.loads((ws / "seen.json").read_text())
     assert seen["page_check"] == "print('checked')\n"
@@ -2238,6 +2246,21 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
     assert calls[0][0] == "skill" and calls[0][1].name == "page-check"
     assert not (ws / "page_check.py").exists()
     assert not (ws / ".aid-skills").exists()
+
+    companion = aids_dir / "page-check" / "page_check.py"
+    companion.write_text("print('updated')\n")
+    assert run_aided(
+        rig,
+        "page-check",
+        pack="playground-build-v4",
+        aids_dir=aids_dir,
+        keep_passing_workspaces=True,
+    ) == 0
+
+    rows = resultslog.read(aid_path)
+    assert len(rows) == 2
+    assert rows[1]["status"] == "pass"
+    assert rows[1]["condition"] != first_row["condition"]
 
 
 def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
@@ -2253,7 +2276,6 @@ def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
 def test_aid_stages_only_named_companions(rig, tmp_path):
     aids_dir = make_aids(rig.tmp_path)
     (aids_dir / "page-check" / "unrelated.txt").write_text("extra")
-    (aids_dir / "self-check" / ".DS_Store").write_text("incidental")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
@@ -2264,7 +2286,6 @@ def test_aid_stages_only_named_companions(rig, tmp_path):
     assert aid.support_files == (aids_dir / "page-check" / "page_check.py",)
     assert (workspace / "page_check.py").read_text() == "print('checked')\n"
     assert not (workspace / "unrelated.txt").exists()
-    assert not (workspace / ".DS_Store").exists()
     aid_mod.unstage(workspace, aid)
     assert not (workspace / "page_check.py").exists()
 

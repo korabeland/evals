@@ -118,7 +118,6 @@ def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websocke
             self.server.connected.set()
 
     class ProbeServer(socketserver.ThreadingTCPServer):
-        allow_reuse_address = True
         daemon_threads = True
 
     websocket_server = ProbeServer(("127.0.0.1", 0), WebSocketProbe)
@@ -143,6 +142,7 @@ def test_page_check_reports_settled_canvas_and_blocks_private_files_and_websocke
 <canvas id="occluded" width="4" height="4" style="position:absolute;left:20px;top:20px;z-index:1"></canvas>
 <canvas id="css-only" width="4" height="4" style="background:linear-gradient(red, blue)"></canvas>
 <canvas id="transferred" width="4" height="4"></canvas>
+<canvas id="zero-area" width="0" height="4"></canvas>
 <div style="position:absolute;left:20px;top:20px;width:4px;height:4px;background:blue;z-index:2"></div>
 <script>
 const uniform = document.querySelector('#uniform').getContext('2d');
@@ -195,6 +195,7 @@ window.addEventListener('load', () => setTimeout(() => {
         {"width": 4, "height": 4, "non_transparent_pixels": 16},
         {"width": 4, "height": 4, "non_transparent_pixels": 0},
         {"width": 4, "height": 4, "non_transparent_pixels": None},
+        {"width": 0, "height": 4, "non_transparent_pixels": 0},
     ]
     assert "TRANSCRIPT:404" in report["console_errors"]
     assert "STDERR:404" in report["console_errors"]

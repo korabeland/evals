@@ -1233,6 +1233,7 @@ def run(
                 ws = workspace.create(task_obj)
                 proxy.metrics.reset()
                 poller = None
+                poller_started = False
                 aid_cleanup_needed = False
                 try:
                     if harness_name == "mini-swe-agent":
@@ -1278,6 +1279,7 @@ def run(
                             upstream, entry.tag, MEMORY_POLL_INTERVAL_S, headers
                         )
                         poller.start()
+                        poller_started = True
                     started = time.monotonic()
                     process_ended = []
 
@@ -1302,11 +1304,11 @@ def run(
                     ended = process_ended[0] if process_ended else time.monotonic()
                     elapsed = ended - started
                 finally:
-                    # The aid is the agent's input, never its output: take it
-                    # out before anything grades or inspects the workspace.
-                    if aid_cleanup_needed:
-                        aid_mod.unstage(ws, chosen_aid)
-                    peak_mb = poller.stop() if poller else None
+                    try:
+                        if aid_cleanup_needed:
+                            aid_mod.unstage(ws, chosen_aid)
+                    finally:
+                        peak_mb = poller.stop() if poller_started else None
 
                 snap = proxy.metrics.snapshot()
                 row.update(_metric_fields(snap))

@@ -2295,6 +2295,46 @@ def test_page_check_partial_staging_is_cleaned_on_error(rig, monkeypatch):
     assert not (rig.created[0] / "page_check.py").exists()
 
 
+@pytest.mark.parametrize("failure", ["poller_start", "aid_cleanup"])
+def test_memory_poller_cleanup_is_independent_of_aid_cleanup(rig, monkeypatch, failure):
+    aid_path = rig.tmp_path / "aid-results.csv"
+    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
+    pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
+    pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
+    script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
+    rig.adapters["pi"] = aid_adapter(script, [])
+
+    class Poller:
+        stopped = False
+
+        def start(self):
+            if failure == "poller_start":
+                raise RuntimeError("poller start failed")
+
+        def stop(self):
+            self.stopped = True
+
+    poller = Poller()
+    monkeypatch.setattr(runner, "_MemoryPoller", lambda *_args: poller)
+    if failure == "aid_cleanup":
+        def fail_unstage(*_args):
+            raise OSError("aid cleanup failed")
+
+        monkeypatch.setattr(aid_mod, "unstage", fail_unstage)
+
+    assert run_aided(rig, "page-check", pack="playground-build-v4") == 0
+
+    row = resultslog.read(aid_path)[0]
+    assert row["status"] == "error"
+    if failure == "poller_start":
+        assert row["failure_reason"] == "poller start failed"
+        assert not poller.stopped
+    else:
+        assert row["failure_reason"] == "aid cleanup failed"
+        assert poller.stopped
+
+
 def test_aid_stages_only_named_companions(rig, tmp_path):
     aids_dir = make_aids(rig.tmp_path)
     (aids_dir / "page-check" / "unrelated.txt").write_text("extra")
@@ -2341,7 +2381,8 @@ def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
-def test_unknown_aid_is_refused_before_any_row(rig, capsys):
+def test_unknown_aid_is_refused_before_any_row(rig, monkeypatch, capsys):
+    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 

@@ -160,8 +160,12 @@ def inspect() -> tuple[bool, dict]:
                     lambda event: report_url(event["url"]),
                 )
 
-                page.on("console", lambda message: errors.append(message.text)
-                        if message.type == "error" else None)
+                page.on(
+                    "console",
+                    lambda message: (
+                        errors.append(message.text) if message.type == "error" else None
+                    ),
+                )
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 response = page.goto(
                     f"{page_origin}/index.html", wait_until="load", timeout=15000
@@ -302,7 +306,9 @@ def terminate_process_groups(worker):
 
 
 def exit_timeout():
-    report = {"error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"}
+    report = {
+        "error": f"page-check timed out after {PAGE_CHECK_DEADLINE_SECONDS} seconds"
+    }
     print(json.dumps(report, indent=2), flush=True)
     os._exit(1)
 
@@ -331,7 +337,9 @@ def run_with_deadline() -> tuple[bool, dict]:
         except (EOFError, OSError):
             result_holder["message"] = (
                 False,
-                {"error": f"page-check stopped without a report (exit {worker.exitcode})"},
+                {
+                    "error": f"page-check stopped without a report (exit {worker.exitcode})"
+                },
             )
         finally:
             received.set()

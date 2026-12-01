@@ -1,11 +1,8 @@
-"""Optional run aids: one fixed, versioned file handed to the agent.
+"""Stage optional, versioned run aids in each agent's workspace.
 
-An aid is a file kept under aids/<name>/ in this repo: AGENTS.md (a context
-file) or SKILL.md (a Pi skill). `--aid <name>` stages exactly that file in the
-run's workspace before the agent starts and removes it once the agent has
-finished, so graders and workspace checks never see it. The aid's name and a
-short digest of its bytes go into the condition column, so aided rows can
-never be mixed up with clean baselines.
+An aid has one primary context file or skill, plus any explicitly listed
+support files. The condition column includes a short digest of all staged
+files so aided rows can never be mixed up with clean baselines.
 
 Aids are written from task prompts and general practice only.
 """

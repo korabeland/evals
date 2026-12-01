@@ -14,7 +14,7 @@ An aid has one primary file kept in this repo under `aids/<name>/`. For each run
 - **Isolation check.** For a context-file aid Pi must look for context files again, so the runner checks the workspace, its parent folders, and Pi's runtime folder for other recognized context files: `AGENTS.md`, `AGENTS.override.md`, and `CLAUDE.md`, including uppercase `.MD` variants. If one exists, the cell is logged as `status=error` (`aid_not_isolated`) rather than producing a quietly contaminated row. A skill aid is passed to Pi by explicit path, with skill discovery still off.
 - **Authoring rule.** Aids are written from the task prompts and general practice only. Nobody writing or editing an aid reads the hidden tests, graders or expected outputs.
 
-## The two aids
+## The aids
 
 - `self-check` (`aids/self-check/AGENTS.md`, a Pi context file): restate the task's inputs and outputs, write a quick script of checks from the examples and edge cases in the task text, run it, fix what fails, and finish only when it passes.
 - `py-skill` (`aids/py-skill/SKILL.md`, a Pi skill): general Python practice: argparse and exit codes, exact decimal rounding, CSV and JSON edge cases, idempotent state updates, clock and ordering rules.

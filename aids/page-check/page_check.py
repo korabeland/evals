@@ -110,17 +110,14 @@ def inspect() -> tuple[bool, dict]:
         "outside_requests": outside_requests,
     }
     failures = []
-    page_server = None
-    page_thread = None
-    outside_blocker = None
+    page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
+    page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
+    page_thread.start()
+    outside_blocker = OutsideBlocker(page_server.server_port)
+    outside_blocker.start()
     browser = None
     context = None
     try:
-        page_server = ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
-        page_thread = threading.Thread(target=page_server.serve_forever, daemon=True)
-        page_thread.start()
-        outside_blocker = OutsideBlocker(page_server.server_port)
-        outside_blocker.start()
         with sync_playwright() as playwright:
             try:
                 browser = playwright.chromium.launch(
@@ -193,25 +190,22 @@ def inspect() -> tuple[bool, dict]:
     except Exception as error:
         failures.append(str(error) or type(error).__name__)
     finally:
-        if outside_blocker is not None:
-            try:
-                outside_blocker.close()
-            except Exception as error:
-                failures.append(str(error) or type(error).__name__)
-        if page_server is not None:
-            try:
-                page_server.shutdown()
-            except Exception as error:
-                failures.append(str(error) or type(error).__name__)
-            try:
-                page_server.server_close()
-            except Exception as error:
-                failures.append(str(error) or type(error).__name__)
-        if page_thread is not None:
-            try:
-                page_thread.join(timeout=2)
-            except Exception as error:
-                failures.append(str(error) or type(error).__name__)
+        try:
+            outside_blocker.close()
+        except Exception as error:
+            failures.append(str(error) or type(error).__name__)
+        try:
+            page_server.shutdown()
+        except Exception as error:
+            failures.append(str(error) or type(error).__name__)
+        try:
+            page_server.server_close()
+        except Exception as error:
+            failures.append(str(error) or type(error).__name__)
+        try:
+            page_thread.join(timeout=2)
+        except Exception as error:
+            failures.append(str(error) or type(error).__name__)
     if failures:
         report["error"] = failures[0]
     return not failures, report
@@ -354,9 +348,7 @@ def run_with_deadline() -> tuple[bool, dict]:
     receiver_thread.join()
     receiver.close()
     worker.close()
-    if succeeded:
-        return True, result
-    return False, result
+    return succeeded, result
 
 
 def main() -> int:

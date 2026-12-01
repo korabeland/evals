@@ -2351,8 +2351,10 @@ def test_aid_stages_only_named_companions(rig, tmp_path):
     assert (staged / "SKILL.md").read_text().startswith("---\nname: page-check")
     assert (workspace / "page_check.py").read_text() == "print('checked')\n"
     assert not (workspace / "unrelated.txt").exists()
+    (workspace / "AGENTS.md").write_text("unrelated context")
     aid_mod.unstage(workspace, aid)
     assert not (workspace / "page_check.py").exists()
+    assert (workspace / "AGENTS.md").read_text() == "unrelated context"
 
 
 def test_aid_unstage_attempts_all_removals_and_surfaces_failures(rig, tmp_path):
@@ -2361,13 +2363,17 @@ def test_aid_unstage_attempts_all_removals_and_surfaces_failures(rig, tmp_path):
     workspace.mkdir()
     aid = aid_mod.resolve("page-check", aids_dir)
     aid_mod.stage(aid, workspace)
-    (workspace / "AGENTS.md").mkdir()
+    skill_directory = workspace / ".aid-skills"
+    shutil.rmtree(skill_directory)
+    skill_directory.write_text("unremovable staged location")
+    (workspace / "AGENTS.md").write_text("unrelated context")
 
     with pytest.raises(OSError):
         aid_mod.unstage(workspace, aid)
 
-    assert not (workspace / ".aid-skills").exists()
+    assert skill_directory.is_file()
     assert not (workspace / "page_check.py").exists()
+    assert (workspace / "AGENTS.md").read_text() == "unrelated context"
 
 
 def test_context_aid_stages_resolved_bytes(rig, tmp_path):
@@ -2378,11 +2384,14 @@ def test_context_aid_stages_resolved_bytes(rig, tmp_path):
     source.write_text("changed context\n")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    skill_location = workspace / ".aid-skills"
+    skill_location.write_text("unrelated skill location")
 
     staged = aid_mod.stage(aid, workspace)
 
     assert staged.read_bytes() == original
     aid_mod.unstage(workspace, aid)
+    assert skill_location.read_text() == "unrelated skill location"
 
 
 def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):

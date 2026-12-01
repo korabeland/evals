@@ -120,9 +120,13 @@ def stage(aid: Aid, ws: Path) -> Path:
 
 def unstage(ws: Path, aid: Aid) -> None:
     """Remove every staged aid file, whether or not the agent touched it."""
+    primary = (
+        (ws / STAGED_CONTEXT, False)
+        if aid.kind == "context"
+        else (ws / STAGED_SKILL_DIR, True)
+    )
     removals = [
-        (ws / STAGED_CONTEXT, False),
-        (ws / STAGED_SKILL_DIR, True),
+        primary,
         *((ws / name, False) for name, _contents in aid.support_files),
     ]
     errors = []

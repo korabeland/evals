@@ -750,6 +750,9 @@ def _changed_fraction(
         return 0.0
     if len(before["displayedPixels"]) != len(after["displayedPixels"]):
         return 0.0
+    # Same sample count is not enough: a 800x600 and a 600x800 grid pair unrelated screen positions.
+    if before["columns"] != after["columns"] or before["rows"] != after["rows"]:
+        return 0.0
     mask = before_mask | after_mask
     mask = {i for i in mask if before["displayedPixels"][i] is not None and after["displayedPixels"][i] is not None}
     changed = sum(_color_distance(before["displayedPixels"][i], after["displayedPixels"][i]) > 20 for i in mask)

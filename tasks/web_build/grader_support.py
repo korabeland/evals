@@ -748,8 +748,6 @@ def _changed_fraction(
         return 0.0
     if after_content < 20:
         return 0.0
-    if len(before["displayedPixels"]) != len(after["displayedPixels"]):
-        return 0.0
     # Same sample count is not enough: a 800x600 and a 600x800 grid pair unrelated screen positions.
     if before["columns"] != after["columns"] or before["rows"] != after["rows"]:
         return 0.0

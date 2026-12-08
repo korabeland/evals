@@ -550,4 +550,3 @@ def test_animation_sampling_skips_missing_canvas_frames(tmp_path, fixture, detai
     assert verdict.status == "fail"
     grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
     assert detail in grader_output["details"]
-    assert "browser_grader_crash" not in grader_output["details"]

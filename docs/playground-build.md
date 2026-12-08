@@ -34,7 +34,7 @@ python3 cli.py report --results playground-v5-results.csv
 
 Every v5 prompt ends with "Finish when the three files are written. No closing summary is needed."
 
-Grading differences from v4, all behind options so v4 and web-build grade exactly as before:
+The v5-specific options are separate; the longer animation window applies to v3, v4, and web-build:
 
 - **G1, grade late files.** `grade_late_timeouts = true` in the pack's `pack.toml`. When the 300 s agent limit hits and all three files are on disk, the runner grades them and appends `;finished_late=1` to the row's `condition`. An attempt with a missing file stays a plain `timeout` failure. Reports ignore the marker when grouping, so late and in-time attempts share a cell; filter on the marker to tell them apart.
 - **G3, the animation check** stays at 1% of drawn pixels and means only "the page is not frozen". The captain's motion score measures motion quality.

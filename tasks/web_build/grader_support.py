@@ -92,9 +92,16 @@ class _BlockRemoteProxy:
 
 
 GRADER_TIMEOUT_SECONDS = 30
-# Share of drawn pixels that must change after the 240 ms animation wait. web-build keeps 5%;
+# Share of drawn pixels that must change during the animation check. web-build keeps 5%;
 # playground-build-v4 passes 1% because its prompts allow a small animated region.
 DEFAULT_ANIMATION_MIN_FRACTION = 0.05
+# The animation check samples the page every ANIMATION_STEP_MS after startup, up to
+# ANIMATION_SAMPLES times, and passes on the first sample whose change clears the bar.
+# A slow glow pulse with a period of about 3 s can change too little by 240 ms to clear the
+# 20-unit colour bar, and it can return to its starting colour at some later instant, so one
+# sample is not enough. Several samples across about 1.2 s cover both cases.
+ANIMATION_STEP_MS = 240
+ANIMATION_SAMPLES = 5
 # Virtual time after mouse release before sampling the measured input response,
 # giving eased multi-frame changes time to become visible.
 INPUT_SETTLE_WAIT_MS = 1000
@@ -349,9 +356,13 @@ def _grade_in_browser(
                     errors.append("blank_canvas")
 
             if require_animation:
-                _advance_clock(page, 240, errors)
-                animated = _sample(page, sample_page)
-                animation_changed = _changed_fraction(before, animated)
+                animation_changed = 0.0
+                for _ in range(ANIMATION_SAMPLES):
+                    _advance_clock(page, ANIMATION_STEP_MS, errors)
+                    animated = _sample(page, sample_page)
+                    animation_changed = max(animation_changed, _changed_fraction(before, animated))
+                    if animation_changed >= animation_min_fraction:
+                        break
                 if animation_changed < animation_min_fraction:
                     errors.append("animation_not_observed")
 

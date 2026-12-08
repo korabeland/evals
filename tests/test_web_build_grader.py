@@ -41,6 +41,7 @@ def test_pack_is_discovered_with_four_tasks():
         ("good_interactive", "t3_mouse_orbit"),
         ("good_animated", "t2_animated_orbit"),
         ("good_sparse_interactive", "t4_ascii_pyramid"),
+        ("good_slow_pulse", "t2_animated_orbit"),
         ("good_equal_brightness_colors", "t1_canvas_card"),
         ("good_transparent_canvas", "t1_canvas_card"),
         ("good_held_drag", "t3_mouse_orbit"),
@@ -99,6 +100,31 @@ def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
         assert grader_output["remote_websockets"] == ["wss://example.com/socket"]
     if fixture == "broken_remote_worker_websocket":
         assert any(url.startswith("wss://example.com") for url in grader_output["remote_websockets"])
+
+
+def test_slow_pulse_passes_while_the_same_scene_held_still_fails(tmp_path):
+    # In the first 240 ms the pulse moves the disc's colour by less than the 20-unit bar, so the
+    # old single 240 ms window reads it as still. A later sample within 1.2 s clears the bar.
+    # The twin page draws the same scene with the pulse switched off, so the only difference
+    # between the two verdicts is the pulse.
+    pulsing = tmp_path / "pulsing"
+    shutil.copytree(FIXTURES / "good_slow_pulse", pulsing)
+    pulsing_verdict = grade(load_task(PACK / "t2_animated_orbit"), pulsing)
+    assert pulsing_verdict == Verdict("pass", ""), pulsing_verdict
+
+    held = tmp_path / "held"
+    shutil.copytree(FIXTURES / "good_slow_pulse", held)
+    pulse_line = "pulse=0.5-0.5*Math.cos(2*Math.PI*(Date.now()-start)/3000);"
+    source = (held / "app.js").read_text()
+    assert source.count(pulse_line) == 1
+    (held / "app.js").write_text(source.replace(pulse_line, "pulse=0.5;"))
+
+    verdict = grade(load_task(PACK / "t2_animated_orbit"), held)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((held / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert grader_output["details"] == ["animation_not_observed"]
+    assert grader_output["animation_changed_fraction"] < 0.05
 
 
 def test_canvas_visibility_uses_content_geometry_and_displayed_contrast(tmp_path):

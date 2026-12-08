@@ -357,16 +357,20 @@ def _grade_in_browser(
 
             if require_animation:
                 animation_changed = 0.0
-                earlier_frames = [
-                    (
-                        before,
-                        _visible_foreground_mask(before, include_broad_contrast=False),
-                        _displayed_content(before),
+                earlier_frames = []
+                if before and before.get("ok"):
+                    earlier_frames.append(
+                        (
+                            before,
+                            _visible_foreground_mask(before, include_broad_contrast=False),
+                            _displayed_content(before),
+                        )
                     )
-                ]
                 for _ in range(ANIMATION_SAMPLES):
                     _advance_clock(page, ANIMATION_STEP_MS, errors)
                     animated = _sample(page, sample_page)
+                    if not animated or not animated.get("ok"):
+                        continue
                     animated_mask = _visible_foreground_mask(animated, include_broad_contrast=False)
                     animated_content = _displayed_content(animated)
                     animation_changed = max(
@@ -385,90 +389,94 @@ def _grade_in_browser(
                     errors.append("animation_not_observed")
 
             if require_input:
-                canvas = page.locator("canvas").first
-                try:
-                    box = canvas.bounding_box(timeout=1000)
-                except PlaywrightError:
-                    box = None
-                if box:
-                    step_threshold = 0.05 if input_steps == 1 else 0.03
-                    drag_width = 0.24 if input_steps == 1 else 0.45
-                    drag_height = 0.15 if input_steps == 1 else 0.3
+                step_threshold = 0.05 if input_steps == 1 else 0.03
+                drag_width = 0.24 if input_steps == 1 else 0.45
+                drag_height = 0.15 if input_steps == 1 else 0.3
 
-                    def canvas_box(target):
+                def canvas_box(target):
+                    try:
+                        return target.locator("canvas").first.bounding_box(timeout=1000)
+                    except PlaywrightError:
+                        return None
+
+                def begin_gesture(target, step):
+                    current_box = canvas_box(target)
+                    if not current_box:
+                        return False
+                    x = current_box["x"] + current_box["width"] / 2
+                    y = current_box["y"] + current_box["height"] / 2
+                    offset_x = drag_width if step % 2 == 0 else -drag_width
+                    offset_y = drag_height if step < 2 else -drag_height
+                    target.mouse.move(x, y)
+                    target.mouse.down()
+                    target.mouse.move(
+                        x + current_box["width"] * offset_x,
+                        y + current_box["height"] * offset_y,
+                        steps=3,
+                    )
+                    return True
+
+                if input_steps > 1:
+                    input_step_fractions = [0.0] * input_steps
+                for step in range(input_steps):
+                    replay_failed = False
+                    if input_steps > 1:
                         try:
-                            return target.locator("canvas").first.bounding_box(timeout=1000)
+                            page.goto(url, wait_until="load", timeout=7000)
+                            control_page.goto(url, wait_until="load", timeout=7000)
                         except PlaywrightError:
-                            return None
-
-                    def begin_gesture(target, step):
-                        current_box = canvas_box(target)
-                        if not current_box:
-                            return False
-                        x = current_box["x"] + current_box["width"] / 2
-                        y = current_box["y"] + current_box["height"] / 2
-                        offset_x = drag_width if step % 2 == 0 else -drag_width
-                        offset_y = drag_height if step < 2 else -drag_height
-                        target.mouse.move(x, y)
-                        target.mouse.down()
-                        target.mouse.move(
-                            x + current_box["width"] * offset_x,
-                            y + current_box["height"] * offset_y,
-                            steps=3,
-                        )
-                        return True
-
-                    for step in range(input_steps):
-                        if input_steps > 1:
-                            try:
-                                page.goto(url, wait_until="load", timeout=7000)
-                                control_page.goto(url, wait_until="load", timeout=7000)
-                            except PlaywrightError:
-                                errors.append("page.load")
-                            _advance_clock(page, startup_wait_ms, errors)
-                            for previous_step in range(step):
-                                begin_gesture(page, previous_step)
-                                begin_gesture(control_page, previous_step)
-                                _advance_clock(page, 160, errors)
-                                page.mouse.up()
-                                control_page.mouse.up()
-                                _advance_clock(page, 160, errors)
-                        if input_steps == 1:
-                            reference_animations = before.get("animationStates", []) if before else []
-                            step_before = before
-                        else:
-                            step_before = _sample(page, sample_page)
-                            reference_animations = step_before.get("animationStates", [])
-                        control_before = _sample(control_page, sample_page, reference_animations)
-                        if not begin_gesture(page, step):
-                            errors.append("no_canvas")
-                            continue
-                        _advance_clock(page, 160, errors)
-                        page.mouse.up()
-                        _advance_clock(page, INPUT_SETTLE_WAIT_MS, errors)
-                        after = _sample(page, sample_page, reference_animations)
-                        control_after = _sample(control_page, sample_page, reference_animations)
-                        response = _input_response_fraction(step_before, after, control_before, control_after)
+                            errors.append("page.load")
+                        _advance_clock(page, startup_wait_ms, errors)
+                        for previous_step in range(step):
+                            page_started = begin_gesture(page, previous_step)
+                            control_started = begin_gesture(control_page, previous_step)
+                            _advance_clock(page, 160, errors)
+                            page.mouse.up()
+                            control_page.mouse.up()
+                            _advance_clock(page, 160, errors)
+                            if not page_started or not control_started:
+                                errors.append(f"no_input_response_step_{previous_step + 1}")
+                                replay_failed = True
+                                break
+                    if replay_failed:
+                        continue
+                    if input_steps == 1:
+                        reference_animations = before.get("animationStates", []) if before else []
+                        step_before = before
+                    else:
+                        step_before = _sample(page, sample_page)
+                        reference_animations = step_before.get("animationStates", [])
+                    control_before = _sample(control_page, sample_page, reference_animations)
+                    if not begin_gesture(page, step):
+                        errors.append(f"no_input_response_step_{step + 1}" if input_steps > 1 else "no_canvas")
+                        continue
+                    _advance_clock(page, 160, errors)
+                    page.mouse.up()
+                    _advance_clock(page, INPUT_SETTLE_WAIT_MS, errors)
+                    after = _sample(page, sample_page, reference_animations)
+                    control_after = _sample(control_page, sample_page, reference_animations)
+                    response = _input_response_fraction(step_before, after, control_before, control_after)
+                    if input_steps > 1:
+                        input_step_fractions[step] = response
+                    else:
                         input_step_fractions.append(response)
-                        if response < step_threshold:
-                            failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
-                            errors.append(failure)
-                    input_changed = input_step_fractions[0] if input_step_fractions else 0.0
-                    if check_after_input:
-                        _advance_clock(page, 500, errors)
-                        final = _sample(page, sample_page)
-                        after_input_diagnostics = {
-                            "fixture_state": page.evaluate("() => window.__breaksAfterUse ?? null"),
-                            "sample": {
-                                "variance": final.get("variance", 0) if final else 0,
-                                "displayed_content_count": _displayed_content(final) if final else 0,
-                                "canvas_color_count": _canvas_color_count(final),
-                            },
-                        }
-                        if not final or not final.get("ok") or _canvas_color_count(final) < 2:
-                            errors.append("blank_after_input")
-                else:
-                    errors.append("no_canvas")
+                    if response < step_threshold:
+                        failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
+                        errors.append(failure)
+                input_changed = input_step_fractions[0] if input_step_fractions else 0.0
+                if check_after_input:
+                    _advance_clock(page, 500, errors)
+                    final = _sample(page, sample_page)
+                    after_input_diagnostics = {
+                        "fixture_state": page.evaluate("() => window.__breaksAfterUse ?? null"),
+                        "sample": {
+                            "variance": final.get("variance", 0) if final else 0,
+                            "displayed_content_count": _displayed_content(final) if final else 0,
+                            "canvas_color_count": _canvas_color_count(final),
+                        },
+                    }
+                    if not final or not final.get("ok") or _canvas_color_count(final) < 2:
+                        errors.append("blank_after_input")
             if workers_created:
                 proxy.wait_for_websocket(0.5)
     except PlaywrightError as error:
@@ -746,21 +754,19 @@ _SCREEN_SAMPLE = """async ({screenshot, baselineScreenshot, positions, viewport}
 def _changed_fraction(
     before: dict,
     after: dict,
-    before_mask: set[int] | None = None,
-    after_mask: set[int] | None = None,
-    before_content: int | None = None,
-    after_content: int | None = None,
+    before_mask: set[int],
+    after_mask: set[int],
+    before_content: int,
+    after_content: int,
 ) -> float:
     if not before or not after or not before.get("ok") or not after.get("ok"):
         return 0.0
-    if (before_content if before_content is not None else _displayed_content(before)) < 20:
+    if before_content < 20:
         return 0.0
-    if (after_content if after_content is not None else _displayed_content(after)) < 20:
+    if after_content < 20:
         return 0.0
     if len(before["displayedPixels"]) != len(after["displayedPixels"]):
         return 0.0
-    before_mask = before_mask if before_mask is not None else _visible_foreground_mask(before, include_broad_contrast=False)
-    after_mask = after_mask if after_mask is not None else _visible_foreground_mask(after, include_broad_contrast=False)
     mask = before_mask | after_mask
     mask = {i for i in mask if before["displayedPixels"][i] is not None and after["displayedPixels"][i] is not None}
     changed = sum(_color_distance(before["displayedPixels"][i], after["displayedPixels"][i]) > 20 for i in mask)

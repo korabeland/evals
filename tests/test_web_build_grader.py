@@ -70,6 +70,7 @@ def test_known_good_pages_pass(tmp_path, fixture, task_dir):
     ("fixture", "task_dir", "detail"),
     [
         ("broken_blank", "t1_canvas_card", "blank_canvas"),
+        ("broken_blank", "t2_animated_orbit", "blank_canvas"),
         ("broken_invisible", "t1_canvas_card", "blank_canvas"),
         ("broken_occluded", "t1_canvas_card", "blank_canvas"),
         ("broken_no_input", "t3_mouse_orbit", "no_input_response"),
@@ -102,8 +103,7 @@ def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
 
 
 def test_slow_pulse_passes_while_the_same_scene_held_still_fails(tmp_path):
-    # In the first 240 ms the pulse moves the disc's colour by less than the 20-unit bar, so the
-    # old single 240 ms window reads it as still. A later sample within 1.2 s clears the bar.
+    # Every probe stays within the 20-unit bar from startup, but two later samples differ enough.
     # The twin page draws the same scene with the pulse switched off, so the only difference
     # between the two verdicts is the pulse.
     pulsing = tmp_path / "pulsing"

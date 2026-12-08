@@ -389,94 +389,79 @@ def _grade_in_browser(
                     errors.append("animation_not_observed")
 
             if require_input:
-                step_threshold = 0.05 if input_steps == 1 else 0.03
-                drag_width = 0.24 if input_steps == 1 else 0.45
-                drag_height = 0.15 if input_steps == 1 else 0.3
+                canvas = page.locator("canvas").first
+                try:
+                    box = canvas.bounding_box(timeout=1000)
+                except PlaywrightError:
+                    box = None
+                if box:
+                    x = box["x"] + box["width"] / 2
+                    y = box["y"] + box["height"] / 2
+                    step_threshold = 0.05 if input_steps == 1 else 0.03
+                    drag_width = 0.24 if input_steps == 1 else 0.45
+                    drag_height = 0.15 if input_steps == 1 else 0.3
 
-                def canvas_box(target):
-                    try:
-                        return target.locator("canvas").first.bounding_box(timeout=1000)
-                    except PlaywrightError:
-                        return None
+                    def endpoint(step):
+                        offset_x = drag_width if step % 2 == 0 else -drag_width
+                        offset_y = drag_height if step < 2 else -drag_height
+                        return x + box["width"] * offset_x, y + box["height"] * offset_y
 
-                def begin_gesture(target, step):
-                    current_box = canvas_box(target)
-                    if not current_box:
-                        return False
-                    x = current_box["x"] + current_box["width"] / 2
-                    y = current_box["y"] + current_box["height"] / 2
-                    offset_x = drag_width if step % 2 == 0 else -drag_width
-                    offset_y = drag_height if step < 2 else -drag_height
-                    target.mouse.move(x, y)
-                    target.mouse.down()
-                    target.mouse.move(
-                        x + current_box["width"] * offset_x,
-                        y + current_box["height"] * offset_y,
-                        steps=3,
-                    )
-                    return True
+                    def begin_gesture(target, target_x, target_y):
+                        target.mouse.move(x, y)
+                        target.mouse.down()
+                        target.mouse.move(target_x, target_y, steps=3)
 
-                if input_steps > 1:
-                    input_step_fractions = [0.0] * input_steps
-                for step in range(input_steps):
-                    replay_failed = False
-                    if input_steps > 1:
-                        try:
-                            page.goto(url, wait_until="load", timeout=7000)
-                            control_page.goto(url, wait_until="load", timeout=7000)
-                        except PlaywrightError:
-                            errors.append("page.load")
-                        _advance_clock(page, startup_wait_ms, errors)
-                        for previous_step in range(step):
-                            page_started = begin_gesture(page, previous_step)
-                            control_started = begin_gesture(control_page, previous_step)
-                            _advance_clock(page, 160, errors)
-                            page.mouse.up()
-                            control_page.mouse.up()
-                            _advance_clock(page, 160, errors)
-                            if not page_started or not control_started:
-                                errors.append(f"no_input_response_step_{previous_step + 1}")
-                                replay_failed = True
-                                break
-                    if replay_failed:
-                        continue
-                    if input_steps == 1:
-                        reference_animations = before.get("animationStates", []) if before else []
-                        step_before = before
-                    else:
-                        step_before = _sample(page, sample_page)
-                        reference_animations = step_before.get("animationStates", [])
-                    control_before = _sample(control_page, sample_page, reference_animations)
-                    if not begin_gesture(page, step):
-                        errors.append(f"no_input_response_step_{step + 1}" if input_steps > 1 else "no_canvas")
-                        continue
-                    _advance_clock(page, 160, errors)
-                    page.mouse.up()
-                    _advance_clock(page, INPUT_SETTLE_WAIT_MS, errors)
-                    after = _sample(page, sample_page, reference_animations)
-                    control_after = _sample(control_page, sample_page, reference_animations)
-                    response = _input_response_fraction(step_before, after, control_before, control_after)
-                    if input_steps > 1:
-                        input_step_fractions[step] = response
-                    else:
+                    for step in range(input_steps):
+                        if input_steps > 1:
+                            try:
+                                page.goto(url, wait_until="load", timeout=7000)
+                                control_page.goto(url, wait_until="load", timeout=7000)
+                            except PlaywrightError:
+                                errors.append("page.load")
+                            _advance_clock(page, startup_wait_ms, errors)
+                            for previous_step in range(step):
+                                previous_x, previous_y = endpoint(previous_step)
+                                begin_gesture(page, previous_x, previous_y)
+                                begin_gesture(control_page, previous_x, previous_y)
+                                _advance_clock(page, 160, errors)
+                                page.mouse.up()
+                                control_page.mouse.up()
+                                _advance_clock(page, 160, errors)
+                        if input_steps == 1:
+                            reference_animations = before.get("animationStates", []) if before else []
+                            step_before = before
+                        else:
+                            step_before = _sample(page, sample_page)
+                            reference_animations = step_before.get("animationStates", [])
+                        control_before = _sample(control_page, sample_page, reference_animations)
+                        endpoint_x, endpoint_y = endpoint(step)
+                        begin_gesture(page, endpoint_x, endpoint_y)
+                        _advance_clock(page, 160, errors)
+                        page.mouse.up()
+                        _advance_clock(page, INPUT_SETTLE_WAIT_MS, errors)
+                        after = _sample(page, sample_page, reference_animations)
+                        control_after = _sample(control_page, sample_page, reference_animations)
+                        response = _input_response_fraction(step_before, after, control_before, control_after)
                         input_step_fractions.append(response)
-                    if response < step_threshold:
-                        failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
-                        errors.append(failure)
-                input_changed = input_step_fractions[0] if input_step_fractions else 0.0
-                if check_after_input:
-                    _advance_clock(page, 500, errors)
-                    final = _sample(page, sample_page)
-                    after_input_diagnostics = {
-                        "fixture_state": page.evaluate("() => window.__breaksAfterUse ?? null"),
-                        "sample": {
-                            "variance": final.get("variance", 0) if final else 0,
-                            "displayed_content_count": _displayed_content(final) if final else 0,
-                            "canvas_color_count": _canvas_color_count(final),
-                        },
-                    }
-                    if not final or not final.get("ok") or _canvas_color_count(final) < 2:
-                        errors.append("blank_after_input")
+                        if response < step_threshold:
+                            failure = "no_input_response" if input_steps == 1 else f"no_input_response_step_{step + 1}"
+                            errors.append(failure)
+                    input_changed = input_step_fractions[0] if input_step_fractions else 0.0
+                    if check_after_input:
+                        _advance_clock(page, 500, errors)
+                        final = _sample(page, sample_page)
+                        after_input_diagnostics = {
+                            "fixture_state": page.evaluate("() => window.__breaksAfterUse ?? null"),
+                            "sample": {
+                                "variance": final.get("variance", 0) if final else 0,
+                                "displayed_content_count": _displayed_content(final) if final else 0,
+                                "canvas_color_count": _canvas_color_count(final),
+                            },
+                        }
+                        if not final or not final.get("ok") or _canvas_color_count(final) < 2:
+                            errors.append("blank_after_input")
+                else:
+                    errors.append("no_canvas")
             if workers_created:
                 proxy.wait_for_websocket(0.5)
     except PlaywrightError as error:

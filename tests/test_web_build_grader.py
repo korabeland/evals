@@ -70,7 +70,6 @@ def test_known_good_pages_pass(tmp_path, fixture, task_dir):
     ("fixture", "task_dir", "detail"),
     [
         ("broken_blank", "t1_canvas_card", "blank_canvas"),
-        ("broken_blank", "t2_animated_orbit", "blank_canvas"),
         ("broken_invisible", "t1_canvas_card", "blank_canvas"),
         ("broken_occluded", "t1_canvas_card", "blank_canvas"),
         ("broken_no_input", "t3_mouse_orbit", "no_input_response"),
@@ -533,3 +532,22 @@ def test_eased_drag_response_passes_after_settle_wait_and_would_fail_at_160ms(tm
     assert ignored["status"] == "fail", ignored
     assert "no_input_response" in ignored["details"]
     assert ignored["input_changed_fraction"] == 0
+
+
+@pytest.mark.parametrize(
+    ("fixture", "detail"),
+    [
+        ("broken_missing_canvas", "blank_canvas"),
+        ("broken_disappearing_canvas", "animation_not_observed"),
+    ],
+)
+def test_animation_sampling_skips_missing_canvas_frames(tmp_path, fixture, detail):
+    workspace = tmp_path / "workspace"
+    shutil.copytree(FIXTURES / fixture, workspace)
+
+    verdict = grade(load_task(PACK / "t2_animated_orbit"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert detail in grader_output["details"]
+    assert "browser_grader_crash" not in grader_output["details"]

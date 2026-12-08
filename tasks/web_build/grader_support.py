@@ -744,8 +744,6 @@ def _changed_fraction(
     before_content: int,
     after_content: int,
 ) -> float:
-    if not before or not after or not before.get("ok") or not after.get("ok"):
-        return 0.0
     if before_content < 20:
         return 0.0
     if after_content < 20:

@@ -92,9 +92,16 @@ class _BlockRemoteProxy:
 
 
 GRADER_TIMEOUT_SECONDS = 30
-# Share of drawn pixels that must change after the 240 ms animation wait. web-build keeps 5%;
+# Share of drawn pixels that must change during the animation check. web-build keeps 5%;
 # playground-build-v4 passes 1% because its prompts allow a small animated region.
 DEFAULT_ANIMATION_MIN_FRACTION = 0.05
+# The animation check samples the page every ANIMATION_STEP_MS after startup, up to
+# ANIMATION_SAMPLES times, and passes when any pair of sampled frames clears the bar.
+# A slow glow pulse with a period of about 3 s can change too little by 240 ms to clear the
+# 20-unit colour bar, and it can return to its starting colour at some later instant, so one
+# startup comparison is not enough. Several samples across about 1.2 s cover both cases.
+ANIMATION_STEP_MS = 240
+ANIMATION_SAMPLES = 5
 # Virtual time after mouse release before sampling the measured input response,
 # giving eased multi-frame changes time to become visible.
 INPUT_SETTLE_WAIT_MS = 1000
@@ -349,9 +356,35 @@ def _grade_in_browser(
                     errors.append("blank_canvas")
 
             if require_animation:
-                _advance_clock(page, 240, errors)
-                animated = _sample(page, sample_page)
-                animation_changed = _changed_fraction(before, animated)
+                animation_changed = 0.0
+                earlier_frames = []
+                if before and before.get("ok"):
+                    earlier_frames.append(
+                        (
+                            before,
+                            _visible_foreground_mask(before, include_broad_contrast=False),
+                            _displayed_content(before),
+                        )
+                    )
+                for _ in range(ANIMATION_SAMPLES):
+                    _advance_clock(page, ANIMATION_STEP_MS, errors)
+                    animated = _sample(page, sample_page)
+                    if not animated or not animated.get("ok"):
+                        continue
+                    animated_mask = _visible_foreground_mask(animated, include_broad_contrast=False)
+                    animated_content = _displayed_content(animated)
+                    animation_changed = max(
+                        (
+                            animation_changed,
+                            *(
+                                _changed_fraction(earlier, animated, earlier_mask, animated_mask, earlier_content, animated_content)
+                                for earlier, earlier_mask, earlier_content in earlier_frames
+                            ),
+                        )
+                    )
+                    if animation_changed >= animation_min_fraction:
+                        break
+                    earlier_frames.append((animated, animated_mask, animated_content))
                 if animation_changed < animation_min_fraction:
                     errors.append("animation_not_observed")
 
@@ -703,16 +736,22 @@ _SCREEN_SAMPLE = """async ({screenshot, baselineScreenshot, positions, viewport}
 }"""
 
 
-def _changed_fraction(before: dict, after: dict) -> float:
-    if not before or not after or not before.get("ok") or not after.get("ok"):
+def _changed_fraction(
+    before: dict,
+    after: dict,
+    before_mask: set[int],
+    after_mask: set[int],
+    before_content: int,
+    after_content: int,
+) -> float:
+    if before_content < 20:
         return 0.0
-    if _displayed_content(before) < 20 or _displayed_content(after) < 20:
+    if after_content < 20:
         return 0.0
-    if len(before["displayedPixels"]) != len(after["displayedPixels"]):
+    # Same sample count is not enough: a 800x600 and a 600x800 grid pair unrelated screen positions.
+    if before["columns"] != after["columns"] or before["rows"] != after["rows"]:
         return 0.0
-    mask = _visible_foreground_mask(before, include_broad_contrast=False) | _visible_foreground_mask(
-        after, include_broad_contrast=False
-    )
+    mask = before_mask | after_mask
     mask = {i for i in mask if before["displayedPixels"][i] is not None and after["displayedPixels"][i] is not None}
     changed = sum(_color_distance(before["displayedPixels"][i], after["displayedPixels"][i]) > 20 for i in mask)
     return changed / max(1, len(mask))

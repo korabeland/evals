@@ -101,6 +101,26 @@ def test_deliberately_broken_pages_fail(tmp_path, fixture, task_dir, detail):
         assert any(url.startswith("wss://example.com") for url in grader_output["remote_websockets"])
 
 
+def test_slow_pulse_passes_while_the_same_scene_held_still_fails(tmp_path):
+    # Every probe stays within the 20-unit bar from startup, but two later samples differ enough.
+    # The twin page draws the same scene with the pulse switched off, so the only difference
+    # between the two verdicts is the pulse.
+    pulsing = tmp_path / "pulsing"
+    shutil.copytree(FIXTURES / "good_slow_pulse", pulsing)
+    pulsing_verdict = grade(load_task(PACK / "t2_animated_orbit"), pulsing)
+    assert pulsing_verdict == Verdict("pass", ""), pulsing_verdict
+
+    held = tmp_path / "held"
+    shutil.copytree(FIXTURES / "good_held_scene", held)
+
+    verdict = grade(load_task(PACK / "t2_animated_orbit"), held)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((held / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert grader_output["details"] == ["animation_not_observed"]
+    assert grader_output["animation_changed_fraction"] < 0.05
+
+
 def test_canvas_visibility_uses_content_geometry_and_displayed_contrast(tmp_path):
     bordered = tmp_path / "bordered"
     shutil.copytree(FIXTURES / "good_bordered_canvas", bordered)
@@ -512,3 +532,21 @@ def test_eased_drag_response_passes_after_settle_wait_and_would_fail_at_160ms(tm
     assert ignored["status"] == "fail", ignored
     assert "no_input_response" in ignored["details"]
     assert ignored["input_changed_fraction"] == 0
+
+
+@pytest.mark.parametrize(
+    ("fixture", "detail"),
+    [
+        ("broken_missing_canvas", "blank_canvas"),
+        ("broken_disappearing_canvas", "animation_not_observed"),
+    ],
+)
+def test_animation_sampling_skips_missing_canvas_frames(tmp_path, fixture, detail):
+    workspace = tmp_path / "workspace"
+    shutil.copytree(FIXTURES / fixture, workspace)
+
+    verdict = grade(load_task(PACK / "t2_animated_orbit"), workspace)
+
+    assert verdict.status == "fail"
+    grader_output = json.loads((workspace / "grader_stdout.txt").read_text().splitlines()[-1])
+    assert detail in grader_output["details"]

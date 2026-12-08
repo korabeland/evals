@@ -96,10 +96,10 @@ GRADER_TIMEOUT_SECONDS = 30
 # playground-build-v4 passes 1% because its prompts allow a small animated region.
 DEFAULT_ANIMATION_MIN_FRACTION = 0.05
 # The animation check samples the page every ANIMATION_STEP_MS after startup, up to
-# ANIMATION_SAMPLES times, and passes on the first sample whose change clears the bar.
+# ANIMATION_SAMPLES times, and passes when any pair of sampled frames clears the bar.
 # A slow glow pulse with a period of about 3 s can change too little by 240 ms to clear the
 # 20-unit colour bar, and it can return to its starting colour at some later instant, so one
-# sample is not enough. Several samples across about 1.2 s cover both cases.
+# startup comparison is not enough. Several samples across about 1.2 s cover both cases.
 ANIMATION_STEP_MS = 240
 ANIMATION_SAMPLES = 5
 # Virtual time after mouse release before sampling the measured input response,
@@ -357,12 +357,30 @@ def _grade_in_browser(
 
             if require_animation:
                 animation_changed = 0.0
+                earlier_frames = [
+                    (
+                        before,
+                        _visible_foreground_mask(before, include_broad_contrast=False),
+                        _displayed_content(before),
+                    )
+                ]
                 for _ in range(ANIMATION_SAMPLES):
                     _advance_clock(page, ANIMATION_STEP_MS, errors)
                     animated = _sample(page, sample_page)
-                    animation_changed = max(animation_changed, _changed_fraction(before, animated))
+                    animated_mask = _visible_foreground_mask(animated, include_broad_contrast=False)
+                    animated_content = _displayed_content(animated)
+                    animation_changed = max(
+                        (
+                            animation_changed,
+                            *(
+                                _changed_fraction(earlier, animated, earlier_mask, animated_mask, earlier_content, animated_content)
+                                for earlier, earlier_mask, earlier_content in earlier_frames
+                            ),
+                        )
+                    )
                     if animation_changed >= animation_min_fraction:
                         break
+                    earlier_frames.append((animated, animated_mask, animated_content))
                 if animation_changed < animation_min_fraction:
                     errors.append("animation_not_observed")
 
@@ -373,21 +391,32 @@ def _grade_in_browser(
                 except PlaywrightError:
                     box = None
                 if box:
-                    x = box["x"] + box["width"] / 2
-                    y = box["y"] + box["height"] / 2
                     step_threshold = 0.05 if input_steps == 1 else 0.03
                     drag_width = 0.24 if input_steps == 1 else 0.45
                     drag_height = 0.15 if input_steps == 1 else 0.3
 
-                    def endpoint(step):
+                    def canvas_box(target):
+                        try:
+                            return target.locator("canvas").first.bounding_box(timeout=1000)
+                        except PlaywrightError:
+                            return None
+
+                    def begin_gesture(target, step):
+                        current_box = canvas_box(target)
+                        if not current_box:
+                            return False
+                        x = current_box["x"] + current_box["width"] / 2
+                        y = current_box["y"] + current_box["height"] / 2
                         offset_x = drag_width if step % 2 == 0 else -drag_width
                         offset_y = drag_height if step < 2 else -drag_height
-                        return x + box["width"] * offset_x, y + box["height"] * offset_y
-
-                    def begin_gesture(target, target_x, target_y):
                         target.mouse.move(x, y)
                         target.mouse.down()
-                        target.mouse.move(target_x, target_y, steps=3)
+                        target.mouse.move(
+                            x + current_box["width"] * offset_x,
+                            y + current_box["height"] * offset_y,
+                            steps=3,
+                        )
+                        return True
 
                     for step in range(input_steps):
                         if input_steps > 1:
@@ -398,9 +427,8 @@ def _grade_in_browser(
                                 errors.append("page.load")
                             _advance_clock(page, startup_wait_ms, errors)
                             for previous_step in range(step):
-                                previous_x, previous_y = endpoint(previous_step)
-                                begin_gesture(page, previous_x, previous_y)
-                                begin_gesture(control_page, previous_x, previous_y)
+                                begin_gesture(page, previous_step)
+                                begin_gesture(control_page, previous_step)
                                 _advance_clock(page, 160, errors)
                                 page.mouse.up()
                                 control_page.mouse.up()
@@ -412,8 +440,9 @@ def _grade_in_browser(
                             step_before = _sample(page, sample_page)
                             reference_animations = step_before.get("animationStates", [])
                         control_before = _sample(control_page, sample_page, reference_animations)
-                        endpoint_x, endpoint_y = endpoint(step)
-                        begin_gesture(page, endpoint_x, endpoint_y)
+                        if not begin_gesture(page, step):
+                            errors.append("no_canvas")
+                            continue
                         _advance_clock(page, 160, errors)
                         page.mouse.up()
                         _advance_clock(page, INPUT_SETTLE_WAIT_MS, errors)
@@ -714,16 +743,25 @@ _SCREEN_SAMPLE = """async ({screenshot, baselineScreenshot, positions, viewport}
 }"""
 
 
-def _changed_fraction(before: dict, after: dict) -> float:
+def _changed_fraction(
+    before: dict,
+    after: dict,
+    before_mask: set[int] | None = None,
+    after_mask: set[int] | None = None,
+    before_content: int | None = None,
+    after_content: int | None = None,
+) -> float:
     if not before or not after or not before.get("ok") or not after.get("ok"):
         return 0.0
-    if _displayed_content(before) < 20 or _displayed_content(after) < 20:
+    if (before_content if before_content is not None else _displayed_content(before)) < 20:
+        return 0.0
+    if (after_content if after_content is not None else _displayed_content(after)) < 20:
         return 0.0
     if len(before["displayedPixels"]) != len(after["displayedPixels"]):
         return 0.0
-    mask = _visible_foreground_mask(before, include_broad_contrast=False) | _visible_foreground_mask(
-        after, include_broad_contrast=False
-    )
+    before_mask = before_mask if before_mask is not None else _visible_foreground_mask(before, include_broad_contrast=False)
+    after_mask = after_mask if after_mask is not None else _visible_foreground_mask(after, include_broad_contrast=False)
+    mask = before_mask | after_mask
     mask = {i for i in mask if before["displayedPixels"][i] is not None and after["displayedPixels"][i] is not None}
     changed = sum(_color_distance(before["displayedPixels"][i], after["displayedPixels"][i]) > 20 for i in mask)
     return changed / max(1, len(mask))

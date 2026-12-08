@@ -41,7 +41,6 @@ def test_pack_is_discovered_with_four_tasks():
         ("good_interactive", "t3_mouse_orbit"),
         ("good_animated", "t2_animated_orbit"),
         ("good_sparse_interactive", "t4_ascii_pyramid"),
-        ("good_slow_pulse", "t2_animated_orbit"),
         ("good_equal_brightness_colors", "t1_canvas_card"),
         ("good_transparent_canvas", "t1_canvas_card"),
         ("good_held_drag", "t3_mouse_orbit"),
@@ -113,11 +112,7 @@ def test_slow_pulse_passes_while_the_same_scene_held_still_fails(tmp_path):
     assert pulsing_verdict == Verdict("pass", ""), pulsing_verdict
 
     held = tmp_path / "held"
-    shutil.copytree(FIXTURES / "good_slow_pulse", held)
-    pulse_line = "pulse=0.5-0.5*Math.cos(2*Math.PI*(Date.now()-start)/3000);"
-    source = (held / "app.js").read_text()
-    assert source.count(pulse_line) == 1
-    (held / "app.js").write_text(source.replace(pulse_line, "pulse=0.5;"))
+    shutil.copytree(FIXTURES / "good_held_scene", held)
 
     verdict = grade(load_task(PACK / "t2_animated_orbit"), held)
 

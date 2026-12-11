@@ -396,6 +396,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             native = (anthropic_request if anthropic else native_request)(
                 obj, proxy.request_settings
             )
+            applied_max_tokens = (
+                native["options"].get("num_predict")
+                if proxy.request_settings.get("max_tokens") is not None
+                else None
+            )
         except (ValueError, KeyError, TypeError) as exc:
             payload = json.dumps(
                 {
@@ -578,6 +583,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 for k, v in proxy.request_settings.items()
                 if v is not None and k not in proxy.unsupported_settings
             )
+            if (
+                applied_max_tokens is not None
+                and "max_tokens" not in proxy.unsupported_settings
+            ):
+                proxy.record_applied_max_tokens(applied_max_tokens, generation=gen)
             if hasattr(self, "_evidence_id"):
                 self._evidence_usage = _usage_from_obj(last)
             proxy.metrics.add_call(
@@ -739,6 +749,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self._native_chat(body, anthropic=True)
             return
         applied = set()
+        applied_max_tokens = None
         if self.command == "POST" and body and proxy.request_settings:
             obj = json.loads(body)
             if path in ("/api/chat", "/api/generate"):
@@ -767,9 +778,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     applied.add("thinking")
                 cap = proxy.request_settings.get("max_tokens")
                 if cap is not None:
-                    obj["options"]["num_predict"] = min(
+                    applied_max_tokens = min(
                         cap, obj["options"].get("num_predict", cap)
                     )
+                    obj["options"]["num_predict"] = applied_max_tokens
                     applied.add("max_tokens")
             elif path.endswith("/chat/completions"):
                 if proxy.request_settings.get("temperature") is not None:
@@ -794,7 +806,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         if "max_completion_tokens" in obj
                         else "max_tokens"
                     )
-                    obj[token_field] = min(cap, obj.get(token_field, cap))
+                    applied_max_tokens = min(cap, obj.get(token_field, cap))
+                    obj[token_field] = applied_max_tokens
                     applied.add("max_tokens")
             elif path.endswith("/messages"):
                 if proxy.request_settings.get("temperature") is not None:
@@ -815,7 +828,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     applied.add("thinking")
                 cap = proxy.request_settings.get("max_tokens")
                 if cap is not None:
-                    obj["max_tokens"] = min(cap, obj.get("max_tokens", cap))
+                    applied_max_tokens = min(cap, obj.get("max_tokens", cap))
+                    obj["max_tokens"] = applied_max_tokens
                     applied.add("max_tokens")
             body = json.dumps(obj).encode()
         body = _ensure_v1_usage(path, self.command, body)
@@ -905,6 +919,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
         if resp.status == 200:
             proxy.applied_settings.update(applied - proxy.unsupported_settings)
+            if (
+                applied_max_tokens is not None
+                and "max_tokens" not in proxy.unsupported_settings
+            ):
+                proxy.record_applied_max_tokens(applied_max_tokens, generation=gen)
         elif resp.status >= 400:
             proxy.metrics.add_error(
                 generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}"
@@ -1143,7 +1162,9 @@ class LoggingProxy:
         }
         self.request_settings = {}
         self.applied_settings = set()
+        self.applied_max_tokens = []
         self.unsupported_settings = set()
+        self._settings_lock = threading.Lock()
         self.native_settings = True
         self.reasoning_provider = "ollama"
         self.port = port
@@ -1160,6 +1181,15 @@ class LoggingProxy:
         self._request_ids = {}
         self._request_count = 0
         self._sample_budget = 32768
+
+    def record_applied_max_tokens(self, value, generation=None):
+        with self._settings_lock:
+            if (
+                generation is not None
+                and generation != self.metrics.current_generation()
+            ):
+                return
+            self.applied_max_tokens.append(value)
 
     def retain_mini_evidence(self, workspace, prompt):
         """Enable bounded request evidence and abandonment fencing for mini."""

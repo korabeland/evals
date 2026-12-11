@@ -1120,3 +1120,285 @@ def test_local_unsupported_disabling_does_not_enable_thinking(
         runner._runtime_settings(
             ModelEntry("local", "m", "local", thinking=requested), "http://unused"
         )
+
+
+@pytest.mark.parametrize("path", ["/v1/chat/completions", "/v1/messages"])
+def test_native_proxy_records_actual_applied_max_tokens(path):
+    from test_proxy import content_length_responder
+
+    answer = {
+        "message": {"content": "done"},
+        "done": True,
+        "prompt_eval_count": 3,
+        "eval_count": 2,
+    }
+    with stub_upstream(content_length_responder(json.dumps(answer).encode())) as (
+        port,
+        received,
+    ):
+        proxy = LoggingProxy(f"http://127.0.0.1:{port}", free_port())
+        proxy.request_settings = {"max_tokens": 49152}
+        proxy.start()
+        try:
+            for client_limit in (8192, 16384, 64000):
+                request = {
+                    "model": "m",
+                    "max_tokens": client_limit,
+                    "stream": False,
+                    "messages": [{"role": "user", "content": "work"}],
+                }
+                status, _ = call(proxy, path=path, body=json.dumps(request).encode())
+                assert status == 200
+            assert [
+                json.loads(req["body"])["options"]["num_predict"] for req in received
+            ] == [8192, 16384, 49152]
+            assert proxy.applied_max_tokens == [8192, 16384, 49152]
+            assert "max_tokens" in proxy.applied_settings
+        finally:
+            proxy.stop()
+
+
+@pytest.mark.parametrize(
+    "path, body, check",
+    [
+        (
+            "/api/chat",
+            {"model": "m", "messages": [], "options": {"num_predict": 16384}},
+            lambda sent: sent["options"]["num_predict"],
+        ),
+        (
+            "/v1/chat/completions",
+            {"model": "m", "messages": [], "max_tokens": 16384},
+            lambda sent: sent["max_tokens"],
+        ),
+        (
+            "/v1/chat/completions",
+            {"model": "m", "messages": [], "max_completion_tokens": 16384},
+            lambda sent: sent["max_completion_tokens"],
+        ),
+        (
+            "/v1/messages",
+            {"model": "m", "messages": [], "max_tokens": 16384},
+            lambda sent: sent["max_tokens"],
+        ),
+    ],
+)
+def test_passthrough_proxy_records_actual_applied_max_tokens(path, body, check):
+    from test_proxy import content_length_responder
+
+    with stub_upstream(
+        content_length_responder(b'{"usage":{"prompt_tokens":3,"completion_tokens":2}}')
+    ) as (port, received):
+        proxy = LoggingProxy(f"http://127.0.0.1:{port}", free_port())
+        proxy.native_settings = False
+        proxy.request_settings = {"max_tokens": 49152}
+        proxy.start()
+        try:
+            status, _ = call(proxy, path=path, body=json.dumps(body).encode())
+            assert status == 200
+            assert check(json.loads(received[0]["body"])) == 16384
+            assert proxy.applied_max_tokens == [16384]
+            assert "max_tokens" in proxy.applied_settings
+        finally:
+            proxy.stop()
+
+
+def test_rejected_request_does_not_record_applied_max_tokens():
+    def rejected(handler):
+        handler.send_response(400)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    with stub_upstream(rejected) as (port, _):
+        proxy = LoggingProxy(f"http://127.0.0.1:{port}", free_port())
+        proxy.request_settings = {"max_tokens": 49152}
+        proxy.start()
+        try:
+            request = {
+                "model": "m",
+                "max_tokens": 16384,
+                "stream": False,
+                "messages": [{"role": "user", "content": "work"}],
+            }
+            status, _ = call(
+                proxy, path="/v1/chat/completions", body=json.dumps(request).encode()
+            )
+            assert status == 400
+            assert proxy.applied_max_tokens == []
+            assert "max_tokens" not in proxy.applied_settings
+        finally:
+            proxy.stop()
+
+
+def test_runner_reports_effective_max_tokens_when_client_sends_smaller_limit(
+    tmp_path, monkeypatch
+):
+    import os
+    import sys
+    import types
+    import config
+    import publish_results
+    import report
+    import resultslog
+    import runner
+    import workspace
+    from test_runner import make_pack, write_script
+
+    tasks_dir = make_pack(tmp_path)
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        '["toy-model"]\n'
+        'tag = "toy-model:latest"\n'
+        'backend = "local"\n'
+        "context_length = 8192\n"
+        "max_tokens = 49152\n"
+        "temperature = 0.2\n"
+    )
+    results_path = tmp_path / "results.csv"
+
+    # Seed an older row without applied_max_tokens to verify append-only compatibility.
+    resultslog.append(
+        results_path,
+        {
+            "run_id": "older-row",
+            "timestamp": "2026-12-01T00:00:00Z",
+            "model_tag": "older-model:latest",
+            "backend_type": "local",
+            "backend_name": "local",
+            "harness": "fake",
+            "task_pack": "toy-pack",
+            "task_pack_version": "1",
+            "task": "toy",
+            "repetition_index": 0,
+            "sampling_params": json.dumps(
+                {"requested": {"max_tokens": 49152}, "effective": {"max_tokens": 49152}}
+            ),
+            "status": "pass",
+        },
+    )
+    before_csv = results_path.read_text(encoding="utf-8")
+
+    def upstream_responder(handler):
+        if handler.path == "/api/show":
+            payload = json.dumps({"details": {"format": "gguf"}}).encode()
+        elif handler.path == "/api/tags":
+            payload = json.dumps({"models": []}).encode()
+        elif handler.path == "/api/ps":
+            payload = json.dumps({"models": []}).encode()
+        else:
+            payload = json.dumps(
+                {
+                    "message": {"content": "READY"},
+                    "done": True,
+                    "prompt_eval_count": 10,
+                    "eval_count": 5,
+                }
+            ).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(payload)))
+        handler.end_headers()
+        handler.wfile.write(payload)
+
+    script = write_script(
+        tmp_path,
+        "harness.py",
+        (
+            "import json, os, urllib.request\n"
+            "url = os.environ['EVAL_PROXY_URL'] + '/v1/chat/completions'\n"
+            "for limit in (8192, 16384):\n"
+            "    req = urllib.request.Request(\n"
+            "        url,\n"
+            "        json.dumps({\n"
+            "            'model': 'toy-model:latest',\n"
+            "            'messages': [{'role': 'user', 'content': 'go'}],\n"
+            "            'stream': False,\n"
+            "            'max_tokens': limit,\n"
+            "        }).encode(),\n"
+            "        {'Content-Type': 'application/json'},\n"
+            "    )\n"
+            "    with urllib.request.urlopen(req, timeout=5) as resp:\n"
+            "        resp.read()\n"
+            "open('output.txt', 'w').write('READY')\n"
+        ),
+    )
+
+    adapters = {
+        "fake": types.SimpleNamespace(
+            command=lambda prompt, entry, proxy_url: (
+                [sys.executable, str(script)],
+                {**os.environ, "EVAL_PROXY_URL": proxy_url},
+            ),
+            version=lambda: "fake 1.0",
+        )
+    }
+    monkeypatch.setattr(runner, "get_adapter", lambda name: adapters[name])
+    monkeypatch.setattr(config, "HARNESSES", adapters)
+    monkeypatch.setattr(runner, "PROXY_PORT", free_port())
+
+    created = []
+    real_create = workspace.create
+
+    def track_create(task_obj):
+        ws = real_create(task_obj)
+        created.append(ws)
+        return ws
+
+    monkeypatch.setattr(workspace, "create", track_create)
+
+    with stub_upstream(upstream_responder) as (upstream_port, received):
+        monkeypatch.setattr(
+            runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{upstream_port}"
+        )
+        rc = runner.run(
+            ["toy-model"],
+            ["fake"],
+            "toy-pack",
+            models_toml=models_toml,
+            tasks_dir=tasks_dir,
+            results_path=results_path,
+            keep_passing_workspaces=True,
+        )
+        assert rc == 0
+
+        chat_requests = [
+            json.loads(r["body"]) for r in received if r["path"] == "/api/chat"
+        ]
+        assert [r["options"]["num_predict"] for r in chat_requests] == [8192, 16384]
+
+    settings_json = json.loads((created[0] / "settings.json").read_text())
+    assert settings_json["requested"]["max_tokens"] == 49152
+    assert settings_json["sent"]["max_tokens"] == 16384
+    assert "max_tokens" in settings_json["applied"]
+    assert settings_json["applied_max_tokens"] == {
+        "configured": 49152,
+        "max": 16384,
+        "values": [8192, 16384],
+    }
+
+    after_csv = results_path.read_text(encoding="utf-8")
+    is_append_only, added = publish_results._append_only(before_csv, after_csv)
+    assert is_append_only is True
+    assert len(added) == 1
+
+    rows = resultslog.read(results_path)
+    assert len(rows) == 2
+    metadata = json.loads(rows[1]["sampling_params"])
+    assert metadata["requested"]["max_tokens"] == 49152
+    assert metadata["effective"]["max_tokens"] == 16384
+    assert metadata["applied_max_tokens"] == {
+        "configured": 49152,
+        "max": 16384,
+        "values": [8192, 16384],
+    }
+
+    import io
+    import shutil
+    buf = io.StringIO()
+    assert report.run(path=results_path, out=buf, fmt="json") == 0
+    report_payload = json.loads(buf.getvalue())
+    new_cell = next(
+        c for c in report_payload["cells"] if c["model_tag"] == "toy-model:latest"
+    )
+    assert new_cell["measurement"]["max_tokens"] == 16384
+    shutil.rmtree(created[0], ignore_errors=True)

@@ -2,7 +2,7 @@
 
 The smoke pack is coding-python version 2. Historical version 1 rows remain unchanged and reports never pool the versions. Version 2 closes the calculator preservation, word-count edge-case, hard-coded CSV and password mutation gaps.
 
-Coding-python-ladder version 1 contains three T1 tasks and three T2 tasks. The tasks are original. T1 checks parser rules, room allocation and a CSV CLI. T2 checks persistent reservations, a compatible multi-file rename and two implementations of an event journal. The graders and their fixtures stay outside the agent workspace. Each task declares its agent cap; the standard pass currently gives both T1 and T2 a 600-second cap. Grader timeouts remain separate.
+Coding-python-ladder version 2 contains three T1 tasks and three T2 tasks. Historical version 1 rows remain unchanged and reports never pool the versions; version 2 hardens the `t2_event_journal` and `t2_inventory_reservations` hidden tests. The tasks are original. T1 checks parser rules, room allocation and a CSV CLI. T2 checks persistent reservations, a compatible multi-file rename and two implementations of an event journal. The graders and their fixtures stay outside the agent workspace. Each task declares its agent cap; the standard pass currently gives both T1 and T2 a 600-second cap. Grader timeouts remain separate.
 
 Run tests from the repository root:
 

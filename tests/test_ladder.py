@@ -232,3 +232,123 @@ def test_ladder_graders_reject_function_time_successful_exit(task_name,module,ov
     path=tmp_path/module
     path.write_text(path.read_text()+f'\nimport os,sys\n{override} = lambda *args, **kwargs: {exit_call}\n')
     assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+def test_journal_grader_rejects_stale_checkpoint_after_read_cache(tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_event_journal'
+    shutil.copytree(ROOT/'tests/solutions/t2_event_journal',tmp_path,dirs_exist_ok=True)
+    path=tmp_path/'app/disk.py'
+    path.write_text(path.read_text()+'''
+import copy
+_load=DiskJournal._load
+_save=DiskJournal._save
+_checkpoint=DiskJournal.checkpoint
+def load_and_cache(self):
+    state=_load(self)
+    self._cached_state=copy.deepcopy(state)
+    return state
+def save_and_cache(self,state):
+    _save(self,state)
+    self._cached_state=copy.deepcopy(state)
+def stale_checkpoint(self,through):
+    if not hasattr(self,'_cached_state'):return _checkpoint(self,through)
+    load=self._load
+    self._load=lambda:copy.deepcopy(self._cached_state)
+    try:return _checkpoint(self,through)
+    finally:self._load=load
+DiskJournal._load=load_and_cache
+DiskJournal._save=save_and_cache
+DiskJournal.checkpoint=stale_checkpoint
+''')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+@pytest.mark.parametrize('mutation',[
+    'coerce_reserved_int',
+    'coerce_quantity_int',
+    'coerce_legacy_int',
+    'allow_empty_sku',
+    'allow_negative_quantity',
+    'allow_negative_reserved',
+])
+def test_inventory_grader_rejects_invalid_persisted_fields(mutation,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_inventory_reservations'
+    shutil.copytree(ROOT/'tests/solutions/t2_inventory_reservations',tmp_path,dirs_exist_ok=True)
+    storage=tmp_path/'app/storage.py';source=storage.read_text()
+    if mutation=='coerce_reserved_int':
+        source=source.replace(
+            'item=Item(sku,data) if type(data) is int else Item(sku,**data)',
+            'item=Item(sku,data) if type(data) is int else Item(sku,data["quantity"],int(data["reserved"]))',
+        )
+    elif mutation=='coerce_quantity_int':
+        source=source.replace(
+            'item=Item(sku,data) if type(data) is int else Item(sku,**data)',
+            'item=Item(sku,data) if type(data) is int else Item(sku,int(data["quantity"]),data["reserved"])',
+        )
+    elif mutation=='coerce_legacy_int':
+        source=source.replace(
+            'item=Item(sku,data) if type(data) is int else Item(sku,**data)',
+            'item=Item(sku,**data) if isinstance(data,dict) else Item(sku,int(data))',
+        )
+    elif mutation=='allow_empty_sku':
+        source=source.replace('item.validate();result[sku]=item',
+            'if sku!="":item.validate()\n            result[sku]=item')
+    elif mutation=='allow_negative_quantity':
+        source=source.replace('item.validate();result[sku]=item',
+            'if not (type(item.quantity) is int and item.quantity<0):item.validate()\n            result[sku]=item')
+    else:
+        source=source.replace('item.validate();result[sku]=item',
+            'if not (type(item.reserved) is int and item.reserved<0):item.validate()\n            result[sku]=item')
+    storage.write_text(source)
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')
+
+
+@pytest.mark.parametrize('mutation',[
+    'checkpoint_clears_before_reject',
+    'append_rewrites_bytes_before_reject',
+    'read_rewrites_bytes_before_reject',
+    'missing_file_created_on_invalid_checkpoint',
+])
+def test_journal_grader_rejects_mutation_before_failed_operation(mutation,tmp_path):
+    task_dir=ROOT/'tasks/coding_python_ladder/t2_event_journal'
+    shutil.copytree(ROOT/'tests/solutions/t2_event_journal',tmp_path,dirs_exist_ok=True)
+    if mutation=='checkpoint_clears_before_reject':
+        path=tmp_path/'app/common.py'
+        path.write_text(path.read_text().replace(
+            "if through>=state['next_id']:raise ValueError('through')",
+            "state['events']=[r for r in state['events'] if r['id']>through];self._save(state)\n        if through>=state['next_id']:raise ValueError('through')",
+        ))
+    elif mutation=='append_rewrites_bytes_before_reject':
+        path=tmp_path/'app/disk.py'
+        path.write_text(path.read_text()+'''
+_append=DiskJournal.append
+def append_touch(self,value):
+    try:return _append(self,value)
+    except ValueError:
+        if self.path.exists():self.path.write_bytes(self.path.read_bytes()+b' ')
+        raise
+DiskJournal.append=append_touch
+''')
+    elif mutation=='read_rewrites_bytes_before_reject':
+        path=tmp_path/'app/disk.py'
+        path.write_text(path.read_text()+'''
+_read=DiskJournal.read
+def read_touch(self,after=0):
+    try:return _read(self,after)
+    except ValueError:
+        if self.path.exists():self.path.write_bytes(self.path.read_bytes()+b' ')
+        raise
+DiskJournal.read=read_touch
+''')
+    else:
+        path=tmp_path/'app/disk.py'
+        path.write_text(path.read_text()+'''
+_checkpoint=DiskJournal.checkpoint
+def checkpoint_touch(self,through):
+    try:return _checkpoint(self,through)
+    except ValueError:
+        if not self.path.exists():self._save({'next_id':1,'floor':0,'events':[]})
+        raise
+DiskJournal.checkpoint=checkpoint_touch
+''')
+    assert grade(load_task(task_dir),tmp_path)==Verdict('fail','wrong_answer')

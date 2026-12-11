@@ -506,8 +506,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         raise
                     first = first if first is not None else time.monotonic() - start
                     last = item
-                    if not collect_native and not response_recorded and _model_output_from_obj(item):
-                        proxy.metrics.add_model_response(generation=gen)
+                    if not response_recorded and _model_output_from_obj(item):
+                        if not collect_native:
+                            proxy.metrics.add_model_response(generation=gen)
+                        if (
+                            applied_max_tokens is not None
+                            and "max_tokens" not in proxy.unsupported_settings
+                        ):
+                            proxy.record_applied_max_tokens(
+                                applied_max_tokens, generation=gen
+                            )
                         response_recorded = True
                     yield item
 
@@ -570,6 +578,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     raise
                 if _model_output_from_obj(last):
                     proxy.metrics.add_model_response(generation=gen)
+                    if (
+                        applied_max_tokens is not None
+                        and "max_tokens" not in proxy.unsupported_settings
+                    ):
+                        proxy.record_applied_max_tokens(
+                            applied_max_tokens, generation=gen
+                        )
                 first = time.monotonic() - start
                 send(
                     json.dumps(
@@ -583,11 +598,6 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 for k, v in proxy.request_settings.items()
                 if v is not None and k not in proxy.unsupported_settings
             )
-            if (
-                applied_max_tokens is not None
-                and "max_tokens" not in proxy.unsupported_settings
-            ):
-                proxy.record_applied_max_tokens(applied_max_tokens, generation=gen)
             if hasattr(self, "_evidence_id"):
                 self._evidence_usage = _usage_from_obj(last)
             proxy.metrics.add_call(
@@ -919,11 +929,6 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
         if resp.status == 200:
             proxy.applied_settings.update(applied - proxy.unsupported_settings)
-            if (
-                applied_max_tokens is not None
-                and "max_tokens" not in proxy.unsupported_settings
-            ):
-                proxy.record_applied_max_tokens(applied_max_tokens, generation=gen)
         elif resp.status >= 400:
             proxy.metrics.add_error(
                 generation=gen, reason=f"upstream HTTP {resp.status}: {resp.reason}"
@@ -1007,6 +1012,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     )
                 ):
                     proxy.metrics.add_model_response(generation=gen)
+                    if (
+                        applied_max_tokens is not None
+                        and "max_tokens" not in proxy.unsupported_settings
+                    ):
+                        proxy.record_applied_max_tokens(
+                            applied_max_tokens, generation=gen
+                        )
                     response_recorded = True
                 # One wire chunk per upstream read — framed and written as a
                 # single send (wfile is unbuffered, so separate writes would

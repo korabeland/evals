@@ -1187,7 +1187,10 @@ def test_passthrough_proxy_records_actual_applied_max_tokens(path, body, check):
     from test_proxy import content_length_responder
 
     with stub_upstream(
-        content_length_responder(b'{"usage":{"prompt_tokens":3,"completion_tokens":2}}')
+        content_length_responder(
+            b'{"choices":[{"message":{"content":"done"}}],'
+            b'"usage":{"prompt_tokens":3,"completion_tokens":2}}'
+        )
     ) as (port, received):
         proxy = LoggingProxy(f"http://127.0.0.1:{port}", free_port())
         proxy.native_settings = False
@@ -1368,13 +1371,9 @@ def test_runner_reports_effective_max_tokens_when_client_sends_smaller_limit(
 
     settings_json = json.loads((created[0] / "settings.json").read_text())
     assert settings_json["requested"]["max_tokens"] == 49152
-    assert settings_json["sent"]["max_tokens"] == 16384
+    assert settings_json["sent"]["max_tokens"] == [8192, 16384]
     assert "max_tokens" in settings_json["applied"]
-    assert settings_json["applied_max_tokens"] == {
-        "configured": 49152,
-        "max": 16384,
-        "values": [8192, 16384],
-    }
+    assert settings_json["applied_max_tokens"] == [8192, 16384]
 
     after_csv = results_path.read_text(encoding="utf-8")
     is_append_only, added = publish_results._append_only(before_csv, after_csv)
@@ -1385,12 +1384,8 @@ def test_runner_reports_effective_max_tokens_when_client_sends_smaller_limit(
     assert len(rows) == 2
     metadata = json.loads(rows[1]["sampling_params"])
     assert metadata["requested"]["max_tokens"] == 49152
-    assert metadata["effective"]["max_tokens"] == 16384
-    assert metadata["applied_max_tokens"] == {
-        "configured": 49152,
-        "max": 16384,
-        "values": [8192, 16384],
-    }
+    assert metadata["effective"]["max_tokens"] == 49152
+    assert metadata["applied_max_tokens"] == [8192, 16384]
 
     import io
     import shutil
@@ -1400,5 +1395,5 @@ def test_runner_reports_effective_max_tokens_when_client_sends_smaller_limit(
     new_cell = next(
         c for c in report_payload["cells"] if c["model_tag"] == "toy-model:latest"
     )
-    assert new_cell["measurement"]["max_tokens"] == 16384
+    assert new_cell["measurement"]["max_tokens"] == 49152
     shutil.rmtree(created[0], ignore_errors=True)

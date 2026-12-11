@@ -1188,7 +1188,6 @@ def run(
                 )
                 proxy.request_settings = settings
                 proxy.applied_settings = set()
-                proxy.applied_max_tokens = []
                 proxy.unsupported_settings = (
                     {"context_length"}
                     if any(
@@ -1331,20 +1330,16 @@ def run(
                     row["context_length"] = (
                         defaults["context_length"] if snap.get("calls") else None
                     )
-                distinct_max_tokens = sorted(
-                    set(getattr(proxy, "applied_max_tokens", ()))
-                )
+                distinct_max_tokens = sorted(set(proxy.applied_max_tokens))
                 sent_settings = dict(settings)
                 applied_max_tokens_summary = None
                 if distinct_max_tokens:
-                    effective_max_tokens = max(distinct_max_tokens)
-                    sent_settings["max_tokens"] = effective_max_tokens
-                    effective_settings["max_tokens"] = effective_max_tokens
-                    applied_max_tokens_summary = {
-                        "configured": settings.get("max_tokens"),
-                        "max": effective_max_tokens,
-                        "values": distinct_max_tokens,
-                    }
+                    applied_max_tokens_summary = (
+                        distinct_max_tokens[0]
+                        if len(distinct_max_tokens) == 1
+                        else distinct_max_tokens
+                    )
+                    sent_settings["max_tokens"] = applied_max_tokens_summary
                     sampling_metadata["applied_max_tokens"] = applied_max_tokens_summary
                     row["sampling_params"] = json.dumps(
                         sampling_metadata, sort_keys=True

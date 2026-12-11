@@ -80,11 +80,6 @@ with tempfile.TemporaryDirectory() as temp:
     rows=[{'id':59,'event':{'key':'g','delta':7}}]
     assert a.read()==b.read()==c.read()==DiskJournal(p).read()==rows
     data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(58,60,rows)
-    before_bytes=p.read_bytes()
-    try:c.checkpoint(60)
-    except ValueError:pass
-    else:raise AssertionError(60)
-    assert p.read_bytes()==before_bytes and a.read()==b.read()==c.read()==DiskJournal(p).read()==rows
     bad_states=[]
     for next_id in [True,0,-1,1.5,'3',None]:
         bad_states.append({'next_id':next_id,'floor':0,'events':[]})

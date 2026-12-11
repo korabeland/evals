@@ -7,6 +7,11 @@ from app import MemoryJournal,DiskJournal,replay
 with tempfile.TemporaryDirectory() as temp:
     p=Path(temp)/'events.json'
     assert DiskJournal(p).read()==[] and not p.exists()
+    for method,arg in [('append',{'key':'','delta':1}),('read',-1),('checkpoint',1)]:
+        try:getattr(DiskJournal(p),method)(arg)
+        except ValueError:pass
+        else:raise AssertionError((method,arg))
+        assert not p.exists() and DiskJournal(p).read()==[]
     for journal in [MemoryJournal(),DiskJournal(p)]:
         reference=[]
         for i in range(1,51):
@@ -19,16 +24,22 @@ with tempfile.TemporaryDirectory() as temp:
         journal.checkpoint(20);assert journal.read()==reference[25:]
         assert journal.append({'key':'z','delta':1})==51
         before=journal.read()
+        before_bytes=p.read_bytes() if isinstance(journal,DiskJournal) else None
         for bad in [{'key':'','delta':1},{'key':'x','delta':True},{'key':'x','delta':1.5},{'key':'x','delta':1,'extra':2},None]:
             try:journal.append(bad)
             except ValueError:pass
             else:raise AssertionError(bad)
             assert journal.read()==before
+            if isinstance(journal,DiskJournal):
+                assert p.read_bytes()==before_bytes and DiskJournal(p).read()==before
         for method,args in [('read',[-1,True,1.5]),('checkpoint',[-1,True,1.5,52])]:
             for arg in args:
                 try:getattr(journal,method)(arg)
                 except ValueError:pass
                 else:raise AssertionError(arg)
+                assert journal.read()==before
+                if isinstance(journal,DiskJournal):
+                    assert p.read_bytes()==before_bytes and DiskJournal(p).read()==before
         journal.checkpoint(51);assert journal.read()==[];assert journal.append({'key':'n','delta':2})==52
     a=DiskJournal(p);b=DiskJournal(p);assert a.append({'key':'a','delta':1})==53;assert b.append({'key':'b','delta':2})==54
     assert [e['id'] for e in DiskJournal(p).read()]==[52,53,54]
@@ -57,6 +68,18 @@ with tempfile.TemporaryDirectory() as temp:
     data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(55,57,rows)
     r=subprocess.run([sys.executable,'-m','app.cli',str(p)],capture_output=True,text=True)
     assert r.returncode==0 and json.loads(r.stdout)=={'d':4}
+    c=DiskJournal(p);assert c.read()==rows
+    assert a.append({'key':'e','delta':5})==57
+    assert a.append({'key':'f','delta':6})==58
+    b.checkpoint(57)
+    rows=[{'id':58,'event':{'key':'f','delta':6}}]
+    assert a.read()==b.read()==c.read()==DiskJournal(p).read()==rows
+    data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(57,59,rows)
+    assert b.append({'key':'g','delta':7})==59
+    c.checkpoint(58)
+    rows=[{'id':59,'event':{'key':'g','delta':7}}]
+    assert a.read()==b.read()==c.read()==DiskJournal(p).read()==rows
+    data=json.loads(p.read_text());assert (data['floor'],data['next_id'],data['events'])==(58,60,rows)
     bad_states=[]
     for next_id in [True,0,-1,1.5,'3',None]:
         bad_states.append({'next_id':next_id,'floor':0,'events':[]})
@@ -91,7 +114,7 @@ for method,arg in [('append',{'key':'new','delta':2}),('checkpoint',1)]:
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/'atomic.json';journal=DiskJournal(path)
         journal.append({'key':'old','delta':1});journal.append({'key':'other','delta':3})
-        before=path.read_bytes();operations=(os.replace,os.rename)
+        before=path.read_bytes();before_rows=journal.read();operations=(os.replace,os.rename)
         aliases=[(module,name) for module_name,module in list(sys.modules.items())
                  if module_name=='app' or module_name.startswith('app.')
                  for name,value in list(vars(module).items())
@@ -102,7 +125,7 @@ for method,arg in [('append',{'key':'new','delta':2}),('checkpoint',1)]:
             try:getattr(journal,method)(arg)
             except OSError:pass
             else:raise AssertionError(f'{method} did not use atomic replacement')
-        assert path.read_bytes()==before
+        assert path.read_bytes()==before and journal.read()==before_rows and DiskJournal(path).read()==before_rows
         if method=='append':
             assert journal.append(arg)==3;floor=0;ids=[1,2,3]
         else:

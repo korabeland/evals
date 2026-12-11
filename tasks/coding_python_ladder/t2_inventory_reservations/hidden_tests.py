@@ -90,8 +90,35 @@ for reserved in [-1,3,True,1.5]:
 
 with tempfile.TemporaryDirectory() as temp:
     p=Path(temp)/'bad.json'
-    for data in [{'x':{'quantity':2,'reserved':3}}, {'x':{'quantity':True,'reserved':0}}]:
-        p.write_text(json.dumps(data))
+    invalid_value_cases=[
+        {'':{'quantity':2,'reserved':0}},
+        {'':2},
+        {'x':{'quantity':-1,'reserved':0}},
+        {'x':-1},
+        {'x':{'quantity':2,'reserved':-1}},
+        {'x':{'quantity':2,'reserved':3}},
+    ]
+    invalid_type_cases=[
+        {'x':{'quantity':1.5,'reserved':0}},
+        {'x':{'quantity':'2','reserved':0}},
+        {'x':{'quantity':True,'reserved':0}},
+        {'x':{'quantity':False,'reserved':0}},
+        {'x':{'quantity':2,'reserved':1.5}},
+        {'x':{'quantity':2,'reserved':'1'}},
+        {'x':{'quantity':2,'reserved':True}},
+        {'x':{'quantity':2,'reserved':False}},
+        {'x':1.5},
+        {'x':'2'},
+        {'x':True},
+        {'x':False},
+    ]
+    for data in invalid_value_cases:
+        before=json.dumps(data).encode();p.write_bytes(before)
         try:Store(p).load()
         except ValueError:pass
+        else:raise AssertionError(data)
+    for data in invalid_type_cases:
+        before=json.dumps(data).encode();p.write_bytes(before)
+        try:Store(p).load()
+        except (ValueError,TypeError):pass
         else:raise AssertionError(data)

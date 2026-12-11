@@ -223,7 +223,7 @@ def _run_harness(
     model_failure_exit_codes=(),
     on_process_exit=None,
     *,
-    cancel_event: threading.Event | None = None,
+    cancel_check=None,
 ) -> tuple[str, str]:
     """Run the harness subprocess in the workspace. Returns (outcome, detail).
 
@@ -297,17 +297,17 @@ def _run_harness(
             return "oserror", f"harness binary failed to launch ({argv[0]}): {exc}"
         fenced_cancellation = False
         try:
-            if cancel_event is None:
+            if cancel_check is None:
                 proc.wait(timeout=timeout_s)
             else:
                 deadline = time.monotonic() + timeout_s
                 while True:
-                    if cancel_event.is_set():
-                        fenced_cancellation = True
-                        break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired(argv, timeout_s)
+                    if cancel_check():
+                        fenced_cancellation = True
+                        break
                     try:
                         proc.wait(timeout=min(0.05, remaining))
                         break
@@ -347,21 +347,6 @@ def _run_harness(
             record_exit(proc, "interrupted", ended)
             record_sandbox_denials()
             raise
-        if fenced_cancellation:
-            grading.kill_process_group(proc)
-            ended = time.time()
-            if on_process_exit is not None:
-                on_process_exit("fenced_cancellation")
-            record_exit(proc, "fenced_cancellation", ended)
-            record_sandbox_denials()
-            return "fenced_cancellation", ""
-    if cancel_event is not None and cancel_event.is_set() and proc.returncode != 0:
-        ended = time.time()
-        if on_process_exit is not None:
-            on_process_exit("fenced_cancellation")
-        record_exit(proc, "fenced_cancellation", ended)
-        record_sandbox_denials()
-        return "fenced_cancellation", ""
     request_timeout = False
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
@@ -374,6 +359,15 @@ def _run_harness(
                 if event.get("event") == "request_timeout":
                     request_timeout = True
                     break
+    if fenced_cancellation:
+        grading.kill_process_group(proc)
+        ended = time.time()
+        outcome = "request_timeout" if request_timeout else "fenced_cancellation"
+        if on_process_exit is not None:
+            on_process_exit(outcome)
+        record_exit(proc, outcome, ended)
+        record_sandbox_denials()
+        return outcome, ""
     ended = time.time()
     outcome = (
         "request_timeout"
@@ -1333,8 +1327,11 @@ def run(
                             proxy.cancel_in_flight()
 
                     env["EVAL_HARNESS_NAME"] = harness_name
-                    cancel_event = (
-                        getattr(proxy, "cancelled_event", None)
+                    cancel_check = (
+                        (
+                            lambda: proxy._cancelled_generation
+                            == proxy.metrics.current_generation()
+                        )
                         if mini_failfast
                         else None
                     )
@@ -1345,7 +1342,7 @@ def run(
                         agent_timeouts[task_obj.id],
                         getattr(adapter, "model_failure_exit_codes", ()),
                         mark_process_exit,
-                        **({"cancel_event": cancel_event} if cancel_event is not None else {}),
+                        **({"cancel_check": cancel_check} if cancel_check is not None else {}),
                     )
                     if outcome in ("timeout", "request_timeout") and not process_ended:
                         proxy.cancel_in_flight()

@@ -279,7 +279,17 @@ def _close_call_notice(cells: list[dict]) -> str | None:
     Advice clears only after every scheduled task in both contenders has
     five scored attempts, including tasks absent from the supplied rows.
     """
-    local_cells = [c for c in cells if c["is_local"] and c["pass_fraction"] is not None]
+    local_cells = []
+    seen_pairs = set()
+    for cell in cells:
+        pair = (cell["model_tag"], cell["harness"])
+        if (
+            cell["is_local"]
+            and cell["pass_fraction"] is not None
+            and pair not in seen_pairs
+        ):
+            local_cells.append(cell)
+            seen_pairs.add(pair)
     if len(local_cells) < 2:
         return None
 

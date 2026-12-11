@@ -303,6 +303,41 @@ def test_agent_deadline_retains_partial_request(tmp_path):
     assert runner._metric_fields(proxy.metrics.snapshot()) == {}
 
 
+def test_agent_deadline_wins_over_a_ready_cancellation_fence(tmp_path):
+    script = tmp_path / "client.py"
+    script.write_text("import time\ntime.sleep(5)\n")
+
+    outcome, _ = runner._run_harness(
+        [sys.executable, str(script)],
+        dict(os.environ),
+        tmp_path,
+        0,
+        cancel_check=lambda: True,
+    )
+
+    assert outcome == "timeout"
+
+
+def test_recorded_request_timeout_survives_fenced_shutdown(tmp_path):
+    (tmp_path / "mini_prompt.txt").write_text("request timeout task")
+    (tmp_path / "mini_lifecycle.jsonl").write_text(
+        json.dumps({"event": "request_timeout", "time": time.time()}) + "\n"
+    )
+    script = tmp_path / "client.py"
+    script.write_text("import time\ntime.sleep(5)\n")
+
+    outcome, _ = runner._run_harness(
+        [sys.executable, str(script)],
+        dict(os.environ),
+        tmp_path,
+        5,
+        cancel_check=lambda: True,
+    )
+
+    assert outcome == "request_timeout"
+    assert json.loads((tmp_path / "mini_process.json").read_text())["outcome"] == "request_timeout"
+
+
 @pytest.mark.skipif(not MINI_PY.exists(), reason="optional mini environment is not installed")
 @pytest.mark.parametrize("delay", [False, True])
 def test_real_mini_immediate_submit_exits_and_grades(tmp_path, delay):
@@ -564,7 +599,9 @@ def test_mini_failfast_after_cancel_opt_in_vs_default_off(tmp_path, monkeypatch)
     assert failfast_row["wall_time_s"] < 1.0
 
     # Baseline and fail-fast rows stay separable in report aggregation.
-    assert len(report._aggregate(rows)["cells"]) == 2
+    aggregate = report._aggregate(rows)
+    assert len(aggregate["cells"]) == 2
+    assert aggregate["close_call"] is None
 
 
 def test_mini_failfast_applies_to_every_arm_and_leaves_other_harnesses_unaffected(tmp_path, monkeypatch):

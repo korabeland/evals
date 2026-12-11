@@ -1330,7 +1330,7 @@ def run(
                     row["context_length"] = (
                         defaults["context_length"] if snap.get("calls") else None
                     )
-                distinct_max_tokens = sorted(set(proxy.applied_max_tokens))
+                distinct_max_tokens = sorted(proxy.applied_max_tokens)
                 sent_settings = dict(settings)
                 applied_max_tokens_summary = None
                 if distinct_max_tokens:

@@ -1152,7 +1152,7 @@ def test_native_proxy_records_actual_applied_max_tokens(path):
             assert [
                 json.loads(req["body"])["options"]["num_predict"] for req in received
             ] == [8192, 16384, 49152]
-            assert proxy.applied_max_tokens == [8192, 16384, 49152]
+            assert proxy.applied_max_tokens == {8192, 16384, 49152}
             assert "max_tokens" in proxy.applied_settings
         finally:
             proxy.stop()
@@ -1200,7 +1200,7 @@ def test_passthrough_proxy_records_actual_applied_max_tokens(path, body, check):
             status, _ = call(proxy, path=path, body=json.dumps(body).encode())
             assert status == 200
             assert check(json.loads(received[0]["body"])) == 16384
-            assert proxy.applied_max_tokens == [16384]
+            assert proxy.applied_max_tokens == {16384}
             assert "max_tokens" in proxy.applied_settings
         finally:
             proxy.stop()
@@ -1227,7 +1227,7 @@ def test_rejected_request_does_not_record_applied_max_tokens():
                 proxy, path="/v1/chat/completions", body=json.dumps(request).encode()
             )
             assert status == 400
-            assert proxy.applied_max_tokens == []
+            assert proxy.applied_max_tokens == set()
             assert "max_tokens" not in proxy.applied_settings
         finally:
             proxy.stop()

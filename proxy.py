@@ -1174,7 +1174,7 @@ class LoggingProxy:
         }
         self.request_settings = {}
         self.applied_settings = set()
-        self.applied_max_tokens = []
+        self.applied_max_tokens = set()
         self.unsupported_settings = set()
         self._settings_lock = threading.Lock()
         self.native_settings = True
@@ -1198,7 +1198,7 @@ class LoggingProxy:
         with self._settings_lock:
             if generation != self.metrics.current_generation():
                 return
-            self.applied_max_tokens.append(value)
+            self.applied_max_tokens.add(value)
 
     def retain_mini_evidence(self, workspace, prompt):
         """Enable bounded request evidence and abandonment fencing for mini."""

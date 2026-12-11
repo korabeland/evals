@@ -95,18 +95,25 @@ with tempfile.TemporaryDirectory() as temp:
         {'':2},
         {'x':{'quantity':-1,'reserved':0}},
         {'x':-1},
+        {'x':{'quantity':2,'reserved':-1}},
+        {'x':{'quantity':2,'reserved':3}},
+    ]
+    invalid_type_cases=[
         {'x':{'quantity':1.5,'reserved':0}},
         {'x':{'quantity':'2','reserved':0}},
         {'x':{'quantity':True,'reserved':0}},
         {'x':{'quantity':False,'reserved':0}},
-        {'x':{'quantity':2,'reserved':-1}},
-        {'x':{'quantity':2,'reserved':3}},
         {'x':{'quantity':2,'reserved':1.5}},
         {'x':{'quantity':2,'reserved':'1'}},
         {'x':{'quantity':2,'reserved':True}},
         {'x':{'quantity':2,'reserved':False}},
     ]
     for data in invalid_value_cases:
+        before=json.dumps(data).encode();p.write_bytes(before)
+        try:Store(p).load()
+        except ValueError:pass
+        else:raise AssertionError(data)
+    for data in invalid_type_cases:
         before=json.dumps(data).encode();p.write_bytes(before)
         try:Store(p).load()
         except (ValueError,TypeError):pass

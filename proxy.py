@@ -509,10 +509,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     if not response_recorded and _model_output_from_obj(item):
                         if not collect_native:
                             proxy.metrics.add_model_response(generation=gen)
-                        if (
-                            applied_max_tokens is not None
-                            and "max_tokens" not in proxy.unsupported_settings
-                        ):
+                        if applied_max_tokens is not None:
                             proxy.record_applied_max_tokens(
                                 applied_max_tokens, generation=gen
                             )
@@ -578,10 +575,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     raise
                 if _model_output_from_obj(last):
                     proxy.metrics.add_model_response(generation=gen)
-                    if (
-                        applied_max_tokens is not None
-                        and "max_tokens" not in proxy.unsupported_settings
-                    ):
+                    if applied_max_tokens is not None:
                         proxy.record_applied_max_tokens(
                             applied_max_tokens, generation=gen
                         )
@@ -1012,10 +1006,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     )
                 ):
                     proxy.metrics.add_model_response(generation=gen)
-                    if (
-                        applied_max_tokens is not None
-                        and "max_tokens" not in proxy.unsupported_settings
-                    ):
+                    if applied_max_tokens is not None:
                         proxy.record_applied_max_tokens(
                             applied_max_tokens, generation=gen
                         )

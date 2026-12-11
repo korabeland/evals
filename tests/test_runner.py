@@ -127,6 +127,7 @@ class StubProxy:
 
     def __init__(self, upstream_base_url, port, extra_headers=None):
         self.metrics = StubMetrics()
+        self.applied_max_tokens = set()
         self.port = port
         self.started = False
         self.stopped = False

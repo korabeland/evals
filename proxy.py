@@ -396,6 +396,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             native = (anthropic_request if anthropic else native_request)(
                 obj, proxy.request_settings
             )
+            applied_max_tokens = (
+                native["options"].get("num_predict")
+                if proxy.request_settings.get("max_tokens") is not None
+                else None
+            )
         except (ValueError, KeyError, TypeError) as exc:
             payload = json.dumps(
                 {
@@ -501,8 +506,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         raise
                     first = first if first is not None else time.monotonic() - start
                     last = item
-                    if not collect_native and not response_recorded and _model_output_from_obj(item):
-                        proxy.metrics.add_model_response(generation=gen)
+                    if not response_recorded and _model_output_from_obj(item):
+                        if not collect_native:
+                            proxy.metrics.add_model_response(generation=gen)
+                        if applied_max_tokens is not None:
+                            proxy.record_applied_max_tokens(
+                                applied_max_tokens, generation=gen
+                            )
                         response_recorded = True
                     yield item
 
@@ -565,6 +575,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     raise
                 if _model_output_from_obj(last):
                     proxy.metrics.add_model_response(generation=gen)
+                    if applied_max_tokens is not None:
+                        proxy.record_applied_max_tokens(
+                            applied_max_tokens, generation=gen
+                        )
                 first = time.monotonic() - start
                 send(
                     json.dumps(
@@ -739,6 +753,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self._native_chat(body, anthropic=True)
             return
         applied = set()
+        applied_max_tokens = None
         if self.command == "POST" and body and proxy.request_settings:
             obj = json.loads(body)
             if path in ("/api/chat", "/api/generate"):
@@ -767,9 +782,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     applied.add("thinking")
                 cap = proxy.request_settings.get("max_tokens")
                 if cap is not None:
-                    obj["options"]["num_predict"] = min(
+                    applied_max_tokens = min(
                         cap, obj["options"].get("num_predict", cap)
                     )
+                    obj["options"]["num_predict"] = applied_max_tokens
                     applied.add("max_tokens")
             elif path.endswith("/chat/completions"):
                 if proxy.request_settings.get("temperature") is not None:
@@ -794,7 +810,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                         if "max_completion_tokens" in obj
                         else "max_tokens"
                     )
-                    obj[token_field] = min(cap, obj.get(token_field, cap))
+                    applied_max_tokens = min(cap, obj.get(token_field, cap))
+                    obj[token_field] = applied_max_tokens
                     applied.add("max_tokens")
             elif path.endswith("/messages"):
                 if proxy.request_settings.get("temperature") is not None:
@@ -815,7 +832,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     applied.add("thinking")
                 cap = proxy.request_settings.get("max_tokens")
                 if cap is not None:
-                    obj["max_tokens"] = min(cap, obj.get("max_tokens", cap))
+                    applied_max_tokens = min(cap, obj.get("max_tokens", cap))
+                    obj["max_tokens"] = applied_max_tokens
                     applied.add("max_tokens")
             body = json.dumps(obj).encode()
         body = _ensure_v1_usage(path, self.command, body)
@@ -988,6 +1006,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     )
                 ):
                     proxy.metrics.add_model_response(generation=gen)
+                    if applied_max_tokens is not None:
+                        proxy.record_applied_max_tokens(
+                            applied_max_tokens, generation=gen
+                        )
                     response_recorded = True
                 # One wire chunk per upstream read — framed and written as a
                 # single send (wfile is unbuffered, so separate writes would
@@ -1143,7 +1165,9 @@ class LoggingProxy:
         }
         self.request_settings = {}
         self.applied_settings = set()
+        self.applied_max_tokens = set()
         self.unsupported_settings = set()
+        self._settings_lock = threading.Lock()
         self.native_settings = True
         self.reasoning_provider = "ollama"
         self.port = port
@@ -1160,6 +1184,12 @@ class LoggingProxy:
         self._request_ids = {}
         self._request_count = 0
         self._sample_budget = 32768
+
+    def record_applied_max_tokens(self, value, generation):
+        with self._settings_lock:
+            if generation != self.metrics.current_generation():
+                return
+            self.applied_max_tokens.add(value)
 
     def retain_mini_evidence(self, workspace, prompt):
         """Enable bounded request evidence and abandonment fencing for mini."""

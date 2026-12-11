@@ -1330,23 +1330,37 @@ def run(
                     row["context_length"] = (
                         defaults["context_length"] if snap.get("calls") else None
                     )
-                (ws / "settings.json").write_text(
-                    json.dumps(
-                        {
-                            "requested": {
-                                "context_length": entry.context_length,
-                                "max_tokens": entry.max_tokens,
-                                "temperature": entry.temperature,
-                                "thinking": runtime_entry.thinking,
-                            },
-                            "sent": settings,
-                            "applied": sorted(proxy.applied_settings),
-                            "engine_defaults": defaults,
-                            "condition": row["condition"],
-                            "agent_timeout_s": agent_timeouts[task_obj.id],
-                        },
-                        indent=2,
+                distinct_max_tokens = sorted(proxy.applied_max_tokens)
+                sent_settings = dict(settings)
+                applied_max_tokens_summary = None
+                if distinct_max_tokens:
+                    applied_max_tokens_summary = (
+                        distinct_max_tokens[0]
+                        if len(distinct_max_tokens) == 1
+                        else distinct_max_tokens
                     )
+                    sent_settings["max_tokens"] = applied_max_tokens_summary
+                    sampling_metadata["applied_max_tokens"] = applied_max_tokens_summary
+                    row["sampling_params"] = json.dumps(
+                        sampling_metadata, sort_keys=True
+                    )
+                settings_evidence = {
+                    "requested": {
+                        "context_length": entry.context_length,
+                        "max_tokens": entry.max_tokens,
+                        "temperature": entry.temperature,
+                        "thinking": runtime_entry.thinking,
+                    },
+                    "sent": sent_settings,
+                    "applied": sorted(proxy.applied_settings),
+                    "engine_defaults": defaults,
+                    "condition": row["condition"],
+                    "agent_timeout_s": agent_timeouts[task_obj.id],
+                }
+                if applied_max_tokens_summary is not None:
+                    settings_evidence["applied_max_tokens"] = applied_max_tokens_summary
+                (ws / "settings.json").write_text(
+                    json.dumps(settings_evidence, indent=2)
                 )
                 if peak_mb is not None:
                     row["peak_memory_mb"] = peak_mb

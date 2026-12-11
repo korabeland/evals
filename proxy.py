@@ -1194,12 +1194,9 @@ class LoggingProxy:
         self._request_count = 0
         self._sample_budget = 32768
 
-    def record_applied_max_tokens(self, value, generation=None):
+    def record_applied_max_tokens(self, value, generation):
         with self._settings_lock:
-            if (
-                generation is not None
-                and generation != self.metrics.current_generation()
-            ):
+            if generation != self.metrics.current_generation():
                 return
             self.applied_max_tokens.append(value)
 

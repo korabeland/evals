@@ -306,6 +306,8 @@ def _run_harness(
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired(argv, timeout_s)
                     if cancel_check():
+                        if deadline - time.monotonic() <= 0:
+                            raise subprocess.TimeoutExpired(argv, timeout_s)
                         fenced_cancellation = True
                         break
                     try:
@@ -347,6 +349,8 @@ def _run_harness(
             record_exit(proc, "interrupted", ended)
             record_sandbox_denials()
             raise
+    if fenced_cancellation:
+        grading.kill_process_group(proc)
     request_timeout = False
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
@@ -360,7 +364,6 @@ def _run_harness(
                     request_timeout = True
                     break
     if fenced_cancellation:
-        grading.kill_process_group(proc)
         ended = time.time()
         outcome = "request_timeout" if request_timeout else "fenced_cancellation"
         if on_process_exit is not None:

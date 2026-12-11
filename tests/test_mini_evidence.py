@@ -311,20 +311,27 @@ def test_agent_deadline_wins_over_a_ready_cancellation_fence(tmp_path):
         [sys.executable, str(script)],
         dict(os.environ),
         tmp_path,
-        0,
-        cancel_check=lambda: True,
+        0.15,
+        cancel_check=lambda: (time.sleep(0.2) or True),
     )
 
     assert outcome == "timeout"
 
 
-def test_recorded_request_timeout_survives_fenced_shutdown(tmp_path):
+def test_recorded_request_timeout_survives_fenced_shutdown(tmp_path, monkeypatch):
     (tmp_path / "mini_prompt.txt").write_text("request timeout task")
-    (tmp_path / "mini_lifecycle.jsonl").write_text(
-        json.dumps({"event": "request_timeout", "time": time.time()}) + "\n"
-    )
+    lifecycle = tmp_path / "mini_lifecycle.jsonl"
+    lifecycle.touch()
     script = tmp_path / "client.py"
     script.write_text("import time\ntime.sleep(5)\n")
+    kill_process_group = grading.kill_process_group
+
+    def record_timeout_then_kill(proc):
+        with lifecycle.open("a") as stream:
+            stream.write(json.dumps({"event": "request_timeout", "time": time.time()}) + "\n")
+        kill_process_group(proc)
+
+    monkeypatch.setattr(grading, "kill_process_group", record_timeout_then_kill)
 
     outcome, _ = runner._run_harness(
         [sys.executable, str(script)],

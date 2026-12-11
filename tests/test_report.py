@@ -519,6 +519,44 @@ def test_replaced_error_no_longer_requests_rerun(tmp_path):
     assert len(resultslog.read(log_path)) == 2
 
 
+def test_close_call_compares_models_within_the_same_mini_policy(tmp_path):
+    log_path = tmp_path / "rows.csv"
+
+    def row(model_tag, status, repetition_index, failfast):
+        condition = (
+            "protocol=3;mini-failfast-after-cancel=1"
+            if failfast
+            else "protocol=3"
+        )
+        measured = _measured_row(
+            model_tag=model_tag,
+            harness="mini-swe-agent",
+            status=status,
+            repetition_index=repetition_index,
+            condition=condition,
+        )
+        parameters = json.loads(measured["sampling_params"])
+        if failfast:
+            parameters["overrides"] = {"mini_failfast_after_cancel": True}
+        measured["sampling_params"] = json.dumps(parameters)
+        return measured
+
+    for repetition_index, failfast_a_status in enumerate(["pass", "pass", "fail"]):
+        resultslog.append(log_path, row("model-a", "pass", repetition_index, False))
+        resultslog.append(
+            log_path,
+            row("model-a", failfast_a_status, repetition_index, True),
+        )
+        resultslog.append(
+            log_path,
+            row("model-b", failfast_a_status, repetition_index, True),
+        )
+
+    payload = json.loads(_run_report(log_path, fmt="json"))
+
+    assert "model-a/mini-swe-agent and model-b/mini-swe-agent" in payload["close_call"]
+
+
 T0_SCHEDULE = {
     "create_file": 60,
     "edit_code": 180,

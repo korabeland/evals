@@ -302,11 +302,19 @@ def _run_harness(
             else:
                 deadline = time.monotonic() + timeout_s
                 while True:
+                    if proc.poll() is not None:
+                        break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        if proc.poll() is not None:
+                            break
                         raise subprocess.TimeoutExpired(argv, timeout_s)
                     if cancel_check():
+                        if proc.poll() is not None:
+                            break
                         if deadline - time.monotonic() <= 0:
+                            if proc.poll() is not None:
+                                break
                             raise subprocess.TimeoutExpired(argv, timeout_s)
                         fenced_cancellation = True
                         break
@@ -363,18 +371,12 @@ def _run_harness(
                 if event.get("event") == "request_timeout":
                     request_timeout = True
                     break
-    if fenced_cancellation:
-        ended = time.time()
-        outcome = "request_timeout" if request_timeout else "fenced_cancellation"
-        if on_process_exit is not None:
-            on_process_exit(outcome)
-        record_exit(proc, outcome, ended)
-        record_sandbox_denials()
-        return outcome, ""
     ended = time.time()
     outcome = (
         "request_timeout"
         if request_timeout
+        else "fenced_cancellation"
+        if fenced_cancellation
         else "ok"
         if not proc.returncode
         else "nonzero_exit"
@@ -385,6 +387,8 @@ def _run_harness(
     record_sandbox_denials()
     if request_timeout:
         return "request_timeout", ""
+    if fenced_cancellation:
+        return "fenced_cancellation", ""
     if not proc.returncode:
         return "ok", ""
     detail = f"exit code {proc.returncode}: {_read_tail(stderr_path, 250).strip()}"

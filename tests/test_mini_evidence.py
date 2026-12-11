@@ -318,6 +318,39 @@ def test_agent_deadline_wins_over_a_ready_cancellation_fence(tmp_path):
     assert outcome == "timeout"
 
 
+def test_completed_child_is_not_timed_out_after_deadline(tmp_path, monkeypatch):
+    class CompletedProcess:
+        pid = 1
+        returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    clock_values = iter([10.0, 11.1])
+    monkeypatch.setattr(runner.time, "monotonic", lambda: next(clock_values))
+    monkeypatch.setattr(
+        runner.subprocess,
+        "Popen",
+        lambda *args, **kwargs: CompletedProcess(),
+    )
+    monkeypatch.setattr(grading, "kill_process_group", lambda proc: proc.wait())
+    script = tmp_path / "client.py"
+    script.write_text("pass\n")
+
+    outcome, _ = runner._run_harness(
+        [sys.executable, str(script)],
+        dict(os.environ),
+        tmp_path,
+        1,
+        cancel_check=lambda: False,
+    )
+
+    assert outcome == "ok"
+
+
 def test_recorded_request_timeout_survives_fenced_shutdown(tmp_path, monkeypatch):
     (tmp_path / "mini_prompt.txt").write_text("request timeout task")
     lifecycle = tmp_path / "mini_lifecycle.jsonl"
@@ -560,7 +593,7 @@ def test_mini_failfast_after_cancel_opt_in_vs_default_off(tmp_path, monkeypatch)
     with model_server(stall=True) as (proxy, _url, state):
         monkeypatch.setattr(runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{proxy.upstream_port}")
 
-        # Default off: reproduces today's retries against the cancellation fence.
+        # This stand-in deliberately retries after the fence to exercise the opt-in.
         assert runner.run(
             ["toy-model"], ["mini-swe-agent"], "toy-pack",
             models_toml=models_toml, tasks_dir=tasks_dir, results_path=results_path,

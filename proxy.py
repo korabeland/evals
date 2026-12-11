@@ -1175,6 +1175,7 @@ class LoggingProxy:
         self._active_lock = threading.Lock()
         self._active_upstreams = set()
         self._cancelled_generation = None
+        self.cancelled_event = threading.Event()
         self._server = None
         self._thread = None
         self.evidence_path = None
@@ -1193,6 +1194,7 @@ class LoggingProxy:
 
     def retain_mini_evidence(self, workspace, prompt):
         """Enable bounded request evidence and abandonment fencing for mini."""
+        self.cancelled_event.clear()
         self.evidence_path = Path(workspace) / "mini_requests.jsonl"
         (Path(workspace) / "mini_prompt.txt").write_text(prompt)
 
@@ -1294,6 +1296,7 @@ class LoggingProxy:
             _log_cell_fence(self, request_id, reason, original_error_type)
         with self._active_lock:
             self._cancelled_generation = self.metrics.current_generation()
+            self.cancelled_event.set()
             connections = tuple(self._active_upstreams)
             self._active_upstreams.clear()
             for connection in connections:

@@ -124,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Agent limit for --long-time-pass; positive integer seconds (default: 600).")
     run_parser.add_argument("--mini-request-timeout-s", type=positive_seconds,
                             metavar="SECONDS", help="Per-request timeout for mini-swe-agent (default: 120).")
+    run_parser.add_argument("--mini-failfast-after-cancel", action="store_true",
+                            help="End a mini-swe-agent attempt promptly once the proxy fences a cancelled generation.")
     run_parser.add_argument("--t1-agent-timeout-s", type=positive_seconds,
                             metavar="SECONDS", help="Override the agent execution deadline for ladder T1 tasks.")
     run_parser.add_argument("--t2-agent-timeout-s", type=positive_seconds,
@@ -253,6 +255,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         long_time_pass=args.long_time_pass,
         long_time_limit=args.long_time_limit,
         mini_request_timeout_s=args.mini_request_timeout_s,
+        mini_failfast_after_cancel=args.mini_failfast_after_cancel,
         t1_agent_timeout_s=args.t1_agent_timeout_s,
         t2_agent_timeout_s=args.t2_agent_timeout_s,
         thinking_override=args.thinking,

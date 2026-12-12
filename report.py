@@ -131,6 +131,12 @@ def _measurement_identity(row):
 
 def _comparison_identity(row):
     parameters = _run_parameters(row)
+    overrides = parameters.get("overrides")
+    mini_failfast = (
+        bool(overrides.get("mini_failfast_after_cancel"))
+        if isinstance(overrides, dict)
+        else False
+    )
     return (
         row.get("task_pack"),
         row.get("task_pack_version"),
@@ -139,6 +145,7 @@ def _comparison_identity(row):
         parameters.get("route"),
         json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
         parameters.get("protocol") or _condition_identity(row),
+        mini_failfast,
         _settings_identity(row),
         json.dumps(parameters.get("effective", {}).get("sampling"), sort_keys=True),
     )

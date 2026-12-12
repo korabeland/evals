@@ -35,3 +35,11 @@ def test_thinking_option_accepts_only_on_or_off(capsys):
     error = capsys.readouterr().err
     assert "invalid choice" in error
     assert all(choice in error for choice in ("on", "off"))
+
+
+@pytest.mark.parametrize("extra,expected", [([], False), (["--mini-failfast-after-cancel"], True)])
+def test_cli_exposes_mini_failfast_after_cancel(monkeypatch, extra, expected):
+    seen = {}
+    monkeypatch.setattr(cli.runner, "run", lambda **kwargs: seen.update(kwargs) or 0)
+    assert cli.main(["run", "--model", "m", "--harness", "mini-swe-agent", "--pack", "p"] + extra) == 0
+    assert seen["mini_failfast_after_cancel"] is expected

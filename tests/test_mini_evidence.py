@@ -303,6 +303,81 @@ def test_agent_deadline_retains_partial_request(tmp_path):
     assert runner._metric_fields(proxy.metrics.snapshot()) == {}
 
 
+def test_agent_deadline_wins_over_a_ready_cancellation_fence(tmp_path):
+    script = tmp_path / "client.py"
+    script.write_text("import time\ntime.sleep(5)\n")
+
+    outcome, _ = runner._run_harness(
+        [sys.executable, str(script)],
+        dict(os.environ),
+        tmp_path,
+        0.15,
+        cancel_check=lambda: (time.sleep(0.2) or True),
+    )
+
+    assert outcome == "timeout"
+
+
+def test_completed_child_is_not_timed_out_after_deadline(tmp_path, monkeypatch):
+    class CompletedProcess:
+        pid = 1
+        returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    clock_values = iter([10.0, 11.1])
+    monkeypatch.setattr(runner.time, "monotonic", lambda: next(clock_values))
+    monkeypatch.setattr(
+        runner.subprocess,
+        "Popen",
+        lambda *args, **kwargs: CompletedProcess(),
+    )
+    monkeypatch.setattr(grading, "kill_process_group", lambda proc: proc.wait())
+    script = tmp_path / "client.py"
+    script.write_text("pass\n")
+
+    outcome, _ = runner._run_harness(
+        [sys.executable, str(script)],
+        dict(os.environ),
+        tmp_path,
+        1,
+        cancel_check=lambda: False,
+    )
+
+    assert outcome == "ok"
+
+
+def test_recorded_request_timeout_survives_fenced_shutdown(tmp_path, monkeypatch):
+    (tmp_path / "mini_prompt.txt").write_text("request timeout task")
+    lifecycle = tmp_path / "mini_lifecycle.jsonl"
+    lifecycle.touch()
+    script = tmp_path / "client.py"
+    script.write_text("import time\ntime.sleep(5)\n")
+    kill_process_group = grading.kill_process_group
+
+    def record_timeout_then_kill(proc):
+        with lifecycle.open("a") as stream:
+            stream.write(json.dumps({"event": "request_timeout", "time": time.time()}) + "\n")
+        kill_process_group(proc)
+
+    monkeypatch.setattr(grading, "kill_process_group", record_timeout_then_kill)
+
+    outcome, _ = runner._run_harness(
+        [sys.executable, str(script)],
+        dict(os.environ),
+        tmp_path,
+        5,
+        cancel_check=lambda: True,
+    )
+
+    assert outcome == "request_timeout"
+    assert json.loads((tmp_path / "mini_process.json").read_text())["outcome"] == "request_timeout"
+
+
 @pytest.mark.skipif(not MINI_PY.exists(), reason="optional mini environment is not installed")
 @pytest.mark.parametrize("delay", [False, True])
 def test_real_mini_immediate_submit_exits_and_grades(tmp_path, delay):
@@ -439,3 +514,192 @@ def test_partial_native_evidence_does_not_change_error_classification(tmp_path):
         assert metrics["model_responses"] == 0
         assert metrics["calls"] == 0
         assert "fake generation failed" in metrics["upstream_error"]
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _make_mini_runner_rig(tmp_path, models=("toy-model",)):
+    tasks_dir = tmp_path / "tasks"
+    task_dir = tasks_dir / "toy_pack" / "toy_task"
+    task_dir.mkdir(parents=True)
+    (tasks_dir / "toy_pack" / "pack.toml").write_text('id = "toy-pack"\nversion = "1"\n')
+    (task_dir / "task.toml").write_text(
+        'id = "toy"\nprompt = "prompt.md"\nartifacts = ["output.txt"]\n'
+        "timeout_s = 10\nagent_timeout_s = 15\nseeds = []\n"
+    )
+    (task_dir / "prompt.md").write_text("Write output.txt containing READY.")
+    (task_dir / "grade.py").write_text(
+        "import json, sys\nfrom pathlib import Path\n"
+        "p = Path(sys.argv[1]) / 'output.txt'\n"
+        "ok = p.is_file() and p.read_text().strip() == 'READY'\n"
+        "print(json.dumps({'status': 'pass' if ok else 'fail', 'failure_reason': '' if ok else 'no_artifact'}))\n"
+    )
+    models_toml = tmp_path / "models.toml"
+    models_toml.write_text(
+        "".join(
+            f'["{name}"]\ntag = "{name}:latest"\nbackend = "local"\n'
+            for name in models
+        )
+    )
+    return models_toml, tasks_dir, tmp_path / "results.csv"
+
+
+def _retrying_mini_script(tmp_path):
+    script = tmp_path / "retrying_mini.py"
+    script.write_text(
+        "import http.client, json, sys, time, urllib.parse\n"
+        "proxy = urllib.parse.urlsplit(sys.argv[1])\n"
+        "body = json.dumps({'model': 'fake', 'messages': [], 'stream': False})\n"
+        "for attempt in range(4):\n"
+        "    if attempt > 0:\n"
+        "        time.sleep(0.45)\n"
+        "    conn = http.client.HTTPConnection(proxy.hostname, proxy.port, timeout=0.2 if attempt == 0 else 2)\n"
+        "    try:\n"
+        "        conn.request('POST', '/v1/chat/completions', body, {'Content-Type': 'application/json', 'x-stainless-retry-count': str(attempt)})\n"
+        "        resp = conn.getresponse()\n"
+        "        resp.read()\n"
+        "    except (TimeoutError, OSError, http.client.HTTPException):\n"
+        "        pass\n"
+        "    finally:\n"
+        "        conn.close()\n"
+        "sys.exit(1)\n"
+    )
+    return script
+
+
+def test_mini_failfast_after_cancel_opt_in_vs_default_off(tmp_path, monkeypatch):
+    import report
+    import resultslog
+    import types
+
+    models_toml, tasks_dir, results_path = _make_mini_runner_rig(tmp_path)
+    retrying_script = _retrying_mini_script(tmp_path)
+    adapter = types.SimpleNamespace(
+        command=lambda prompt, entry, proxy_url: (
+            [sys.executable, str(retrying_script), proxy_url],
+            dict(os.environ),
+        ),
+        version=lambda: "fake-mini 1.0",
+    )
+    monkeypatch.setattr(runner, "get_adapter", lambda name: adapter)
+    monkeypatch.setattr(runner, "_memory_preflight", lambda *a: None)
+    monkeypatch.setattr(runner, "_runtime_settings", lambda *a: ({"temperature": 0.6}, {}, []))
+    monkeypatch.setattr(runner, "PROXY_PORT", _free_port())
+
+    with model_server(stall=True) as (proxy, _url, state):
+        monkeypatch.setattr(runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{proxy.upstream_port}")
+
+        # This stand-in deliberately retries after the fence to exercise the opt-in.
+        assert runner.run(
+            ["toy-model"], ["mini-swe-agent"], "toy-pack",
+            models_toml=models_toml, tasks_dir=tasks_dir, results_path=results_path,
+        ) == 0
+        assert state["cancelled"].wait(2)
+        state["cancelled"].clear()
+
+        # Opt-in on: ends promptly after the proxy fences the cancelled generation.
+        assert runner.run(
+            ["toy-model"], ["mini-swe-agent"], "toy-pack",
+            models_toml=models_toml, tasks_dir=tasks_dir, results_path=results_path,
+            mini_failfast_after_cancel=True,
+        ) == 0
+        assert state["cancelled"].wait(2)
+        assert state["calls"] == 2
+
+    rows = resultslog.read(results_path)
+    assert len(rows) == 2
+    default_row, failfast_row = rows
+
+    # Default off keeps baseline condition, metadata, retries, and wall time.
+    assert default_row["condition"] == "protocol=3;mini-retry-policy=single-attempt-v1;mini-request-timeout=120"
+    assert json.loads(default_row["sampling_params"])["overrides"] == {}
+    assert default_row["status"] == "error"
+    default_events = records(Path(default_row["notes"]) / "mini_requests.jsonl")
+    default_starts = [e for e in default_events if e["event"] == "request_start"]
+    assert len(default_starts) == 4
+    assert default_row["wall_time_s"] >= 1.2
+
+    # Opt-in on ends promptly, records fenced_cancellation (not infra error), and marks condition.
+    assert failfast_row["status"] == "fail"
+    assert failfast_row["failure_reason"] == "fenced_cancellation"
+    assert ";mini-failfast-after-cancel=1" in failfast_row["condition"]
+    assert json.loads(failfast_row["sampling_params"])["overrides"] == {
+        "mini_failfast_after_cancel": True
+    }
+    failfast_ws = Path(failfast_row["notes"])
+    assert json.loads((failfast_ws / "mini_process.json").read_text())["outcome"] == "fenced_cancellation"
+    failfast_events = records(failfast_ws / "mini_requests.jsonl")
+    failfast_starts = [e for e in failfast_events if e["event"] == "request_start"]
+    assert len(failfast_starts) == 1
+    assert any(e["event"] == "cell_cancelled" for e in failfast_events)
+    assert failfast_row["wall_time_s"] < 1.0
+
+    # Baseline and fail-fast rows stay separable in report aggregation.
+    aggregate = report._aggregate(rows)
+    assert len(aggregate["cells"]) == 2
+    assert aggregate["close_call"] is None
+
+
+def test_mini_failfast_applies_to_every_arm_and_leaves_other_harnesses_unaffected(tmp_path, monkeypatch):
+    import resultslog
+    import types
+
+    models_toml, tasks_dir, results_path = _make_mini_runner_rig(tmp_path, models=("arm-a", "arm-b"))
+    retrying_script = _retrying_mini_script(tmp_path)
+    pi_script = tmp_path / "fake_pi.py"
+    pi_script.write_text(
+        "import json\n"
+        "open('output.txt', 'w').write('READY')\n"
+        "print(json.dumps({'type': 'tool_execution_start'}))\n"
+        "print(json.dumps({'type': 'agent_end'}))\n"
+    )
+    adapters = {
+        "mini-swe-agent": types.SimpleNamespace(
+            command=lambda prompt, entry, proxy_url: (
+                [sys.executable, str(retrying_script), proxy_url],
+                dict(os.environ),
+            ),
+            version=lambda: "fake-mini 1.0",
+        ),
+        "pi": types.SimpleNamespace(
+            command=lambda prompt, entry, proxy_url: (
+                [sys.executable, str(pi_script)],
+                dict(os.environ),
+            ),
+            version=lambda: "fake-pi 1.0",
+        ),
+    }
+    monkeypatch.setattr(runner, "get_adapter", lambda name: adapters[name])
+    monkeypatch.setattr(runner, "_memory_preflight", lambda *a: None)
+    monkeypatch.setattr(runner, "_runtime_settings", lambda *a: ({"temperature": 0.6}, {}, []))
+    monkeypatch.setattr(runner, "PROXY_PORT", _free_port())
+
+    with model_server(stall=True) as (proxy, _url, state):
+        monkeypatch.setattr(runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{proxy.upstream_port}")
+        assert runner.run(
+            ["arm-a", "arm-b"], ["mini-swe-agent", "pi"], "toy-pack",
+            models_toml=models_toml, tasks_dir=tasks_dir, results_path=results_path,
+            mini_failfast_after_cancel=True,
+        ) == 0
+
+    rows = resultslog.read(results_path)
+    assert len(rows) == 4
+    mini_rows = [r for r in rows if r["harness"] == "mini-swe-agent"]
+    pi_rows = [r for r in rows if r["harness"] == "pi"]
+    assert len(mini_rows) == 2
+    assert len(pi_rows) == 2
+    for row in mini_rows:
+        assert (row["status"], row["failure_reason"]) == ("fail", "fenced_cancellation")
+        assert ";mini-failfast-after-cancel=1" in row["condition"]
+        assert json.loads(row["sampling_params"])["overrides"] == {
+            "mini_failfast_after_cancel": True
+        }
+        assert row["wall_time_s"] < 1.0
+    for row in pi_rows:
+        assert (row["status"], row["failure_reason"]) == ("pass", None)
+        assert "mini-failfast-after-cancel" not in row["condition"]
+        assert json.loads(row["sampling_params"])["overrides"] == {}

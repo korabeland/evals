@@ -41,6 +41,17 @@ The v5-specific options are separate; the longer animation window applies to v4,
 - **G4, check after use.** After the last drag the page must still draw something (`blank_after_input`). Browser errors already fail a page at any point. This is the `check_after_input` option of `grade()` in `tasks/web_build/grader_support.py`; each v5 `grade.py` turns it on.
 - **G2, wait for eased drag response: not adopted.** A dry re-grade of the 124 saved v4 pages showed a 1 second wait after each drag fixes 4 of the 8 pages named for it, not all 8. The page 35b-s1-t4-a1 never moves more than 1.6% of the page on any drag, so it also fails the "any one drag clearly changes the page" variant. The blank pages still fail under every variant. The full table is in the v5 task data (`regrade.md`).
 
+## playground-build-v5.1
+
+`playground-build-v5.1` is v5 plus one task note, kept as a separate pack so its results never mix with v5. The note is added to every prompt just before the closing stop line: "Make the response to input easy to see. A mouse drag must visibly change a large part of the scene, not just a small corner of it." It tests the finding that in every Qwen 4 set on v5 the most common failure was no response to the first input: the built pages did react, but only 0.6 to 3.1% of the canvas changed per drag, against the grader's 3% bar. Everything else is identical to v5: the eight tasks, task settings, `grade.py` files, the 3% bar and 1,000 ms settle, and `grade_late_timeouts = true`. The v5 pack and its results are untouched. It is not registered in nightshift and nothing schedules it.
+
+Run v5.1 into its own results file and compare it with v5's pass rate from `playground-v5-results.csv`:
+
+```sh
+python3 cli.py run --model MODEL --harness HARNESS --pack playground-build-v5.1 --results playground-v5-1-results.csv
+python3 cli.py report --results playground-v5-1-results.csv
+```
+
 ## Captain ratings
 
 The captain's scores live in `ratings.csv` in the repo root, never in a results file. One row per rated page: `run_id`, `model_tag`, `harness`, `task`, `repetition_index` (these five find the result row), `fingerprint` (hash of the three page files), `rater`, `date`, `motion` (0 to 5), `overall` (1 to 5, blank when not given) and `note`.

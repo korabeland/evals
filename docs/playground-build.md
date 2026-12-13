@@ -43,7 +43,7 @@ The v5-specific options are separate; the longer animation window applies to v4,
 
 ## playground-build-v5.1
 
-`playground-build-v5.1` is v5 plus one task note, kept as a separate pack so its results never mix with v5. The note is added to every prompt just before the closing stop line: "Make the response to input easy to see. A mouse drag must visibly change a large part of the scene, not just a small corner of it." It tests the finding that in every Qwen 4 set on v5 the most common failure was no response to the first input. The observed 0.6 to 3.1% whole-canvas change per drag is a separate measurement from the grader's 3% cutoff, which counts changed points among sampled points with visible local contrast. Everything else is identical to v5: the eight tasks, task settings, `grade.py` files, the 3% bar and 1,000 ms settle, and `grade_late_timeouts = true`. The v5 pack and its results are untouched. It is not registered in nightshift and nothing schedules it.
+`playground-build-v5.1` is v5 plus one task note, kept as a separate pack so its results never mix with v5. The note is added to every prompt just before the closing stop line: "Make the response to input easy to see. A mouse drag must visibly change a large part of the scene, not just a small corner of it." The grader's 3% cutoff counts changed points among sampled points with visible local contrast; this differs from measuring the percentage of the whole canvas that changes. Everything else is identical to v5: the eight tasks, task settings, `grade.py` files, the 3% bar and 1,000 ms settle, and `grade_late_timeouts = true`.
 
 Run v5.1 into its own results file. Its rows use the `playground-build-v5.1` pack name:
 

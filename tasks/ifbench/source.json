@@ -15,5 +15,12 @@
     "sentence": 7,
     "words": 27
   },
-  "licence": "ODC-BY-1.0"
+  "licence": "ODC-BY-1.0",
+  "local_patches": [
+    {
+      "name": "sub-bullets-require-parent-bullet",
+      "base_revision": "36e538d6c7fd293a810c662db36f2e359f87855d",
+      "description": "Reject responses with zero parent bullets in the sub-bullet verifier."
+    }
+  ]
 }

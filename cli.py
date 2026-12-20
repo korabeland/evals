@@ -52,16 +52,6 @@ def positive_seconds(value: str) -> int:
     return seconds
 
 
-def positive_count(value: str) -> int:
-    try:
-        count = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("must be a positive integer") from None
-    if count <= 0:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return count
-
-
 def _results_path(args: argparse.Namespace) -> Path:
     path = Path(args.results)
     return path if path.is_absolute() else REPO_ROOT / path
@@ -197,10 +187,6 @@ def build_parser() -> argparse.ArgumentParser:
                                help="Local Ollama model registry name.")
     answer_parser.add_argument("--pack", required=True, choices=["ifbench", "natural-plan"],
                                help="Answer pack to run.")
-    answer_parser.add_argument("--results", default=None, metavar="PATH",
-                               help="Pack-specific results CSV (defaults to a separate file per pack).")
-    answer_parser.add_argument("--limit", type=positive_count, default=None, metavar="N",
-                               help="Run only the first N sampled cases, for a smoke check.")
 
     report_parser = subparsers.add_parser(
         "report", help="Print a comparison table from the results log."
@@ -363,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_bench(args)
     if args.command == "answer-pack":
         from answer_packs import runner as answer_runner
-        return answer_runner.run(args.model, args.pack, args.results, args.limit)
+        return answer_runner.run(args.model, args.pack)
     return cmd_report(args)
 
 

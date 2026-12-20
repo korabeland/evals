@@ -33,7 +33,7 @@ def grade(pack: str, case: dict, expected: dict, response: str) -> dict | bool:
 def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | None, int | None]:
     if entry.backend != "local":
         raise config.ConfigError("answer packs require a local Ollama model; cloud backends are disabled")
-    upstream = (entry.upstream or "http://127.0.0.1:11434").rstrip("/")
+    upstream = "http://127.0.0.1:11434"
     payload = {
         "model": entry.tag,
         "messages": [{"role": "user", "content": prompt}],
@@ -49,7 +49,7 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
     return content, elapsed, result.get("prompt_eval_count"), result.get("eval_count")
 
 
-def run(model: str, pack: str, results_path: str | None = None, limit: int | None = None) -> int:
+def run(model: str, pack: str) -> int:
     pack_id, version, folder = PACKS[pack]
     pack_path = ROOT / "tasks" / folder
     cases = _jsonl(pack_path / "data" / "cases.jsonl")
@@ -58,8 +58,6 @@ def run(model: str, pack: str, results_path: str | None = None, limit: int | Non
     if len(cases) != len(expected) or any(case["id"] not in expected for case in cases):
         print(f"error: {pack_id} case and answer files do not match", file=sys.stderr)
         return 1
-    if limit is not None:
-        cases = cases[:limit]
     try:
         entry = config.load_models(ROOT / "models.toml")[model]
     except (config.ConfigError, KeyError) as error:
@@ -71,7 +69,6 @@ def run(model: str, pack: str, results_path: str | None = None, limit: int | Non
     if pack == "ifbench":
         import nltk
         required = (
-            "tokenizers/punkt/english.pickle",
             "tokenizers/punkt_tab/english/",
             "corpora/stopwords",
             "taggers/averaged_perceptron_tagger_eng/",
@@ -82,9 +79,7 @@ def run(model: str, pack: str, results_path: str | None = None, limit: int | Non
         except LookupError:
             print("error: IFBench local NLTK resources are missing; see tasks/ifbench/README.md", file=sys.stderr)
             return 1
-    output = Path(results_path) if results_path else ROOT / f"results-{pack}.csv"
-    if not output.is_absolute():
-        output = ROOT / output
+    output = ROOT / f"results-{pack}.csv"
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
     strict_total = strict_pass = loose_total = loose_pass = 0

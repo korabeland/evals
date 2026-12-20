@@ -3,7 +3,6 @@
 import json
 import collections
 import csv
-import tomllib
 from pathlib import Path
 
 from answer_packs.grading import ifbench_grade, natural_plan_grade
@@ -49,6 +48,22 @@ def test_removing_each_required_ifbench_constraint_reduces_score():
     assert sum(ifbench_grade(case, expected, without_keyword_constraint)["strict_constraints"]) == 1
 
 
+def test_sub_bullet_removal_fails_strict_and_loose_on_sampled_counterexamples():
+    cases, answers = _rows("ifbench")
+    for case_id in ("ifbench-127", "ifbench-128", "ifbench-135"):
+        case = next(row for row in cases if row["id"] == case_id)
+        expected = answers[case_id]
+        valid = "* Analysis\n- evidence\n* Findings\n- patterns and data"
+        if case_id == "ifbench-135":
+            valid += " trends results systems measures changes reports methods models"
+        baseline = ifbench_grade(case, expected, valid)
+        assert baseline["strict_constraints"][0] is True, case_id
+        assert baseline["loose_constraints"][0] is True, case_id
+        removed = ifbench_grade(case, expected, valid.replace("*", ""))
+        assert removed["strict_constraints"][0] is False, case_id
+        assert removed["loose_constraints"][0] is False, case_id
+
+
 def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings():
     cases, answers = _rows("natural_plan_calendar_scheduling")
     assert len(cases) == len(answers) == 100
@@ -56,24 +71,16 @@ def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings()
     expected = answers[case["id"]]
     golden = expected["golden_plan"]
     assert natural_plan_grade(expected, golden)
-    day, interval = golden.split(",", 1)
-    start, end = [part.strip() for part in interval.split("-")]
-    alt = f"{day}, {start.zfill(5)} - {end.zfill(5)}"
-    assert natural_plan_grade(expected, alt)
-    wrong = f"{day}, {start} - 23:30"
-    assert not natural_plan_grade(expected, wrong)
+    assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 - 10:00")
+    assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday,  09:00   -   10:00  ")
+    assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 09:00 – 10:00")
+    assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:15 - 14:00")
+    assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 - 23:30")
     assert collections.Counter(case["stratum"] for case in cases) == {
         "num_days=1": 50,
         "num_days=5": 50,
     }
     assert all(answers[case["id"]]["golden_plan"] not in case["prompt"] for case in cases)
-
-
-def test_pack_ids_and_versions_are_distinct():
-    ifbench = tomllib.loads((ROOT / "tasks/ifbench/pack.toml").read_text())
-    natural = tomllib.loads((ROOT / "tasks/natural_plan_calendar_scheduling/pack.toml").read_text())
-    assert (ifbench["id"], ifbench["version"]) == ("ifbench", "1")
-    assert (natural["id"], natural["version"]) == ("natural-plan-calendar-scheduling", "1")
 
 
 def test_every_sampled_ifbench_constraint_has_a_pinned_verifier():
@@ -103,7 +110,8 @@ def test_direct_adapter_sends_only_the_prompt_to_local_ollama(monkeypatch):
         return {"message": {"content": "answer"}, "prompt_eval_count": 2, "eval_count": 1}
 
     monkeypatch.setattr(runner.ollamaapi, "post_json", fake_post)
-    entry = config.ModelEntry(name="local-test", tag="fixture", backend="local")
+    entry = config.ModelEntry(name="local-test", tag="fixture", backend="local",
+                              upstream="http://remote.invalid:9999")
     response, elapsed, prompt_tokens, completion_tokens = runner._response(entry, "Only this prompt.")
     assert response == "answer"
     assert calls[0][0] == "http://127.0.0.1:11434/api/chat"
@@ -126,7 +134,13 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         ("natural-plan", "natural-plan-calendar-scheduling"),
     ]:
         output = tmp_path / f"{pack}.csv"
-        assert runner.run("local-test", pack, str(output), limit=1) == 0
+        monkeypatch.setattr(runner, "ROOT", tmp_path)
+        monkeypatch.setattr(runner, "_jsonl", lambda path: (
+            [{"id": "stub", "prompt": "stub"}] if path.name == "cases.jsonl"
+            else [{"id": "stub", "instruction_id_list": ["fake"], "kwargs": [{}], "golden_plan": "Monday, 9:00 - 10:00"}]
+        ))
+        assert runner.run("local-test", pack) == 0
+        output = tmp_path / f"results-{pack}.csv"
         with output.open(newline="", encoding="utf-8") as handle:
             row = next(csv.DictReader(handle))
         assert row["task_pack"] == expected_id

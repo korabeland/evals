@@ -1471,6 +1471,8 @@ class SubBulletPointsChecker(Instruction):
 		"""Checks that there is at least one * that starts a line and each * that starts a line
 		is followed by at least one line starting with -."""
 		bullets = value.split('*')
+		if len(bullets) == 1:
+			return False
 		for bullet in bullets[1:]:
 			if "-" not in bullet:
 				return False

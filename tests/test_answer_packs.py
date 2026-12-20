@@ -3,6 +3,8 @@
 import json
 import collections
 import csv
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from answer_packs.grading import ifbench_grade, natural_plan_grade
@@ -26,42 +28,44 @@ def test_ifbench_sample_loads_and_grades_perfect_and_wrong_responses():
     case = next(row for row in cases if row["id"] == "ifbench-017")
     expected = answers[case["id"]]
     perfect = "There are 2 items and 4 parts."
-    result = ifbench_grade(case, expected, perfect)
+    result = ifbench_grade(expected, perfect)
     assert result["strict_prompt_pass"] is True
     assert result["strict_constraints"] == [True]
     wrong = "There are several items and parts."
-    assert ifbench_grade(case, expected, wrong)["strict_prompt_pass"] is False
+    assert ifbench_grade(expected, wrong)["strict_prompt_pass"] is False
 
 
-def test_removing_each_required_ifbench_constraint_reduces_score():
+def test_each_required_constraint_removal_lowers_sampled_strict_and_loose_scores():
     cases, answers = _rows("ifbench")
-    case = {"id": "ablation-proof", "prompt": "Meet both constraints."}
-    expected = {
-        "instruction_id_list": ["count:numbers", "sentence:keyword"],
-        "kwargs": [{"N": 2}, {"N": 8, "word": "beacon"}],
+    sampled_ids = {case["id"] for case in cases}
+    responses = {
+        "ifbench-127": "* Analysis\n- evidence\n* Findings\n- patterns and data",
+        "ifbench-128": "* Analysis\n- evidence\n* Findings\n- patterns and data",
+        "ifbench-135": (
+            "* Analysis\n- patterns systems evidence data results models research methods measures trends\n"
+            "* Findings\n- outcomes changes analysis findings reports systems methods models"
+        ),
     }
-    perfect = "2 ideas. 4 pieces. First line. Second line. Third line. Fourth line. Fifth line. Beacon rises."
-    assert ifbench_grade(case, expected, perfect)["strict_prompt_pass"]
-    without_number_constraint = perfect.replace("2 ideas", "Two ideas")
-    without_keyword_constraint = perfect.replace("Beacon", "Signal")
-    assert sum(ifbench_grade(case, expected, without_number_constraint)["strict_constraints"]) == 1
-    assert sum(ifbench_grade(case, expected, without_keyword_constraint)["strict_constraints"]) == 1
-
-
-def test_sub_bullet_removal_fails_strict_and_loose_on_sampled_counterexamples():
-    cases, answers = _rows("ifbench")
-    for case_id in ("ifbench-127", "ifbench-128", "ifbench-135"):
-        case = next(row for row in cases if row["id"] == case_id)
+    stop_word_violation = (
+        "* The and of to in for on at by from with as is are was were be been this that these\n"
+        "- the and of to in for on at by from with as is are was were be been this that those\n"
+        "* The and of to in for on at by from with as is are was were be been this that these\n"
+        "- the and of to in for on at by from with as is are was were be been this that those"
+    )
+    for case_id, valid in responses.items():
+        assert case_id in sampled_ids
         expected = answers[case_id]
-        valid = "* Analysis\n- evidence\n* Findings\n- patterns and data"
+        baseline = ifbench_grade(expected, valid)
+        assert baseline["strict_prompt_pass"] and baseline["loose_prompt_pass"], case_id
+        no_parent_markers = ifbench_grade(expected, valid.replace("*", ""))
+        assert not no_parent_markers["strict_prompt_pass"] and not no_parent_markers["loose_prompt_pass"], case_id
+        if case_id == "ifbench-128":
+            inline_star = ifbench_grade(expected, "Area is width * height - overlap.")
+            assert not inline_star["strict_prompt_pass"] and not inline_star["loose_prompt_pass"]
         if case_id == "ifbench-135":
-            valid += " trends results systems measures changes reports methods models"
-        baseline = ifbench_grade(case, expected, valid)
-        assert baseline["strict_constraints"][0] is True, case_id
-        assert baseline["loose_constraints"][0] is True, case_id
-        removed = ifbench_grade(case, expected, valid.replace("*", ""))
-        assert removed["strict_constraints"][0] is False, case_id
-        assert removed["loose_constraints"][0] is False, case_id
+            stop_words_removed = ifbench_grade(expected, stop_word_violation)
+            assert stop_words_removed["strict_constraints"] == [True, False]
+            assert stop_words_removed["loose_constraints"] == [True, False]
 
 
 def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings():
@@ -76,6 +80,8 @@ def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings()
     assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 09:00 – 10:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:15 - 14:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 - 23:30")
+    assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday,\n13:00 - 14:00")
+    assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:00\n- 14:00")
     assert collections.Counter(case["stratum"] for case in cases) == {
         "num_days=1": 50,
         "num_days=5": 50,
@@ -97,8 +103,8 @@ def test_ifbench_grading_is_repeatable_for_the_fixed_sample():
     cases, answers = _rows("ifbench")
     for case in cases:
         expected = answers[case["id"]]
-        first = ifbench_grade(case, expected, "A fixed response with a stable shape.")
-        second = ifbench_grade(case, expected, "A fixed response with a stable shape.")
+        first = ifbench_grade(expected, "A fixed response with a stable shape.")
+        second = ifbench_grade(expected, "A fixed response with a stable shape.")
         assert first == second, case["id"]
 
 
@@ -109,7 +115,7 @@ def test_direct_adapter_sends_only_the_prompt_to_local_ollama(monkeypatch):
         calls.append((url, payload, timeout))
         return {"message": {"content": "answer"}, "prompt_eval_count": 2, "eval_count": 1}
 
-    monkeypatch.setattr(runner.ollamaapi, "post_json", fake_post)
+    monkeypatch.setattr(runner.ollamaapi, "post_json_direct", fake_post)
     entry = config.ModelEntry(name="local-test", tag="fixture", backend="local",
                               upstream="http://remote.invalid:9999")
     response, elapsed, prompt_tokens, completion_tokens = runner._response(entry, "Only this prompt.")
@@ -118,6 +124,34 @@ def test_direct_adapter_sends_only_the_prompt_to_local_ollama(monkeypatch):
     assert calls[0][1]["messages"] == [{"role": "user", "content": "Only this prompt."}]
     assert calls[0][1]["options"] == {"temperature": 0}
     assert prompt_tokens == 2 and completion_tokens == 1
+
+
+def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"received": true}')
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/api/chat"
+        assert runner.ollamaapi.post_json_direct(url, {"ping": True}, timeout=2) == {"received": True}
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
 
 
 def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path):

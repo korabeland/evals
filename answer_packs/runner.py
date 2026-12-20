@@ -24,16 +24,15 @@ def _jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def grade(pack: str, case: dict, expected: dict, response: str) -> dict | bool:
+def grade(pack: str, expected: dict, response: str) -> dict | bool:
     if pack == "ifbench":
-        return ifbench_grade(case, expected, response)
+        return ifbench_grade(expected, response)
     return natural_plan_grade(expected, response)
 
 
 def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | None, int | None]:
     if entry.backend != "local":
         raise config.ConfigError("answer packs require a local Ollama model; cloud backends are disabled")
-    upstream = "http://127.0.0.1:11434"
     payload = {
         "model": entry.tag,
         "messages": [{"role": "user", "content": prompt}],
@@ -41,7 +40,7 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
         "options": {"temperature": 0},
     }
     started = time.monotonic()
-    result = ollamaapi.post_json(upstream + "/api/chat", payload, timeout=600)
+    result = ollamaapi.post_json_direct("http://127.0.0.1:11434/api/chat", payload, timeout=600)
     elapsed = time.monotonic() - started
     content = result.get("message", {}).get("content")
     if not isinstance(content, str):
@@ -108,7 +107,7 @@ def run(model: str, pack: str) -> int:
             response, elapsed, prompt_tokens, completion_tokens = _response(entry, case["prompt"])
             row.update({"wall_time_s": round(elapsed, 3), "prompt_tokens": prompt_tokens,
                         "completion_tokens": completion_tokens})
-            result = grade(pack, case, expected[case["id"]], response)
+            result = grade(pack, expected[case["id"]], response)
             if pack == "ifbench":
                 passed = result["strict_prompt_pass"]
                 strict_total += len(result["strict_constraints"])

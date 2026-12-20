@@ -1470,11 +1470,13 @@ class SubBulletPointsChecker(Instruction):
 	def check_following(self, value):
 		"""Checks that there is at least one * that starts a line and each * that starts a line
 		is followed by at least one line starting with -."""
-		bullets = value.split('*')
-		if len(bullets) == 1:
+		starts = [index for index, line in enumerate(value.splitlines()) if line.lstrip().startswith('*')]
+		if not starts:
 			return False
-		for bullet in bullets[1:]:
-			if "-" not in bullet:
+		lines = value.splitlines()
+		for index, start in enumerate(starts):
+			end = starts[index + 1] if index + 1 < len(starts) else len(lines)
+			if "-" not in "\n".join(lines[start:end]):
 				return False
 		return True
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import re
 
 from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
@@ -16,10 +15,10 @@ def _instruction_check(instruction_id: str, kwargs: dict, response: str) -> bool
     return bool(response and response.strip() and instruction.check_following(response))
 
 
-def ifbench_grade(case: dict, expected: dict, response: str) -> dict:
+def ifbench_grade(expected: dict, response: str) -> dict:
     """Match IFBench's pinned strict and loose response transformations."""
     strict = [
-        _instruction_check(instruction_id, copy.deepcopy(kwargs), response)
+        _instruction_check(instruction_id, kwargs, response)
         for instruction_id, kwargs in zip(expected["instruction_id_list"], expected["kwargs"])
     ]
     lines = response.split("\n")
@@ -37,7 +36,7 @@ def ifbench_grade(case: dict, expected: dict, response: str) -> dict:
     for instruction_id, kwargs in zip(expected["instruction_id_list"], expected["kwargs"]):
         loose.append(any(
             bool(candidate.strip()) and _instruction_check(
-                instruction_id, copy.deepcopy(kwargs), candidate
+                instruction_id, kwargs, candidate
             )
             for candidate in variants
         ))
@@ -51,7 +50,7 @@ def ifbench_grade(case: dict, expected: dict, response: str) -> dict:
 
 def natural_plan_parse(response: str) -> tuple[str, int, int]:
     """Port of Natural Plan's exact calendar response parser at the pinned revision."""
-    matches = re.findall(r"[A-Za-z]+,\s*[0-9]+:[0-9]+\s*[-–]\s*[0-9]+:[0-9]+", response)
+    matches = re.findall(r"[A-Za-z]+,[ \t]*[0-9]+:[0-9]+[ \t]*[-–][ \t]*[0-9]+:[0-9]+", response)
     if not matches:
         return "", -1, -1
     day, hours = matches[0].split(",", 1)

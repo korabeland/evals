@@ -32,6 +32,17 @@ def post_json(url: str, payload: dict, timeout: float, headers: dict | None = No
         return json.load(resp)
 
 
+def post_json_direct(url: str, payload: dict, timeout: float, headers: dict | None = None):
+    """POST JSON without consulting configured HTTP proxies."""
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as resp:
+        return json.load(resp)
+
+
 def tag_matches(ps_name: str, tag: str, *, exact: bool = False) -> bool:
     """Tag match for /api/ps rows: exact name first, prefix as the fallback.
 

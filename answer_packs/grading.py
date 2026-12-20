@@ -50,7 +50,7 @@ def ifbench_grade(expected: dict, response: str) -> dict:
 
 def natural_plan_parse(response: str) -> tuple[str, int, int]:
     """Port of Natural Plan's exact calendar response parser at the pinned revision."""
-    matches = re.findall(r"[A-Za-z]+,[ \t]*[0-9]+:[0-9]+[ \t]*[-–][ \t]*[0-9]+:[0-9]+", response)
+    matches = re.findall(r"[A-Za-z]+,[ \t]*[0-9]+:[0-9]+[ \t]*[-–][ \t]*[0-9]+:[0-9]+(?![0-9]|[ \t]*(?:AM|PM)\b)", response, re.IGNORECASE)
     if not matches:
         return "", -1, -1
     day, hours = matches[0].split(",", 1)

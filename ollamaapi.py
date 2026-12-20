@@ -32,11 +32,11 @@ def post_json(url: str, payload: dict, timeout: float, headers: dict | None = No
         return json.load(resp)
 
 
-def post_json_direct(url: str, payload: dict, timeout: float, headers: dict | None = None):
+def post_json_direct(url: str, payload: dict, timeout: float):
     """POST JSON without consulting configured HTTP proxies."""
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
+        url, data=data, headers={"Content-Type": "application/json"}
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(req, timeout=timeout) as resp:

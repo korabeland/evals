@@ -31,6 +31,9 @@ def test_ifbench_sample_loads_and_grades_perfect_and_wrong_responses():
     result = ifbench_grade(expected, perfect)
     assert result["strict_prompt_pass"] is True
     assert result["strict_constraints"] == [True]
+    without_numbers = ifbench_grade(expected, "There are items and parts.")
+    assert not without_numbers["strict_prompt_pass"]
+    assert not without_numbers["loose_prompt_pass"]
     wrong = "There are several items and parts."
     assert ifbench_grade(expected, wrong)["strict_prompt_pass"] is False
 
@@ -39,18 +42,18 @@ def test_each_required_constraint_removal_lowers_sampled_strict_and_loose_scores
     cases, answers = _rows("ifbench")
     sampled_ids = {case["id"] for case in cases}
     responses = {
-        "ifbench-127": "* Analysis\n- evidence\n* Findings\n- patterns and data",
-        "ifbench-128": "* Analysis\n- evidence\n* Findings\n- patterns and data",
+        "ifbench-127": "* Analysis\n  - evidence\n* Findings\n  - patterns and data",
+        "ifbench-128": "* Analysis\n  - evidence\n* Findings\n  - patterns and data",
         "ifbench-135": (
-            "* Analysis\n- patterns systems evidence data results models research methods measures trends\n"
-            "* Findings\n- outcomes changes analysis findings reports systems methods models"
+            "* Analysis\n  - patterns systems evidence data results models research methods measures trends\n"
+            "* Findings\n  - outcomes changes analysis findings reports systems methods models"
         ),
     }
     stop_word_violation = (
         "* The and of to in for on at by from with as is are was were be been this that these\n"
-        "- the and of to in for on at by from with as is are was were be been this that those\n"
+        "  - the and of to in for on at by from with as is are was were be been this that those\n"
         "* The and of to in for on at by from with as is are was were be been this that these\n"
-        "- the and of to in for on at by from with as is are was were be been this that those"
+        "  - the and of to in for on at by from with as is are was were be been this that those"
     )
     for case_id, valid in responses.items():
         assert case_id in sampled_ids
@@ -62,6 +65,9 @@ def test_each_required_constraint_removal_lowers_sampled_strict_and_loose_scores
         if case_id == "ifbench-128":
             inline_star = ifbench_grade(expected, "Area is width * height - overlap.")
             assert not inline_star["strict_prompt_pass"] and not inline_star["loose_prompt_pass"]
+            for invalid in ("**Cost-benefit analysis**", "* **Cost-benefit analysis**"):
+                result = ifbench_grade(expected, invalid)
+                assert not result["strict_prompt_pass"] and not result["loose_prompt_pass"]
         if case_id == "ifbench-135":
             stop_words_removed = ifbench_grade(expected, stop_word_violation)
             assert stop_words_removed["strict_constraints"] == [True, False]
@@ -79,6 +85,7 @@ def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings()
     assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday,  09:00   -   10:00  ")
     assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 09:00 – 10:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:15 - 14:00")
+    assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 – 10:00 PM")
     assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 - 23:30")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday,\n13:00 - 14:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:00\n- 14:00")

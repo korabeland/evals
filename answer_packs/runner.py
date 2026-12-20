@@ -1,0 +1,150 @@
+"""Direct Ollama runner for the fixed IFBench and Natural Plan samples."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import config
+import ollamaapi
+import resultslog
+from answer_packs.grading import ifbench_grade, natural_plan_grade
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKS = {
+    "ifbench": ("ifbench", "1", "ifbench"),
+    "natural-plan": ("natural-plan-calendar-scheduling", "1", "natural_plan_calendar_scheduling"),
+}
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def grade(pack: str, case: dict, expected: dict, response: str) -> dict | bool:
+    if pack == "ifbench":
+        return ifbench_grade(case, expected, response)
+    return natural_plan_grade(expected, response)
+
+
+def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | None, int | None]:
+    if entry.backend != "local":
+        raise config.ConfigError("answer packs require a local Ollama model; cloud backends are disabled")
+    upstream = (entry.upstream or "http://127.0.0.1:11434").rstrip("/")
+    payload = {
+        "model": entry.tag,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "options": {"temperature": 0},
+    }
+    started = time.monotonic()
+    result = ollamaapi.post_json(upstream + "/api/chat", payload, timeout=600)
+    elapsed = time.monotonic() - started
+    content = result.get("message", {}).get("content")
+    if not isinstance(content, str):
+        raise ValueError("Ollama returned no message content")
+    return content, elapsed, result.get("prompt_eval_count"), result.get("eval_count")
+
+
+def run(model: str, pack: str, results_path: str | None = None, limit: int | None = None) -> int:
+    pack_id, version, folder = PACKS[pack]
+    pack_path = ROOT / "tasks" / folder
+    cases = _jsonl(pack_path / "data" / "cases.jsonl")
+    expected_rows = _jsonl(pack_path / "data" / "answers.jsonl")
+    expected = {row["id"]: row for row in expected_rows}
+    if len(cases) != len(expected) or any(case["id"] not in expected for case in cases):
+        print(f"error: {pack_id} case and answer files do not match", file=sys.stderr)
+        return 1
+    if limit is not None:
+        cases = cases[:limit]
+    try:
+        entry = config.load_models(ROOT / "models.toml")[model]
+    except (config.ConfigError, KeyError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if entry.backend != "local":
+        print("error: answer packs require a local Ollama model", file=sys.stderr)
+        return 1
+    if pack == "ifbench":
+        import nltk
+        required = (
+            "tokenizers/punkt/english.pickle",
+            "tokenizers/punkt_tab/english/",
+            "corpora/stopwords",
+            "taggers/averaged_perceptron_tagger_eng/",
+        )
+        try:
+            for resource in required:
+                nltk.data.find(resource)
+        except LookupError:
+            print("error: IFBench local NLTK resources are missing; see tasks/ifbench/README.md", file=sys.stderr)
+            return 1
+    output = Path(results_path) if results_path else ROOT / f"results-{pack}.csv"
+    if not output.is_absolute():
+        output = ROOT / output
+    run_id = resultslog.new_run_id()
+    commit = resultslog.suite_commit()
+    strict_total = strict_pass = loose_total = loose_pass = 0
+    strict_prompt_pass = loose_prompt_pass = 0
+    constraint_success: dict[str, list[int]] = {}
+    errors = 0
+    for index, case in enumerate(cases, 1):
+        row = {
+            "run_id": run_id,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "model_tag": entry.tag,
+            "backend_type": entry.backend_type,
+            "backend_name": entry.backend,
+            "harness": "direct",
+            "task_pack": pack_id,
+            "task_pack_version": version,
+            "task": case["id"],
+            "repetition_index": 0,
+            "context_length": entry.context_length,
+            "temperature": 0,
+            "thinking": entry.thinking,
+            "suite_commit": commit,
+            "condition": "sampled-answer-task",
+        }
+        try:
+            response, elapsed, prompt_tokens, completion_tokens = _response(entry, case["prompt"])
+            row.update({"wall_time_s": round(elapsed, 3), "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens})
+            result = grade(pack, case, expected[case["id"]], response)
+            if pack == "ifbench":
+                passed = result["strict_prompt_pass"]
+                strict_total += len(result["strict_constraints"])
+                strict_pass += sum(result["strict_constraints"])
+                loose_total += len(result["loose_constraints"])
+                loose_pass += sum(result["loose_constraints"])
+                strict_prompt_pass += int(result["strict_prompt_pass"])
+                loose_prompt_pass += int(result["loose_prompt_pass"])
+                for instruction_id, followed in zip(expected[case["id"]]["instruction_id_list"],
+                                                     result["strict_constraints"]):
+                    totals = constraint_success.setdefault(instruction_id, [0, 0])
+                    totals[0] += int(followed)
+                    totals[1] += 1
+                row["notes"] = json.dumps(result, separators=(",", ":"), sort_keys=True)
+            else:
+                passed = result
+            row["status"] = "pass" if passed else "fail"
+            row["failure_reason"] = "" if passed else "wrong_answer"
+        except (OSError, ValueError, config.ConfigError) as error:
+            errors += 1
+            row.update({"status": "error", "failure_reason": str(error)[:300]})
+        resultslog.append(output, row)
+        print(f"{index}/{len(cases)} {case['id']} {row['status']}", flush=True)
+    print(f"pack={pack_id} version={version} model={entry.name} results={output}")
+    if pack == "ifbench":
+        prompts = len(cases) - errors
+        print(f"strict prompt pass: {strict_prompt_pass}/{prompts}")
+        print(f"loose prompt pass: {loose_prompt_pass}/{prompts}")
+        print(f"strict constraint success: {strict_pass}/{strict_total}")
+        print(f"loose constraint success: {loose_pass}/{loose_total}")
+        for instruction_id in sorted(constraint_success):
+            successes, total = constraint_success[instruction_id]
+            print(f"{instruction_id}: {successes}/{total}")
+    return 1 if errors else 0

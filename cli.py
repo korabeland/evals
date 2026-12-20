@@ -52,6 +52,16 @@ def positive_seconds(value: str) -> int:
     return seconds
 
 
+def positive_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer") from None
+    if count <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return count
+
+
 def _results_path(args: argparse.Namespace) -> Path:
     path = Path(args.results)
     return path if path.is_absolute() else REPO_ROOT / path
@@ -179,6 +189,18 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="Model registry name from models.toml.")
     classify_parser.add_argument("--mode", required=True, choices=["router", "judge"],
                                  help="Evaluate model routing or pass/fail judging.")
+
+    answer_parser = subparsers.add_parser(
+        "answer-pack", help="Run a local model directly on an answer-only benchmark pack."
+    )
+    answer_parser.add_argument("--model", required=True, metavar="NAME",
+                               help="Local Ollama model registry name.")
+    answer_parser.add_argument("--pack", required=True, choices=["ifbench", "natural-plan"],
+                               help="Answer pack to run.")
+    answer_parser.add_argument("--results", default=None, metavar="PATH",
+                               help="Pack-specific results CSV (defaults to a separate file per pack).")
+    answer_parser.add_argument("--limit", type=positive_count, default=None, metavar="N",
+                               help="Run only the first N sampled cases, for a smoke check.")
 
     report_parser = subparsers.add_parser(
         "report", help="Print a comparison table from the results log."
@@ -339,6 +361,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.command == "bench":
         return cmd_bench(args)
+    if args.command == "answer-pack":
+        from answer_packs import runner as answer_runner
+        return answer_runner.run(args.model, args.pack, args.results, args.limit)
     return cmd_report(args)
 
 

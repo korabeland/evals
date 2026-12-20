@@ -1,0 +1,7 @@
+# Natural Plan Calendar Scheduling
+
+This direct answer pack contains 100 fixed calendar prompts: 50 one-day weekday cases and 50 five-day work-week cases. It uses seed `20261220`; the Natural Plan repository revision is recorded in `source.json`. Prompts are in `data/cases.jsonl`; gold plans are in `data/answers.jsonl`, which the model request never reads.
+
+Run the complete set with `python3 cli.py answer-pack --model <local-model-name> --pack natural-plan`. This sends one direct Ollama request per prompt, with temperature zero, and writes only to `results-natural-plan.csv`. A complete set is expected to take about 5–20 minutes on a local model. Use `--limit 1` for a smoke run.
+
+The exact grader parses the first proposed weekday and time interval, then compares it with the gold plan. It uses no judge and no network during grading. See `LICENSES.md` for attribution and licence terms.

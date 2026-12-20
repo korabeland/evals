@@ -1,0 +1,8 @@
+id = "ifbench"
+version = "1"
+kind = "direct-answer"
+grader = "grade.py"
+sample_size = 100
+sample_seed = 20261220
+verifier_revision = "allenai/IFBench@36e538d6c7fd293a810c662db36f2e359f87855d"
+dataset_revision = "allenai/IFBench_test@ed7c12452594b7028b15807b86d3938150b663ae"

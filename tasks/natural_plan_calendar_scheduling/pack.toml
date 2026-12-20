@@ -1,0 +1,7 @@
+id = "natural-plan-calendar-scheduling"
+version = "1"
+kind = "direct-answer"
+grader = "grade.py"
+sample_size = 100
+sample_seed = 20261220
+source_revision = "google-deepmind/natural-plan@ca76db336072ff8931db43bc1ca8d381038cf073"

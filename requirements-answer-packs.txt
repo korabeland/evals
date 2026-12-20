@@ -1,0 +1,8 @@
+nltk==3.9.2
+emoji==2.15.0
+syllapy==0.8.0
+immutabledict==4.2.2
+click==8.3.1
+joblib==1.5.3
+regex==2025.11.3
+tqdm==4.67.1

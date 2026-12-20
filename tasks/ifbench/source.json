@@ -1,0 +1,19 @@
+{
+  "dataset": "allenai/IFBench_test",
+  "dataset_revision": "ed7c12452594b7028b15807b86d3938150b663ae",
+  "verifier": "allenai/IFBench",
+  "verifier_revision": "36e538d6c7fd293a810c662db36f2e359f87855d",
+  "sample_seed": 20261220,
+  "sample_size": 100,
+  "stratification": "Stratified by the family prefix of the first instruction ID. Proportional quotas use largest remainders; Python random.Random(seed).sample selects within each family. Rows are sorted by upstream key after sampling.",
+  "sampled_family_counts": {
+    "count": 18,
+    "custom": 4,
+    "format": 30,
+    "ratio": 11,
+    "repeat": 3,
+    "sentence": 7,
+    "words": 27
+  },
+  "licence": "ODC-BY-1.0"
+}

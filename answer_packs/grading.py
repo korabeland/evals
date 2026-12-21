@@ -23,7 +23,6 @@ def ifbench_grade(expected: dict, response: str) -> dict:
     ]
     lines = response.split("\n")
     variants = [
-        response,
         response.replace("*", ""),
         "\n".join(lines[1:]).strip(),
         "\n".join(lines[:-1]).strip(),
@@ -33,11 +32,11 @@ def ifbench_grade(expected: dict, response: str) -> dict:
         "\n".join(lines[1:-1]).strip().replace("*", ""),
     ]
     loose = []
-    for instruction_id, kwargs in zip(expected["instruction_id_list"], expected["kwargs"]):
+    for index, (instruction_id, kwargs) in enumerate(zip(expected["instruction_id_list"], expected["kwargs"])):
         if instruction_id == "format:sub-bullets":
-            loose.append(_instruction_check(instruction_id, kwargs, response))
+            loose.append(strict[index])
             continue
-        loose.append(any(
+        loose.append(strict[index] or any(
             bool(candidate.strip()) and _instruction_check(
                 instruction_id, kwargs, candidate
             )

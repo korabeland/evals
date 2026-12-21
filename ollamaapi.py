@@ -52,6 +52,20 @@ def _post_json(url: str, payload: dict, timeout: float, open_request, headers: d
     return _open_json(req, timeout, open_request)
 
 
+def digest_map(payload: dict) -> dict[str, str]:
+    return {
+        model["name"]: model.get("digest", "")
+        for model in payload.get("models", [])
+        if isinstance(model, dict) and "name" in model
+    }
+
+
+def lookup_digest(digests: dict[str, str], tag: str) -> str:
+    if tag in digests:
+        return digests[tag]
+    return digests.get(tag + ":latest", "")
+
+
 def tag_matches(ps_name: str, tag: str, *, exact: bool = False) -> bool:
     """Tag match for /api/ps rows: exact name first, prefix as the fallback.
 

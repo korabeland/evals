@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 
-from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
-
 
 def _instruction_check(instruction_id: str, kwargs: dict, response: str) -> bool:
+    from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
+
     instruction_type = INSTRUCTION_DICT[instruction_id]
     instruction = instruction_type(instruction_id)
     args = {key: value for key, value in kwargs.items() if value is not None}
@@ -59,8 +59,6 @@ def natural_plan_parse(response: str) -> tuple[str, int, int]:
     day, start = first_start.groups()
     after_start = response[first_start.end():]
     suffix = r"[ \t]*(?:a\.?m\.?|p\.?m\.?)(?![A-Za-z])"
-    if re.match(suffix, after_start, re.IGNORECASE):
-        return "", -1, -1
     interval = re.match(r"[ \t]*[-–][ \t]*([0-9]{1,2}:[0-9]{2})(?![0-9:])", after_start)
     if not interval:
         return "", -1, -1

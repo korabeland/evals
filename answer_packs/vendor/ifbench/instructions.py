@@ -15,22 +15,13 @@
 """Library of instructions."""
 
 import logging
-import os
 import random
 import re
 import string
-from pathlib import Path
 from typing import Dict, Optional, Sequence, Union
-
-# Set NLTK data path to local directory before importing nltk
-_nltk_data_dir = Path(__file__).parent / ".nltk_data"
-if _nltk_data_dir.is_dir():
-	os.environ.setdefault("NLTK_DATA", str(_nltk_data_dir))
 
 import nltk
 
-if _nltk_data_dir.is_dir():
-	nltk.data.path.insert(0, str(_nltk_data_dir))
 import emoji
 import syllapy
 import unicodedata
@@ -1476,20 +1467,17 @@ class SubBulletPointsChecker(Instruction):
 		]
 		if not markers:
 			return False
-		stack = []
-		roots = []
+		root_indent = None
+		root_has_child = False
 		for indent in markers:
-			while stack and stack[-1][0] >= indent:
-				stack.pop()
-			if stack:
-				stack[-1][1] = True
+			if root_indent is None or indent <= root_indent:
+				if root_indent is not None and not root_has_child:
+					return False
+				root_indent = indent
+				root_has_child = False
 			else:
-				node = [indent, False]
-				roots.append(node)
-				stack.append(node)
-				continue
-			stack.append([indent, False])
-		return all(node[1] for node in roots)
+				root_has_child = True
+		return root_has_child
 
 
 class SomeBulletPointsChecker(Instruction):

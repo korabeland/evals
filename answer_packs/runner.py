@@ -43,19 +43,6 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
     return content, elapsed, result.get("prompt_eval_count"), result.get("eval_count")
 
 
-def _model_digest(tag: str) -> str:
-    try:
-        data = ollamaapi.fetch_json_direct("http://127.0.0.1:11434/api/tags", timeout=3)
-        digests = {
-            model["name"]: model.get("digest", "")
-            for model in data.get("models", [])
-            if isinstance(model, dict) and "name" in model
-        }
-    except Exception:
-        return ""
-    return digests.get(tag, digests.get(tag + ":latest", ""))
-
-
 def run(model: str, pack: str) -> int:
     pack_id, version, folder = PACKS[pack]
     pack_path = ROOT / "tasks" / folder
@@ -73,7 +60,14 @@ def run(model: str, pack: str) -> int:
     if entry.backend != "local":
         print("error: answer packs require a local Ollama model", file=sys.stderr)
         return 1
-    model_digest = _model_digest(entry.tag)
+    try:
+        catalog = ollamaapi.fetch_json_direct(
+            "http://127.0.0.1:11434/api/tags", timeout=3
+        )
+        digests = ollamaapi.digest_map(catalog)
+    except Exception:
+        digests = {}
+    model_digest = ollamaapi.lookup_digest(digests, entry.tag)
     if pack == "ifbench":
         import nltk
         required = (

@@ -20,7 +20,7 @@
     {
       "name": "sub-bullets-require-parent-bullet",
       "base_revision": "36e538d6c7fd293a810c662db36f2e359f87855d",
-      "description": "Require a parent list marker at the start of a line, with optional indentation, and a more-indented child list marker."
+      "description": "Check original response lines in strict and loose modes. Every top-level list item must have a more-indented child list item."
     }
   ],
   "known_upstream_limitations": [
@@ -31,12 +31,6 @@
     {
       "case_id": "ifbench-277",
       "description": "The pinned verifier accepts some invalid dates, including day zero, month zero, and February 29 in non-leap years."
-    }
-  ],
-  "known_local_checker_limitations": [
-    {
-      "name": "sub-bullets-require-parent-bullet",
-      "description": "The checker uses the shallowest marker indentation as the parent level, so it can miss a childless parent at a deeper indentation. Loose grading can create bullet structure when it removes asterisks."
     }
   ]
 }

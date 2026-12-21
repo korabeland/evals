@@ -1468,23 +1468,28 @@ class SubBulletPointsChecker(Instruction):
 		return []
 
 	def check_following(self, value):
-		"""Checks that there is at least one * that starts a line and each * that starts a line
-		is followed by at least one line starting with -."""
-		lines = value.splitlines()
+		"""Checks that every top-level list item has a nested list item."""
 		markers = [
-			(index, len(match.group(1)))
-			for index, line in enumerate(lines)
-			if (match := re.match(r'([ \t]*)[*-]\s+', line))
+			len(match.group(1))
+			for line in value.splitlines()
+			if (match := re.match(r'([ \t]*)[*-][ \t]+', line))
 		]
 		if not markers:
 			return False
-		base_indent = min(indent for _, indent in markers)
-		parents = [index for index, indent in markers if indent == base_indent]
-		for position, start in enumerate(parents):
-			end = parents[position + 1] if position + 1 < len(parents) else len(lines)
-			if not any(indent > base_indent for index, indent in markers if start < index < end):
-				return False
-		return True
+		stack = []
+		roots = []
+		for indent in markers:
+			while stack and stack[-1][0] >= indent:
+				stack.pop()
+			if stack:
+				stack[-1][1] = True
+			else:
+				node = [indent, False]
+				roots.append(node)
+				stack.append(node)
+				continue
+			stack.append([indent, False])
+		return all(node[1] for node in roots)
 
 
 class SomeBulletPointsChecker(Instruction):

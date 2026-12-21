@@ -32,6 +32,7 @@ def test_ifbench_sample_loads_and_grades_perfect_and_wrong_responses():
     assert result["strict_prompt_pass"] is True
     assert result["loose_prompt_pass"] is True
     assert result["strict_constraints"] == [True]
+    assert result["loose_constraints"] == [True]
     without_numbers = ifbench_grade(expected, "There are items and parts.")
     assert not without_numbers["strict_prompt_pass"]
     assert not without_numbers["loose_prompt_pass"]
@@ -64,11 +65,20 @@ def test_each_required_constraint_removal_lowers_sampled_strict_and_loose_scores
         no_parent_markers = ifbench_grade(expected, valid.replace("*", ""))
         assert not no_parent_markers["strict_prompt_pass"] and not no_parent_markers["loose_prompt_pass"], case_id
         if case_id == "ifbench-128":
-            inline_star = ifbench_grade(expected, "Area is width * height - overlap.")
-            assert not inline_star["strict_prompt_pass"] and not inline_star["loose_prompt_pass"]
-            for invalid in ("**Cost-benefit analysis**", "* **Cost-benefit analysis**"):
+            invalid_responses = (
+                "Area is width * height - overlap.",
+                "**Cost-benefit analysis**",
+                "* **Cost-benefit analysis**",
+                " * Setup\n\nSecond section:\n* Integral\n - Sum the intervals",
+                "*- Integrability\n *- Finite discontinuities",
+                " * Unfinished\n* Finished\n - Detail",
+                "**- Heading**\n - Detail",
+            )
+            for invalid in invalid_responses:
                 result = ifbench_grade(expected, invalid)
                 assert not result["strict_prompt_pass"] and not result["loose_prompt_pass"]
+            valid_nested = ifbench_grade(expected, "* Analysis\n  - evidence")
+            assert valid_nested["strict_prompt_pass"] and valid_nested["loose_prompt_pass"]
         if case_id == "ifbench-135":
             stop_words_removed = ifbench_grade(expected, stop_word_violation)
             assert stop_words_removed["strict_constraints"] == [True, False]
@@ -87,6 +97,13 @@ def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings()
     assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 09:00 – 10:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:15 - 14:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 – 10:00 PM")
+    for conflicting in (
+        "Monday, 9:00 – 10:00 PM",
+        "Monday, 9:00 - 10:00 p.m.",
+        "Monday, 9:00 PM - 10:00",
+        "Monday, 9:00 - 10:00 PM\nMonday, 9:00 - 10:00",
+    ):
+        assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, conflicting)
     assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 - 23:30")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday,\n13:00 - 14:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:00\n- 14:00")
@@ -136,6 +153,12 @@ def test_direct_adapter_sends_only_the_prompt_to_local_ollama(monkeypatch):
 
 def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"models": []}')
+
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             self.send_response(200)
@@ -156,6 +179,9 @@ def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
     try:
         url = f"http://127.0.0.1:{server.server_port}/api/chat"
         assert runner.ollamaapi.post_json_direct(url, {"ping": True}, timeout=2) == {"received": True}
+        assert runner.ollamaapi.fetch_json_direct(
+            f"http://127.0.0.1:{server.server_port}/api/tags", timeout=2
+        ) == {"models": []}
     finally:
         server.shutdown()
         thread.join(timeout=2)
@@ -165,6 +191,9 @@ def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
 def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path):
     entry = config.ModelEntry(name="local-test", tag="fixture", backend="local")
     monkeypatch.setattr(runner.config, "load_models", lambda _: {"local-test": entry})
+    monkeypatch.setattr(runner.ollamaapi, "fetch_json_direct", lambda *_args, **_kwargs: {
+        "models": [{"name": "fixture", "digest": "build-sha"}]
+    })
     monkeypatch.setattr(runner, "_response", lambda _entry, _prompt: ("stub", 0.1, 3, 2))
     monkeypatch.setattr(runner, "grade", lambda pack, *_: (
         {"strict_constraints": [True], "strict_prompt_pass": True,
@@ -187,3 +216,4 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
             row = next(csv.DictReader(handle))
         assert row["task_pack"] == expected_id
         assert row["task_pack_version"] == "1"
+        assert row["model_digest"] == "build-sha"

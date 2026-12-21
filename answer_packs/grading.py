@@ -34,6 +34,9 @@ def ifbench_grade(expected: dict, response: str) -> dict:
     ]
     loose = []
     for instruction_id, kwargs in zip(expected["instruction_id_list"], expected["kwargs"]):
+        if instruction_id == "format:sub-bullets":
+            loose.append(_instruction_check(instruction_id, kwargs, response))
+            continue
         loose.append(any(
             bool(candidate.strip()) and _instruction_check(
                 instruction_id, kwargs, candidate
@@ -50,11 +53,20 @@ def ifbench_grade(expected: dict, response: str) -> dict:
 
 def natural_plan_parse(response: str) -> tuple[str, int, int]:
     """Port of Natural Plan's exact calendar response parser at the pinned revision."""
-    matches = re.findall(r"[A-Za-z]+,[ \t]*[0-9]+:[0-9]+[ \t]*[-–][ \t]*[0-9]+:[0-9]+(?![0-9]|[ \t]*(?:AM|PM)\b)", response, re.IGNORECASE)
-    if not matches:
+    first_start = re.search(r"([A-Za-z]+),[ \t]*([0-9]{1,2}:[0-9]{2})(?![0-9:])", response)
+    if not first_start:
         return "", -1, -1
-    day, hours = matches[0].split(",", 1)
-    start, end = (part.strip() for part in re.split(r"[-–]", hours, maxsplit=1))
+    day, start = first_start.groups()
+    after_start = response[first_start.end():]
+    suffix = r"[ \t]*(?:a\.?m\.?|p\.?m\.?)(?![A-Za-z])"
+    if re.match(suffix, after_start, re.IGNORECASE):
+        return "", -1, -1
+    interval = re.match(r"[ \t]*[-–][ \t]*([0-9]{1,2}:[0-9]{2})(?![0-9:])", after_start)
+    if not interval:
+        return "", -1, -1
+    end = interval.group(1)
+    if re.match(suffix, after_start[interval.end():], re.IGNORECASE):
+        return "", -1, -1
     return day.strip(), _minutes_after_midnight(start), _minutes_after_midnight(end)
 
 

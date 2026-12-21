@@ -15,6 +15,7 @@ from answer_packs import PACKS
 from answer_packs.grading import ifbench_grade, natural_plan_grade
 
 ROOT = Path(__file__).resolve().parents[1]
+OLLAMA_URL = "http://127.0.0.1:11434"
 
 
 def _jsonl(path: Path) -> list[dict]:
@@ -35,7 +36,7 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
         "options": {"temperature": 0},
     }
     started = time.monotonic()
-    result = ollamaapi.post_json_direct("http://127.0.0.1:11434/api/chat", payload, timeout=600)
+    result = ollamaapi.post_json_direct(f"{OLLAMA_URL}/api/chat", payload, timeout=600)
     elapsed = time.monotonic() - started
     content = result.get("message", {}).get("content")
     if not isinstance(content, str):
@@ -62,7 +63,7 @@ def run(model: str, pack: str) -> int:
         return 1
     try:
         catalog = ollamaapi.fetch_json_direct(
-            "http://127.0.0.1:11434/api/tags", timeout=3
+            f"{OLLAMA_URL}/api/tags", timeout=3
         )
         digests = ollamaapi.digest_map(catalog)
     except Exception:

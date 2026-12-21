@@ -24,8 +24,7 @@ def fetch_json(url: str, timeout: float = 3.0, headers: dict | None = None):
 def fetch_json_direct(url: str, timeout: float = 3.0):
     """GET `url` without consulting configured HTTP proxies."""
     req = urllib.request.Request(url)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    return _open_json(req, timeout, opener.open)
+    return _open_json(req, timeout, _direct_open)
 
 
 def post_json(url: str, payload: dict, timeout: float, headers: dict | None = None):
@@ -35,8 +34,12 @@ def post_json(url: str, payload: dict, timeout: float, headers: dict | None = No
 
 def post_json_direct(url: str, payload: dict, timeout: float):
     """POST JSON without consulting configured HTTP proxies."""
+    return _post_json(url, payload, timeout, _direct_open)
+
+
+def _direct_open(req, timeout: float):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    return _post_json(url, payload, timeout, opener.open)
+    return opener.open(req, timeout=timeout)
 
 
 def _open_json(req, timeout: float, open_request):

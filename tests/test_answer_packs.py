@@ -145,7 +145,7 @@ def test_direct_adapter_sends_only_the_prompt_to_local_ollama(monkeypatch):
                               upstream="http://remote.invalid:9999")
     response, elapsed, prompt_tokens, completion_tokens = runner._response(entry, "Only this prompt.")
     assert response == "answer"
-    assert calls[0][0] == "http://127.0.0.1:11434/api/chat"
+    assert calls[0][0] == f"{runner.OLLAMA_URL}/api/chat"
     assert calls[0][1]["messages"] == [{"role": "user", "content": "Only this prompt."}]
     assert calls[0][1]["options"] == {"temperature": 0}
     assert prompt_tokens == 2 and completion_tokens == 1

@@ -226,7 +226,8 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         output = tmp_path / f"results-{results_name}.csv"
         for max_tokens in (None, 49152):
             entry = config.ModelEntry(
-                name="local-test", tag="fixture", backend="local", max_tokens=max_tokens
+                name="local-test", tag="fixture", backend="local", max_tokens=max_tokens,
+                context_length=64000, thinking="low"
             )
             monkeypatch.setattr(
                 runner.config,
@@ -239,10 +240,12 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         assert [row["task_pack"] for row in rows] == [pack, pack]
         assert [row["task_pack_version"] for row in rows] == ["1", "1"]
         assert [row["model_digest"] for row in rows] == ["build-sha", "build-sha"]
-        assert [
-            json.loads(row["sampling_params"])["effective"]["max_tokens"]
-            for row in rows
-        ] == [None, 49152]
+        assert [row["context_length"] for row in rows] == ["", ""]
+        assert [row["thinking"] for row in rows] == ["", ""]
+        assert [json.loads(row["sampling_params"])["effective"] for row in rows] == [
+            {"temperature": 0, "max_tokens": None},
+            {"temperature": 0, "max_tokens": 49152},
+        ]
         report_output = io.StringIO()
         assert report.run(path=output, out=report_output, fmt="json") == 0
         benches = json.loads(report_output.getvalue())["benches"]

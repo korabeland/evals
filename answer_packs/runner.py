@@ -106,15 +106,13 @@ def run(model: str, pack: str) -> int:
             "task_pack_version": version,
             "task": case["id"],
             "repetition_index": 0,
-            "context_length": entry.context_length,
+            "context_length": "",
             "temperature": 0,
-            "thinking": entry.thinking,
+            "thinking": "",
             "sampling_params": json.dumps(
                 {
                     "effective": {
                         "temperature": 0,
-                        "thinking": entry.thinking,
-                        "context_length": entry.context_length,
                         "max_tokens": entry.max_tokens,
                     }
                 },

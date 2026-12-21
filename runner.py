@@ -73,20 +73,9 @@ def _digest_map(upstream: str, headers: dict | None = None) -> dict[str, str]:
             timeout=API_TIMEOUT_S,
             **({"headers": headers} if headers else {}),
         )
-        return {
-            m["name"]: m.get("digest", "")
-            for m in data.get("models", [])
-            if isinstance(m, dict) and "name" in m
-        }
+        return ollamaapi.digest_map(data)
     except Exception:
         return {}
-
-
-def _lookup_digest(digests: dict[str, str], tag: str) -> str:
-    if tag in digests:
-        return digests[tag]
-    # Ollama lists bare tags as "name:latest"; accept that spelling too.
-    return digests.get(tag + ":latest", "")
 
 
 def _memory_preflight(
@@ -1218,7 +1207,7 @@ def run(
                 row["sampling_params"] = json.dumps(sampling_metadata, sort_keys=True)
                 upstream = _upstream_for(entry)
                 headers = _request_headers(entry)
-                row["model_digest"] = _lookup_digest(
+                row["model_digest"] = ollamaapi.lookup_digest(
                     _digest_map(upstream, headers)
                     if entry.backend != "nvidia"
                     else {},

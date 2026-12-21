@@ -1,0 +1,44 @@
+{
+  "dataset": "allenai/IFBench_test",
+  "dataset_revision": "ed7c12452594b7028b15807b86d3938150b663ae",
+  "verifier": "allenai/IFBench",
+  "verifier_revision": "36e538d6c7fd293a810c662db36f2e359f87855d",
+  "sample_seed": 20261220,
+  "sample_size": 100,
+  "stratification": "Stratified by the family prefix of the first instruction ID. Proportional quotas use largest remainders; Python random.Random(seed).sample selects within each family. Rows are sorted by upstream key after sampling.",
+  "sampled_family_counts": {
+    "count": 18,
+    "custom": 4,
+    "format": 30,
+    "ratio": 11,
+    "repeat": 3,
+    "sentence": 7,
+    "words": 27
+  },
+  "licence": "ODC-BY-1.0",
+  "local_patches": [
+    {
+      "name": "sub-bullets-require-parent-bullet",
+      "base_revision": "36e538d6c7fd293a810c662db36f2e359f87855d",
+      "description": "Check original response lines in strict and loose modes using raw line markers, not parsed Markdown. A bullet line has * or - as its first non-space character, followed by whitespace. Every list item that is not nested under an earlier, less-indented item, at any indentation, must be followed by a more-indented child item before the next item at the same or shallower indentation; nested child items need no children of their own, and a response with no list items fails. Marker lines inside fenced code blocks and a dash horizontal rule such as - - - count as list items."
+    }
+  ],
+  "removal_proofs": {
+    "constraint_types": [
+      "count:numbers",
+      "format:sub-bullets",
+      "ratio:stop_words"
+    ],
+    "other_sampled_constraint_types": "Use the pinned upstream verifier unchanged."
+  },
+  "known_upstream_limitations": [
+    {
+      "case_id": "ifbench-276",
+      "description": "A quoted special character in the first CSV row can cause the pinned verifier to skip checking fields in later rows."
+    },
+    {
+      "case_id": "ifbench-277",
+      "description": "The pinned verifier accepts some invalid dates, including day zero, month zero, and February 29 in non-leap years."
+    }
+  ]
+}

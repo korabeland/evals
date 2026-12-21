@@ -1,0 +1,16 @@
+{
+  "source": "google-deepmind/natural-plan",
+  "source_revision": "ca76db336072ff8931db43bc1ca8d381038cf073",
+  "dataset_file": "data/calendar_scheduling.json",
+  "sample_seed": 20261220,
+  "sample_size": 100,
+  "stratification": "50 one-day weekday cases and 50 five-day work-week cases. Python random.Random(seed).sample selects within each stratum; rows are sorted by upstream example key after sampling.",
+  "licence": "CC BY 4.0",
+  "local_patches": [
+    {
+      "name": "exact-minute-comparison",
+      "base_revision": "ca76db336072ff8931db43bc1ca8d381038cf073",
+      "description": "Parse the first weekday-time proposal, reject AM/PM endpoint suffixes, and compare exact minutes."
+    }
+  ]
+}

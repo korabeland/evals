@@ -18,18 +18,55 @@ import urllib.request
 def fetch_json(url: str, timeout: float = 3.0, headers: dict | None = None):
     """GET `url` and parse the response body as JSON."""
     req = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+    return _open_json(req, timeout, urllib.request.urlopen)
+
+
+def fetch_json_direct(url: str, timeout: float = 3.0):
+    """GET `url` without consulting configured HTTP proxies."""
+    req = urllib.request.Request(url)
+    return _open_json(req, timeout, _direct_open)
 
 
 def post_json(url: str, payload: dict, timeout: float, headers: dict | None = None):
     """POST `payload` as JSON to `url` and parse the response body as JSON."""
+    return _post_json(url, payload, timeout, urllib.request.urlopen, headers)
+
+
+def post_json_direct(url: str, payload: dict, timeout: float):
+    """POST JSON without consulting configured HTTP proxies."""
+    return _post_json(url, payload, timeout, _direct_open)
+
+
+def _direct_open(req, timeout: float):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(req, timeout=timeout)
+
+
+def _open_json(req, timeout: float, open_request):
+    with open_request(req, timeout=timeout) as resp:
+        return json.load(resp)
+
+
+def _post_json(url: str, payload: dict, timeout: float, open_request, headers: dict | None = None):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+    return _open_json(req, timeout, open_request)
+
+
+def digest_map(payload: dict) -> dict[str, str]:
+    return {
+        model["name"]: model.get("digest", "")
+        for model in payload.get("models", [])
+        if isinstance(model, dict) and "name" in model
+    }
+
+
+def lookup_digest(digests: dict[str, str], tag: str) -> str:
+    if tag in digests:
+        return digests[tag]
+    return digests.get(tag + ":latest", "")
 
 
 def tag_matches(ps_name: str, tag: str, *, exact: bool = False) -> bool:

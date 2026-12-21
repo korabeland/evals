@@ -24,7 +24,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install pytest
-        run: python -m pip install pytest -r requirements-browser.txt
+        run: python -m pip install pytest -r requirements-browser.txt -r requirements-answer-packs.txt
+      - name: Install NLTK data
+        run: python -m nltk.downloader punkt_tab stopwords averaged_perceptron_tagger_eng
       - name: Install headless Chromium
         run: python -m playwright install --with-deps chromium
       - name: Check Python syntax

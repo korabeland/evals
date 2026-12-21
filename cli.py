@@ -19,6 +19,7 @@ import ratings
 import recheck
 import resultslog
 import runner
+from answer_packs import PACKS as ANSWER_PACKS
 from benches import classify_bench, speed_bench, tool_bench
 from config import HARNESSES, ConfigError, load_models
 
@@ -180,6 +181,14 @@ def build_parser() -> argparse.ArgumentParser:
     classify_parser.add_argument("--mode", required=True, choices=["router", "judge"],
                                  help="Evaluate model routing or pass/fail judging.")
 
+    answer_parser = subparsers.add_parser(
+        "answer-pack", help="Run a local model directly on an answer-only benchmark pack."
+    )
+    answer_parser.add_argument("--model", required=True, metavar="NAME",
+                               help="Local Ollama model registry name.")
+    answer_parser.add_argument("--pack", required=True, choices=ANSWER_PACKS,
+                               help="Answer pack to run.")
+
     report_parser = subparsers.add_parser(
         "report", help="Print a comparison table from the results log."
     )
@@ -339,6 +348,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.command == "bench":
         return cmd_bench(args)
+    if args.command == "answer-pack":
+        from answer_packs import runner as answer_runner
+        return answer_runner.run(args.model, args.pack)
     return cmd_report(args)
 
 

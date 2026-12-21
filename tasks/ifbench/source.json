@@ -23,6 +23,14 @@
       "description": "Check original response lines in strict and loose modes. Every top-level list item must have a more-indented child list item."
     }
   ],
+  "removal_proofs": {
+    "constraint_types": [
+      "count:numbers",
+      "format:sub-bullets",
+      "ratio:stop_words"
+    ],
+    "other_sampled_constraint_types": "Use the pinned upstream verifier unchanged."
+  },
   "known_upstream_limitations": [
     {
       "case_id": "ifbench-276",

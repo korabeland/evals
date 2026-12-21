@@ -88,7 +88,7 @@ def test_each_required_constraint_removal_lowers_sampled_strict_and_loose_scores
 def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings():
     cases, answers = _rows("natural_plan_calendar_scheduling")
     assert len(cases) == len(answers) == 100
-    case = cases[0]
+    case = next(row for row in cases if row["id"] == "calendar-995")
     expected = answers[case["id"]]
     golden = expected["golden_plan"]
     assert natural_plan_grade(expected, golden)
@@ -96,14 +96,14 @@ def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings()
     assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday,  09:00   -   10:00  ")
     assert natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 09:00 – 10:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:15 - 14:00")
-    assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 – 10:00 PM")
     for conflicting in (
         "Monday, 9:00 – 10:00 PM",
         "Monday, 9:00 - 10:00 p.m.",
         "Monday, 9:00 PM - 10:00",
         "Monday, 9:00 - 10:00 PM\nMonday, 9:00 - 10:00",
     ):
-        assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, conflicting)
+        response = golden.replace("Monday, 9:00 - 10:00", conflicting)
+        assert not natural_plan_grade(expected, response)
     assert not natural_plan_grade({"golden_plan": "Monday, 09:00 - 10:00"}, "Monday, 9:00 - 23:30")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday,\n13:00 - 14:00")
     assert not natural_plan_grade({"golden_plan": "Monday, 13:00 - 14:00"}, "Monday, 13:00\n- 14:00")

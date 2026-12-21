@@ -204,13 +204,13 @@ def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
         server.server_close()
 
 
-def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path):
+def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(runner.ollamaapi, "fetch_json_direct", lambda *_args, **_kwargs: {
         "models": [{"name": "fixture", "digest": "build-sha"}]
     })
     monkeypatch.setattr(runner, "_response", lambda _entry, _prompt: ("stub", 0.1, 3, 2))
     monkeypatch.setattr(runner, "grade", lambda pack, *_: (
-        {"strict_constraints": [True], "strict_prompt_pass": True,
+        {"strict_constraints": [False], "strict_prompt_pass": False,
          "loose_constraints": [True], "loose_prompt_pass": True}
         if pack == "ifbench" else True
     ))
@@ -250,5 +250,6 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         assert report.run(path=output, out=report_output, fmt="json") == 0
         benches = json.loads(report_output.getvalue())["benches"]
         assert {bench["measurement"]["max_tokens"] for bench in benches} == {None, 49152}
+    assert "fake strict 0/1 loose 1/1" in capsys.readouterr().out
 
 

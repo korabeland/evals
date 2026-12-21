@@ -134,11 +134,16 @@ def run(model: str, pack: str) -> int:
                 loose_pass += sum(result["loose_constraints"])
                 strict_prompt_pass += int(result["strict_prompt_pass"])
                 loose_prompt_pass += int(result["loose_prompt_pass"])
-                for instruction_id, followed in zip(expected[case["id"]]["instruction_id_list"],
-                                                     result["strict_constraints"]):
-                    totals = constraint_success.setdefault(instruction_id, [0, 0])
-                    totals[0] += int(followed)
+                for instruction_id, strict_followed, loose_followed in zip(
+                    expected[case["id"]]["instruction_id_list"],
+                    result["strict_constraints"],
+                    result["loose_constraints"],
+                ):
+                    totals = constraint_success.setdefault(instruction_id, [0, 0, 0, 0])
+                    totals[0] += int(strict_followed)
                     totals[1] += 1
+                    totals[2] += int(loose_followed)
+                    totals[3] += 1
                 row["notes"] = json.dumps(result, separators=(",", ":"), sort_keys=True)
             else:
                 passed = result
@@ -159,6 +164,9 @@ def run(model: str, pack: str) -> int:
         print(f"strict constraint success: {strict_pass}/{strict_total}")
         print(f"loose constraint success: {loose_pass}/{loose_total}")
         for instruction_id in sorted(constraint_success):
-            successes, total = constraint_success[instruction_id]
-            print(f"{instruction_id}: {successes}/{total}")
+            strict_successes, strict_count, loose_successes, loose_count = constraint_success[instruction_id]
+            print(
+                f"{instruction_id} strict {strict_successes}/{strict_count} "
+                f"loose {loose_successes}/{loose_count}"
+            )
     return 1 if errors else 0

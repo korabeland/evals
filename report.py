@@ -87,7 +87,7 @@ def _run_parameters(row):
 
 def _settings_identity(row):
     parameters = _run_parameters(row)
-    effective = {**row, **parameters.get("effective", {})}
+    effective = parameters.get("effective", row)
     values = []
     for key in ("temperature", "thinking", "context_length", "max_tokens"):
         value = effective.get(key)

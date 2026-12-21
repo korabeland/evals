@@ -109,7 +109,15 @@ def run(model: str, pack: str) -> int:
             "temperature": 0,
             "thinking": entry.thinking,
             "sampling_params": json.dumps(
-                {"effective": {"max_tokens": entry.max_tokens}}, sort_keys=True
+                {
+                    "effective": {
+                        "temperature": 0,
+                        "thinking": entry.thinking,
+                        "context_length": entry.context_length,
+                        "max_tokens": entry.max_tokens,
+                    }
+                },
+                sort_keys=True,
             ),
             "suite_commit": commit,
             "condition": "sampled-answer-task",

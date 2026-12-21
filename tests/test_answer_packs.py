@@ -3,6 +3,7 @@
 import json
 import collections
 import csv
+import io
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,6 +12,7 @@ from answer_packs.grading import ifbench_grade, natural_plan_grade
 from answer_packs import runner
 from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
 import config
+import report
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -203,8 +205,6 @@ def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
 
 
 def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path):
-    entry = config.ModelEntry(name="local-test", tag="fixture", backend="local", max_tokens=49152)
-    monkeypatch.setattr(runner.config, "load_models", lambda _: {"local-test": entry})
     monkeypatch.setattr(runner.ollamaapi, "fetch_json_direct", lambda *_args, **_kwargs: {
         "models": [{"name": "fixture", "digest": "build-sha"}]
     })
@@ -223,11 +223,27 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
             [{"id": "stub", "prompt": "stub"}] if path.name == "cases.jsonl"
             else [{"id": "stub", "instruction_id_list": ["fake"], "kwargs": [{}], "golden_plan": "Monday, 9:00 - 10:00"}]
         ))
-        assert runner.run("local-test", pack) == 0
         output = tmp_path / f"results-{results_name}.csv"
+        for max_tokens in (None, 49152):
+            entry = config.ModelEntry(
+                name="local-test", tag="fixture", backend="local", max_tokens=max_tokens
+            )
+            monkeypatch.setattr(
+                runner.config,
+                "load_models",
+                lambda _path, model=entry: {"local-test": model},
+            )
+            assert runner.run("local-test", pack) == 0
         with output.open(newline="", encoding="utf-8") as handle:
-            row = next(csv.DictReader(handle))
-        assert row["task_pack"] == pack
-        assert row["task_pack_version"] == "1"
-        assert row["model_digest"] == "build-sha"
-        assert json.loads(row["sampling_params"])["effective"]["max_tokens"] == 49152
+            rows = list(csv.DictReader(handle))
+        assert [row["task_pack"] for row in rows] == [pack, pack]
+        assert [row["task_pack_version"] for row in rows] == ["1", "1"]
+        assert [row["model_digest"] for row in rows] == ["build-sha", "build-sha"]
+        assert [
+            json.loads(row["sampling_params"])["effective"]["max_tokens"]
+            for row in rows
+        ] == [None, 49152]
+        report_output = io.StringIO()
+        assert report.run(path=output, out=report_output, fmt="json") == 0
+        benches = json.loads(report_output.getvalue())["benches"]
+        assert {bench["measurement"]["max_tokens"] for bench in benches} == {None, 49152}

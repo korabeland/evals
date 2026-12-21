@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import time
 from datetime import datetime, timezone
@@ -145,6 +146,8 @@ def run(model: str, pack: str) -> int:
                 passed = result
             row["status"] = "pass" if passed else "fail"
             row["failure_reason"] = "" if passed else "wrong_answer"
+        except (TimeoutError, socket.timeout):
+            row.update({"status": "fail", "failure_reason": "timeout"})
         except (OSError, ValueError, config.ConfigError) as error:
             errors += 1
             row.update({"status": "error", "failure_reason": str(error)[:300]})

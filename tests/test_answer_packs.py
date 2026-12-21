@@ -247,3 +247,5 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         assert report.run(path=output, out=report_output, fmt="json") == 0
         benches = json.loads(report_output.getvalue())["benches"]
         assert {bench["measurement"]["max_tokens"] for bench in benches} == {None, 49152}
+
+

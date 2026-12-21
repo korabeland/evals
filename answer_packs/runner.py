@@ -44,13 +44,13 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
 
 
 def run(model: str, pack: str) -> int:
-    pack_id, version, folder = PACKS[pack]
+    version, folder, results_name = PACKS[pack]
     pack_path = ROOT / "tasks" / folder
     cases = _jsonl(pack_path / "data" / "cases.jsonl")
     expected_rows = _jsonl(pack_path / "data" / "answers.jsonl")
     expected = {row["id"]: row for row in expected_rows}
     if len(cases) != len(expected) or any(case["id"] not in expected for case in cases):
-        print(f"error: {pack_id} case and answer files do not match", file=sys.stderr)
+        print(f"error: {pack} case and answer files do not match", file=sys.stderr)
         return 1
     try:
         entry = config.load_models(ROOT / "models.toml")[model]
@@ -81,7 +81,7 @@ def run(model: str, pack: str) -> int:
         except LookupError:
             print("error: IFBench local NLTK resources are missing; see tasks/ifbench/README.md", file=sys.stderr)
             return 1
-    output = ROOT / f"results-{pack_id}.csv"
+    output = ROOT / f"results-{results_name}.csv"
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
     strict_total = strict_pass = loose_total = loose_pass = 0
@@ -97,7 +97,7 @@ def run(model: str, pack: str) -> int:
             "backend_type": entry.backend_type,
             "backend_name": entry.backend,
             "harness": "direct",
-            "task_pack": pack_id,
+            "task_pack": pack,
             "task_pack_version": version,
             "task": case["id"],
             "repetition_index": 0,
@@ -135,7 +135,7 @@ def run(model: str, pack: str) -> int:
             row.update({"status": "error", "failure_reason": str(error)[:300]})
         resultslog.append(output, row)
         print(f"{index}/{len(cases)} {case['id']} {row['status']}", flush=True)
-    print(f"pack={pack_id} version={version} model={entry.name} results={output}")
+    print(f"pack={pack} version={version} model={entry.name} results={output}")
     if pack == "ifbench":
         prompts = len(cases) - errors
         print(f"strict prompt pass: {strict_prompt_pass}/{prompts}")

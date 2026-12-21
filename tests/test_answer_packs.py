@@ -200,20 +200,19 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
          "loose_constraints": [True], "loose_prompt_pass": True}
         if pack == "ifbench" else True
     ))
-    for pack, expected_id in [
+    for pack, results_name in [
         ("ifbench", "ifbench"),
-        ("natural-plan-calendar-scheduling", "natural-plan-calendar-scheduling"),
+        ("natural-plan-calendar-scheduling", "natural-plan"),
     ]:
-        output = tmp_path / f"{pack}.csv"
         monkeypatch.setattr(runner, "ROOT", tmp_path)
         monkeypatch.setattr(runner, "_jsonl", lambda path: (
             [{"id": "stub", "prompt": "stub"}] if path.name == "cases.jsonl"
             else [{"id": "stub", "instruction_id_list": ["fake"], "kwargs": [{}], "golden_plan": "Monday, 9:00 - 10:00"}]
         ))
         assert runner.run("local-test", pack) == 0
-        output = tmp_path / f"results-{pack}.csv"
+        output = tmp_path / f"results-{results_name}.csv"
         with output.open(newline="", encoding="utf-8") as handle:
             row = next(csv.DictReader(handle))
-        assert row["task_pack"] == expected_id
+        assert row["task_pack"] == pack
         assert row["task_pack_version"] == "1"
         assert row["model_digest"] == "build-sha"

@@ -30,6 +30,7 @@ def test_ifbench_sample_loads_and_grades_perfect_and_wrong_responses():
     perfect = "There are 2 items and 4 parts."
     result = ifbench_grade(expected, perfect)
     assert result["strict_prompt_pass"] is True
+    assert result["loose_prompt_pass"] is True
     assert result["strict_constraints"] == [True]
     without_numbers = ifbench_grade(expected, "There are items and parts.")
     assert not without_numbers["strict_prompt_pass"]

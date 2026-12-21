@@ -11,15 +11,10 @@ from pathlib import Path
 import config
 import ollamaapi
 import resultslog
+from answer_packs import PACKS
 from answer_packs.grading import ifbench_grade, natural_plan_grade
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKS = {
-    "ifbench": ("ifbench", "1", "ifbench"),
-    "natural-plan": ("natural-plan-calendar-scheduling", "1", "natural_plan_calendar_scheduling"),
-}
-
-
 def _jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -31,8 +26,6 @@ def grade(pack: str, expected: dict, response: str) -> dict | bool:
 
 
 def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | None, int | None]:
-    if entry.backend != "local":
-        raise config.ConfigError("answer packs require a local Ollama model; cloud backends are disabled")
     payload = {
         "model": entry.tag,
         "messages": [{"role": "user", "content": prompt}],

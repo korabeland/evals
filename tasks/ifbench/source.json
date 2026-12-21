@@ -27,6 +27,16 @@
     {
       "case_id": "ifbench-276",
       "description": "A quoted special character in the first CSV row can cause the pinned verifier to skip checking fields in later rows."
+    },
+    {
+      "case_id": "ifbench-277",
+      "description": "The pinned verifier accepts some invalid dates, including day zero, month zero, and February 29 in non-leap years."
+    }
+  ],
+  "known_local_checker_limitations": [
+    {
+      "name": "sub-bullets-require-parent-bullet",
+      "description": "The checker uses the shallowest marker indentation as the parent level, so it can miss a childless parent at a deeper indentation. Loose grading can create bullet structure when it removes asterisks."
     }
   ]
 }

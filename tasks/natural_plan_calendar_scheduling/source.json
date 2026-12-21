@@ -12,5 +12,11 @@
       "base_revision": "ca76db336072ff8931db43bc1ca8d381038cf073",
       "description": "Compare start and end times to the exact minute."
     }
+  ],
+  "known_local_grader_limitations": [
+    {
+      "name": "time-endpoint-suffixes",
+      "description": "The parser can ignore an endpoint suffix such as p.m., and it can skip an invalid first interval ending in PM and accept a later interval."
+    }
   ]
 }

@@ -19,6 +19,7 @@ import ratings
 import recheck
 import resultslog
 import runner
+from answer_packs import PACKS as ANSWER_PACKS
 from benches import classify_bench, speed_bench, tool_bench
 from config import HARNESSES, ConfigError, load_models
 
@@ -185,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     answer_parser.add_argument("--model", required=True, metavar="NAME",
                                help="Local Ollama model registry name.")
-    answer_parser.add_argument("--pack", required=True, choices=["ifbench", "natural-plan"],
+    answer_parser.add_argument("--pack", required=True, choices=ANSWER_PACKS,
                                help="Answer pack to run.")
 
     report_parser = subparsers.add_parser(

@@ -89,7 +89,7 @@ def run(model: str, pack: str) -> int:
     output = ROOT / f"results-{results_name}.csv"
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
-    strict_total = strict_pass = loose_total = loose_pass = 0
+    constraint_total = strict_pass = loose_pass = 0
     strict_prompt_pass = loose_prompt_pass = 0
     constraint_success: dict[str, list[int]] = {}
     errors = 0
@@ -128,9 +128,8 @@ def run(model: str, pack: str) -> int:
             result = grade(pack, expected[case["id"]], response)
             if pack == "ifbench":
                 passed = result["strict_prompt_pass"]
-                strict_total += len(result["strict_constraints"])
+                constraint_total += len(result["strict_constraints"])
                 strict_pass += sum(result["strict_constraints"])
-                loose_total += len(result["loose_constraints"])
                 loose_pass += sum(result["loose_constraints"])
                 strict_prompt_pass += int(result["strict_prompt_pass"])
                 loose_prompt_pass += int(result["loose_prompt_pass"])
@@ -139,11 +138,10 @@ def run(model: str, pack: str) -> int:
                     result["strict_constraints"],
                     result["loose_constraints"],
                 ):
-                    totals = constraint_success.setdefault(instruction_id, [0, 0, 0, 0])
+                    totals = constraint_success.setdefault(instruction_id, [0, 0, 0])
                     totals[0] += int(strict_followed)
-                    totals[1] += 1
-                    totals[2] += int(loose_followed)
-                    totals[3] += 1
+                    totals[1] += int(loose_followed)
+                    totals[2] += 1
                 row["notes"] = json.dumps(result, separators=(",", ":"), sort_keys=True)
             else:
                 passed = result
@@ -161,12 +159,12 @@ def run(model: str, pack: str) -> int:
         prompts = len(cases) - errors
         print(f"strict prompt pass: {strict_prompt_pass}/{prompts}")
         print(f"loose prompt pass: {loose_prompt_pass}/{prompts}")
-        print(f"strict constraint success: {strict_pass}/{strict_total}")
-        print(f"loose constraint success: {loose_pass}/{loose_total}")
+        print(f"strict constraint success: {strict_pass}/{constraint_total}")
+        print(f"loose constraint success: {loose_pass}/{constraint_total}")
         for instruction_id in sorted(constraint_success):
-            strict_successes, strict_count, loose_successes, loose_count = constraint_success[instruction_id]
+            strict_successes, loose_successes, count = constraint_success[instruction_id]
             print(
-                f"{instruction_id} strict {strict_successes}/{strict_count} "
-                f"loose {loose_successes}/{loose_count}"
+                f"{instruction_id} strict {strict_successes}/{count} "
+                f"loose {loose_successes}/{count}"
             )
     return 1 if errors else 0

@@ -81,7 +81,7 @@ def run(model: str, pack: str) -> int:
         except LookupError:
             print("error: IFBench local NLTK resources are missing; see tasks/ifbench/README.md", file=sys.stderr)
             return 1
-    output = ROOT / f"results-{pack}.csv"
+    output = ROOT / f"results-{pack_id}.csv"
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
     strict_total = strict_pass = loose_total = loose_pass = 0

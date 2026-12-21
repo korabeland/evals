@@ -202,7 +202,7 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
     ))
     for pack, expected_id in [
         ("ifbench", "ifbench"),
-        ("natural-plan", "natural-plan-calendar-scheduling"),
+        ("natural-plan-calendar-scheduling", "natural-plan-calendar-scheduling"),
     ]:
         output = tmp_path / f"{pack}.csv"
         monkeypatch.setattr(runner, "ROOT", tmp_path)

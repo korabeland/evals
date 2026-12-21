@@ -203,7 +203,7 @@ def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
 
 
 def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path):
-    entry = config.ModelEntry(name="local-test", tag="fixture", backend="local")
+    entry = config.ModelEntry(name="local-test", tag="fixture", backend="local", max_tokens=49152)
     monkeypatch.setattr(runner.config, "load_models", lambda _: {"local-test": entry})
     monkeypatch.setattr(runner.ollamaapi, "fetch_json_direct", lambda *_args, **_kwargs: {
         "models": [{"name": "fixture", "digest": "build-sha"}]
@@ -230,3 +230,4 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         assert row["task_pack"] == pack
         assert row["task_pack_version"] == "1"
         assert row["model_digest"] == "build-sha"
+        assert json.loads(row["sampling_params"])["effective"]["max_tokens"] == 49152

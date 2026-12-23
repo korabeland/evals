@@ -85,7 +85,7 @@ Resolved 2026-07-17 (grilling session). Settles the R9 storage-format question.
 
 Execution identity must preserve facts that cannot be reconstructed later: the model's content digest when a tag moves, harness and pack versions, and the suite commit that produced the result. A fixed seed supports reproducibility; a blank seed requests independent samples. Split input/output token counts support prefill and decode diagnostics. Outcome meanings are defined below. For coding-run settings, condition metadata, and timing compatibility, see the [ladder guide](../ladder-build.md).
 
-Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by.
+Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by. The column records only an applied value; what each request actually carried is in `sampling_params.sent_temperature` (see [Reading temperature in results](../ladder-build.md#reading-temperature-in-results)).
 
 ---
 

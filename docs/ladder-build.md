@@ -31,6 +31,16 @@ Boolean thinking capability without a level list accepts explicit on/off. For a 
 
 Cloud entries support their own upstream and environment key. OpenRouter defaults to https://openrouter.ai/api, requires :free tags and free_tier=true. NVIDIA Build supports free-eligible entries; its upstream and credential defaults are documented in the [model registry](../models.toml). Pi sends NVIDIA Build task requests through the same logging proxy as other routes. Ollama Cloud can use a configured remote upstream, such as https://ollama.com, with OLLAMA_API_KEY by default. Without upstream, Ollama Cloud uses the signed-in local daemon. Cloud routes require explicit free eligibility. No cloud entry is enabled for paid use. Missing required keys skip cleanly. T3/T4 tasks are refused on cloud routes. The registry fields and examples live in the [model registry](../models.toml).
 
+### Reading temperature in results
+
+Harness rows carry up to three temperature records.
+
+- `sampling_params.requested.temperature` and `sampling_params.effective.temperature` are the plan: the registry value and the value the runner resolved.
+- `sampling_params.sent_temperature` is what the generation requests carried when they left the proxy, including requests the upstream then rejected and cloud requests where the harness chose the value. It is absent when no generation request went out, `null` when a request omitted temperature, and a list when requests in one run differed. The `sent.temperature` field in a retained `settings.json` follows the same rules.
+- The `temperature` column is filled only when a resolved value was applied to a request the proxy saw succeed. A blank does not mean nothing was sent.
+
+Rows written before `sent_temperature` was added do not have it, so its absence there says nothing. In those rows a blank column beside a numeric plan cannot show on its own whether the value was delivered. Rows in `results-archive-v1.csv` record the configured temperature only: the runner neither passed it to the harness nor enforced it in the proxy, and the value actually sent cannot be recovered.
+
 Direct speed and tool benches use the configured Ollama route and credentials. They reject providers that do not support the native Ollama API. Bench rows record the temperature sent in each request: speed requests omit temperature, while tool requests send 0.
 
 For report scoring, see the [daily-driver decision rule](brainstorms/2026-07-16-local-model-eval-suite-requirements.md#key-flows). New coding rows measure the full harness duration; older rows retain their original timing meaning and condition.

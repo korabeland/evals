@@ -84,3 +84,28 @@ def test_every_registered_harness_runs_with_write_confinement(
     finally:
         shutil.rmtree(fake_home, ignore_errors=True)
         temp_probe.unlink(missing_ok=True)
+
+
+@pytest.mark.skipif(
+    not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec"
+)
+def test_pi_may_write_to_dev_null_and_no_other_device(
+    tmp_path, real_sandbox_launcher
+):
+    # Intent, approved 2026-12-18: "allow /dev/null writes in the evals Pi
+    # sandbox, keep every other sandbox rule".
+    env = dict(
+        os.environ,
+        EVAL_HARNESS_NAME="pi",
+        PI_CODING_AGENT_DIR=str(tmp_path / "agent"),
+    )
+    script = "echo x > /dev/null; echo x >> /dev/null; echo x > /dev/zero; true"
+
+    outcome, detail = runner._run_harness(
+        ["/bin/sh", "-c", script], env, tmp_path, 10
+    )
+
+    assert outcome == "ok", detail
+    denials = (tmp_path / "sandbox_denials.txt").read_text()
+    assert "/dev/null" not in denials
+    assert "/dev/zero" in denials

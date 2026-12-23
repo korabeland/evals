@@ -378,6 +378,38 @@ def test_recorded_request_timeout_survives_fenced_shutdown(tmp_path, monkeypatch
     assert json.loads((tmp_path / "mini_process.json").read_text())["outcome"] == "request_timeout"
 
 
+# Intent: "move the existing kill into the protected wait path" (deferred review
+# finding interrupt-can-leave-fenced-mini-running): Ctrl-C after the fence is
+# seen but before mini is signalled must not leave mini running.
+def test_interrupt_before_the_fence_kill_leaves_no_child_running(tmp_path, monkeypatch):
+    script = tmp_path / "client.py"
+    script.write_text("import time\ntime.sleep(60)\n")
+    kill_process_group = grading.kill_process_group
+    children = []
+
+    def interrupt_first_kill(proc):
+        children.append(proc)
+        if len(children) == 1:
+            raise KeyboardInterrupt
+        kill_process_group(proc)
+
+    monkeypatch.setattr(grading, "kill_process_group", interrupt_first_kill)
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            runner._run_harness(
+                [sys.executable, str(script)],
+                dict(os.environ),
+                tmp_path,
+                30,
+                cancel_check=lambda: True,
+            )
+        assert children[0].poll() is not None
+    finally:
+        if children:
+            kill_process_group(children[0])
+
+
 @pytest.mark.skipif(not MINI_PY.exists(), reason="optional mini environment is not installed")
 @pytest.mark.parametrize("delay", [False, True])
 def test_real_mini_immediate_submit_exits_and_grades(tmp_path, delay):

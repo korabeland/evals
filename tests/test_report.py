@@ -557,6 +557,69 @@ def test_close_call_compares_models_within_the_same_mini_policy(tmp_path):
     assert "model-a/mini-swe-agent and model-b/mini-swe-agent" in payload["close_call"]
 
 
+# Intent: "narrow [the fail-fast split] to mini results only" (deferred review
+# finding mini-policy-split-excludes-other-harnesses): a tie with an unaffected
+# harness still gets rerun advice, whichever mini policy it was measured under.
+@pytest.mark.parametrize("failfast", [False, True])
+def test_close_call_compares_other_harnesses_with_either_mini_policy(
+    tmp_path, failfast
+):
+    log_path = tmp_path / "rows.csv"
+    condition = "protocol=3;mini-failfast-after-cancel=1" if failfast else "protocol=3"
+    for repetition_index, status in enumerate(["pass", "pass", "fail"]):
+        mini = _measured_row(
+            harness="mini-swe-agent",
+            status=status,
+            repetition_index=repetition_index,
+            condition=condition,
+        )
+        if failfast:
+            parameters = json.loads(mini["sampling_params"])
+            parameters["overrides"] = {"mini_failfast_after_cancel": True}
+            mini["sampling_params"] = json.dumps(parameters)
+        resultslog.append(log_path, mini)
+        resultslog.append(
+            log_path,
+            _measured_row(status=status, repetition_index=repetition_index),
+        )
+
+    close_call = json.loads(_run_report(log_path, fmt="json"))["close_call"]
+
+    assert "model-a/mini-swe-agent" in close_call
+    assert "model-a/pi" in close_call
+
+
+# Intent: "let unaffected harnesses participate in both groups" (same finding),
+# without printing their advice once per group.
+def test_close_call_between_other_harnesses_is_given_once(tmp_path):
+    log_path = tmp_path / "rows.csv"
+    for repetition_index, status in enumerate(["pass", "pass", "fail"]):
+        for model_tag in ("model-a", "model-b"):
+            resultslog.append(
+                log_path,
+                _measured_row(
+                    model_tag=model_tag,
+                    status=status,
+                    repetition_index=repetition_index,
+                ),
+            )
+        mini = _measured_row(
+            model_tag="model-c",
+            harness="mini-swe-agent",
+            status="fail",
+            repetition_index=repetition_index,
+            condition="protocol=3;mini-failfast-after-cancel=1",
+        )
+        parameters = json.loads(mini["sampling_params"])
+        parameters["overrides"] = {"mini_failfast_after_cancel": True}
+        mini["sampling_params"] = json.dumps(parameters)
+        resultslog.append(log_path, mini)
+
+    close_call = json.loads(_run_report(log_path, fmt="json"))["close_call"]
+
+    assert len(close_call.splitlines()) == 1
+
+
 T0_SCHEDULE = {
     "create_file": 60,
     "edit_code": 180,

@@ -46,7 +46,10 @@ def _harness_state_paths(harness_name: str | None, env: dict[str, str]) -> list[
 def profile(
     workspace: str | Path, env: dict[str, str], harness_name: str | None = None
 ) -> str:
-    """Allow reads and network, but permit writes only to approved roots."""
+    """Allow reads and network; permit writes only to approved roots.
+
+    Pi runs may also write data to /dev/null.
+    """
     roots = [Path(workspace)]
     roots.extend(_harness_state_paths(harness_name, env))
     unique_roots = sorted({path.resolve() for path in roots}, key=str)

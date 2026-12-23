@@ -124,7 +124,7 @@ Resolved 2026-07-17 (grilling session), updated 2026-11-09 for harness write con
 **What isolation must guarantee (scoped deliberately):**
 
 - **(i) No cross-run contamination** — hard requirement; the same task runs many times (R14 repetitions, sweeps) and one run's leftover files must never fake another's result.
-- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace and the selected harness's required state or configuration folders.
+- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace and the selected harness's required state or configuration folders, except that Pi runs may write to `/dev/null`.
 - **Reads and network remain open.** The sandbox confines writes; it does not restrict what a harness can read or where it can connect.
 
 **Sandboxing mechanism:**

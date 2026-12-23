@@ -2,7 +2,7 @@
 
 A personal CLI eval suite for benchmarking models — local (Ollama) and cloud APIs — on coding-agent tasks, run headless through multiple agent harnesses. The current build supports six harness adapters (Pi/Qwen-Code/Goose/Claude Code/OpenCode/mini-swe-agent), coding-python version 2, the coding-python-ladder pack (see [the ladder guide](docs/ladder-build.md)), and playground-build packs (see [the pack guide](docs/playground-build.md)), proxy-based metrics, direct-call benches, Ollama Cloud reference bar, append-only results log, and the report command (see git log for the U1–U10 + review commits).
 
-**The suite has answered its founding question** (2026-08-08): the daily driver is `qwen3.6-35b-a3b` × Pi, decided on 220 scored runs. It is now a standing instrument — re-run it when a new model lands, a harness updates, or a pinned-model change alters the memory picture.
+**The suite answered its founding question** on 2026-08-08, and newer models have since replaced that answer. The series log holds the current comparisons, and pascal-setup holds the model Pascal uses. It is now a standing instrument: re-run it when a new model lands, a harness updates, or the resident model changes.
 
 **Before substantive work, read** `docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md`.
 
@@ -24,8 +24,8 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 ## Environment
 
 - Models served locally via Ollama on an Apple Silicon Mac; cloud API models are also eval targets.
-- Ollama runs two engines (verified 2026-07-17): MLX (format `safetensors`, nvfp4/int4 quants) and llama.cpp (`gguf`). **Prefer MLX builds** when a model has both. Two models are pinned Forever in GPU (`qwen3.6-35b-a3b:latest` 22 GB + `qwen3.5-9b:latest` 8.2 GB, both MLX; the models.toml `qwen3.5-9b` entry runs a separate 64k copy, `qwen3.5:9b-nvfp4-64k`, which is not pinned) — eval measurements of other models run alongside that ~30 GB residency; check `ollama ps` when memory numbers matter.
-- Memory budget: 48 GB MacBook Pro (M5 Pro); GPU wired budget ≈ 36 GB (stock 75% default). After the ~28 GB of pins, only ~4-8 GB headroom — models bigger than that need a pinned model stopped first (coordinate with the owning project; never auto-unpin). The runner's `_memory_preflight` warns when a requested local model won't fit.
+- Ollama runs two engines (verified 2026-07-17): MLX (format `safetensors`, nvfp4/int4 quants) and llama.cpp (`gguf`). **Prefer MLX builds** when a model has both. By day Pascal’s own model stays loaded, and Nightshift clears it for the night window. Check `ollama ps` when memory numbers matter.
+- Memory budget: 48 GB MacBook Pro (M5 Pro); GPU wired budget ≈ 36 GB (stock 75% default). By day Pascal’s model uses most of that, so run a large model only at night. Never unload Pascal’s model to make room. The runner's `_memory_preflight` warns when a requested local model won't fit.
 - Harness invocation and isolation are documented in `docs/ladder-build.md`. Claude Code points `ANTHROPIC_BASE_URL` at the logging proxy; its adapter scrubs `ANTHROPIC_API_KEY` and isolates `CLAUDE_CONFIG_DIR`, both correctness-critical, see the 2026-08-07 note.
 
 ## Current workflow state (update as things progress)
@@ -57,3 +57,18 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 - **Harnesses**: pi · qwen-code · goose · claude-code · opencode · mini-swe-agent (6 registered).
 - **Adding a model**: one table in `models.toml` (quote keys containing dots). **Adding a harness**: adapter module in `harnesses/` + one entry in `config.HARNESSES`. **Adding a task**: new self-contained dir under the pack — never reference harness names inside `tasks/`.
 - **Results log**: baseline task-pack results use `results.csv`; aided rows use the separate file documented in the [aid guide](docs/aids.md). v1 rows stay frozen in `results-archive-v1.csv`.
+
+## Test series and results
+- Run only a named series that states its decision, the evidence that settles it and a stopping point. The log is ~/ai-workstation/lab-nights/series.md.
+- Test an added skill or tool as a separate condition, never mixed into a baseline.
+- A new grade goes into a report, never over an old results row.
+- Keep Playground results and notes separate from the original evals results.
+- If a browser-graded set fails with "animation not observed", copy its failed pages out of the temporary folder that morning. macOS deletes them after about three days.
+
+## Before submitting a night job
+- By day, confirm the model is installed and the command accepts its options, using --task zz-no-such-task.
+- Use the full path to Python, and start each job in the folder that holds its own copy of the suite.
+- Submit from the live nightshift folder with python3 -m nightshift.submit <job.toml>, one second apart, after 6:30 AM Eastern.
+- Put jobs with long time limits first. Start no Qwen 4 job before 10:05 PM.
+- Update that copy only when no open series depends on its grader.
+- Clean up leftover browser or grading processes one by one. Never use a broad kill command.

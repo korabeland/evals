@@ -6,3 +6,14 @@ __pycache__/
 .runtime/
 .venv-mini/
 artifacts/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Private task files and local-only records
+tasks/private/
+captain-ratings.json
+page-map.json

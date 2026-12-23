@@ -1,6 +1,6 @@
 # Model and agent evaluation suite
 
-This private repository holds an active evaluation suite for comparing local and cloud models on coding tasks and software-building work. It helps answer a practical question: which model and agent setup can complete the work reliably, and where does it fail?
+This repository holds an active evaluation suite for comparing local and cloud models on coding tasks and software-building work. It helps answer a practical question: which model and agent setup can complete the work reliably, and where does it fail?
 
 The suite also tests models directly, without an agent setup. Results stay available so that decisions can be checked against individual runs.
 
@@ -48,4 +48,4 @@ The rows show observed results, not a controlled head-to-head experiment. The da
 
 Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) and [Playground guide](docs/playground-build.md) explain how the suite isolates work and checks results. The report compares saved runs by task group and date.
 
-For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this private repository. The matching public-facing lab page is a separate site deliverable.
+For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this repository. The matching public-facing lab page is a separate site deliverable.

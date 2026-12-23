@@ -106,6 +106,13 @@ _HOP_BY_HOP = frozenset(
 )
 
 
+def _is_model_request(method, path):
+    return method == "POST" and (
+        path in ("/api/chat", "/api/generate")
+        or path.endswith(("/completions", "/messages"))
+    )
+
+
 def _abort_connection(connection):
     if connection is None:
         return
@@ -430,12 +437,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         response_recorded = False
         try:
             try:
+                native_body = json.dumps(native)
                 if not proxy._send_upstream_request(
                     conn,
                     gen,
                     "POST",
                     proxy.path_prefix + "/api/chat",
-                    json.dumps(native),
+                    native_body,
                     {"Content-Type": "application/json", **proxy.extra_headers},
                     connect_timeout=(
                         _UPSTREAM_CONNECT_TIMEOUT_S
@@ -445,6 +453,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 ):
                     self.close_connection = True
                     return
+                proxy.record_sent_temperature("POST", "/api/chat", native_body, gen)
                 resp = conn.getresponse()
                 conn._active_response = resp
             except (OSError, http.client.HTTPException) as exc:
@@ -894,6 +903,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     self._upstream_conn = None
                     return
+                proxy.record_sent_temperature(self.command, path, body, gen)
                 resp = conn.getresponse()
                 conn._active_response = resp
                 break
@@ -962,10 +972,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         upstream_error = None
         phase = "client_response_headers"
         response_recorded = False
-        model_request = self.command == "POST" and (
-            path in ("/api/chat", "/api/generate")
-            or path.endswith(("/completions", "/messages"))
-        )
+        model_request = _is_model_request(self.command, path)
         try:
             self.send_response(resp.status)
             for name, value in resp.getheaders():
@@ -1166,6 +1173,9 @@ class LoggingProxy:
         self.request_settings = {}
         self.applied_settings = set()
         self.applied_max_tokens = set()
+        # Distinct temperatures of generation requests that left the proxy;
+        # None means a request went out without one, [] that none went out.
+        self.sent_temperatures = []
         self.unsupported_settings = set()
         self._settings_lock = threading.Lock()
         self.native_settings = True
@@ -1190,6 +1200,23 @@ class LoggingProxy:
             if generation != self.metrics.current_generation():
                 return
             self.applied_max_tokens.add(value)
+
+    def record_sent_temperature(self, method, path, body, generation):
+        """Call only after the request is written: the upstream may still reject it."""
+        if not body or not _is_model_request(method, path):
+            return
+        try:
+            obj = json.loads(body)
+            if path in ("/api/chat", "/api/generate"):
+                obj = obj.get("options") or {}
+            value = obj.get("temperature")
+        except (ValueError, AttributeError):
+            return  # forwarded byte for byte, but not a readable generation body
+        with self._settings_lock:
+            if generation != self.metrics.current_generation():
+                return
+            if value not in self.sent_temperatures:
+                self.sent_temperatures.append(value)
 
     def retain_mini_evidence(self, workspace, prompt):
         """Enable bounded request evidence and abandonment fencing for mini."""

@@ -1343,6 +1343,16 @@ def run(
                     ended = process_ended[0] if process_ended else time.monotonic()
                     elapsed = ended - started
                 finally:
+                    # First, so a cell that errors from here on still records
+                    # what its requests carried.
+                    if proxy.sent_temperatures:
+                        seen = list(proxy.sent_temperatures)
+                        sampling_metadata["sent_temperature"] = (
+                            seen[0] if len(seen) == 1 else seen
+                        )
+                        row["sampling_params"] = json.dumps(
+                            sampling_metadata, sort_keys=True
+                        )
                     try:
                         peak_mb = poller.stop() if poller_started else None
                     finally:
@@ -1370,7 +1380,17 @@ def run(
                         defaults["context_length"] if snap.get("calls") else None
                     )
                 distinct_max_tokens = sorted(proxy.applied_max_tokens)
+                # The planned temperature is no evidence that one was sent.
                 sent_settings = dict(settings)
+                sent_settings.pop("temperature", None)
+                if "sampling" in sent_settings:
+                    sent_settings["sampling"] = {
+                        k: v
+                        for k, v in sent_settings["sampling"].items()
+                        if k != "temperature"
+                    }
+                if "sent_temperature" in sampling_metadata:
+                    sent_settings["temperature"] = sampling_metadata["sent_temperature"]
                 applied_max_tokens_summary = None
                 if distinct_max_tokens:
                     applied_max_tokens_summary = (

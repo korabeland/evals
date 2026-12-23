@@ -85,7 +85,7 @@ Resolved 2026-07-17 (grilling session). Settles the R9 storage-format question.
 
 Execution identity must preserve facts that cannot be reconstructed later: the model's content digest when a tag moves, harness and pack versions, and the suite commit that produced the result. A fixed seed supports reproducibility; a blank seed requests independent samples. Split input/output token counts support prefill and decode diagnostics. Outcome meanings are defined below. For coding-run settings, condition metadata, and timing compatibility, see the [ladder guide](../ladder-build.md).
 
-Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by.
+Deliberately excluded as first-class columns: the sampling long-tail (top_p, top_k, repeat_penalty, …) and per-tool-call detail — recorded compactly in `sampling_params` when varied, kept out of the eyeball-able core otherwise. `temperature` and `thinking` were promoted to columns (2026-07-17) because they're the two dials you'd actually sweep and filter the report by. The column records only an applied value; what each request actually carried is in `sampling_params.sent_temperature` (see [Reading temperature in results](../ladder-build.md#reading-temperature-in-results)).
 
 ---
 
@@ -124,12 +124,12 @@ Resolved 2026-07-17 (grilling session), updated 2026-11-09 for harness write con
 **What isolation must guarantee (scoped deliberately):**
 
 - **(i) No cross-run contamination** — hard requirement; the same task runs many times (R14 repetitions, sweeps) and one run's leftover files must never fake another's result.
-- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace and the selected harness's required state or configuration folders.
+- **(ii) No writes outside the run's approved paths** — a model may try a relative or absolute path, but the operating-system sandbox must refuse every write outside that run's workspace and the selected harness's required state or configuration folders, except that Pi runs may write to `/dev/null`.
 - **Reads and network remain open.** The sandbox confines writes; it does not restrict what a harness can read or where it can connect.
 
 **Sandboxing mechanism:**
 
-- **A fresh run folder per eval** (`tempfile.mkdtemp()`), used as the harness's working directory, with a `tmp` subfolder selected by `TMPDIR`, `TEMP`, and `TMP`. The harness process runs under macOS `sandbox-exec`: reads and network keep their current behavior, while writes are denied by default and allowed only inside the run workspace and required harness state or configuration folders (for example `~/.qwen`). The grader and eval runner stay outside the sandbox. Literal `/tmp` writes remain blocked. Refused writes are kept in the harness stderr log and summarized in the result row's notes, including for passing runs. Notes retain only the error kind and denied path, including matches inside a single large JSON line.
+- **A fresh run folder per eval** (`tempfile.mkdtemp()`), used as the harness's working directory, with a `tmp` subfolder selected by `TMPDIR`, `TEMP`, and `TMP`. The harness process runs under macOS `sandbox-exec`: reads and network keep their current behavior, while writes are denied by default and allowed only inside the run workspace and required harness state or configuration folders (for example `~/.qwen`). The grader and eval runner stay outside the sandbox. Literal `/tmp` writes remain blocked. Pi runs may also write to `/dev/null`; the other harnesses' runs still refuse it. Refused writes are kept in the harness stderr log and summarized in the result row's notes, including for passing runs. Notes retain only the error kind and denied path, including matches inside a single large JSON line.
 - **Keep-on-fail lifecycle:** delete the workspace on `pass`; on `fail`/`error`, leave it and record its path in `notes`. Refused-write summaries stay in the append-only result row even when a passing workspace is deleted.
 - **Seeding:** a task declares its input files (e.g. `input.csv` for a filter task); the runner copies them into the fresh workspace before the harness starts. This lives in the harness-neutral task definition, never in an adapter.
 

@@ -59,6 +59,10 @@ def profile(
         f"(allow file-write* (subpath {json.dumps(str(path))}))"
         for path in unique_roots
     )
+    if harness_name == "pi":
+        # file-write-data alone covers redirects and leaves the device's
+        # metadata and every other /dev node refused.
+        rules.append('(allow file-write-data (literal "/dev/null"))')
     return "\n".join(rules)
 
 

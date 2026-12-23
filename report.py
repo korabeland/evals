@@ -131,12 +131,6 @@ def _measurement_identity(row):
 
 def _comparison_identity(row):
     parameters = _run_parameters(row)
-    overrides = parameters.get("overrides")
-    mini_failfast = (
-        bool(overrides.get("mini_failfast_after_cancel"))
-        if isinstance(overrides, dict)
-        else False
-    )
     return (
         row.get("task_pack"),
         row.get("task_pack_version"),
@@ -145,9 +139,18 @@ def _comparison_identity(row):
         parameters.get("route"),
         json.dumps(parameters.get("agent_timeouts"), sort_keys=True),
         parameters.get("protocol") or _condition_identity(row),
-        mini_failfast,
         _settings_identity(row),
         json.dumps(parameters.get("effective", {}).get("sampling"), sort_keys=True),
+    )
+
+
+def _mini_failfast(row):
+    """The row's fail-fast setting, or None for a harness that has no such option."""
+    if row.get("harness") != "mini-swe-agent":
+        return None
+    overrides = _run_parameters(row).get("overrides")
+    return isinstance(overrides, dict) and bool(
+        overrides.get("mini_failfast_after_cancel")
     )
 
 
@@ -244,6 +247,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "tier": tier_for(rows_in_cell[0]),
         "condition": rows_in_cell[0].get("condition") or "historical",
         "comparison_identity": _comparison_identity(rows_in_cell[0]),
+        "mini_failfast": _mini_failfast(rows_in_cell[0]),
         "measurement": measurement,
         "interval": interval,
         "seconds_per_pass": seconds_per_pass,
@@ -410,7 +414,15 @@ def _aggregate(rows: list[dict]) -> dict:
     comparable = defaultdict(list)
     for c in cells:
         comparable[c["comparison_identity"]].append(c)
-    notices = [n for group in comparable.values() if (n := _close_call_notice(group))]
+    notices = {}  # a dict drops repeats while keeping order
+    for group in comparable.values():
+        failfast_ran = any(c["mini_failfast"] for c in group)
+        for setting in (False, True) if failfast_ran else (False,):
+            notice = _close_call_notice(
+                [c for c in group if c["mini_failfast"] in (None, setting)]
+            )
+            if notice:
+                notices[notice] = None
     return {
         "cells": cells,
         "benches": benches,

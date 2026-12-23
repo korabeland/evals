@@ -312,6 +312,8 @@ def _run_harness(
                         break
                     except subprocess.TimeoutExpired:
                         continue
+            if fenced_cancellation:
+                grading.kill_process_group(proc)
         except subprocess.TimeoutExpired:
             if (
                 mini
@@ -346,8 +348,6 @@ def _run_harness(
             record_exit(proc, "interrupted", ended)
             record_sandbox_denials()
             raise
-    if fenced_cancellation:
-        grading.kill_process_group(proc)
     request_timeout = False
     if mini:
         lifecycle = ws / "mini_lifecycle.jsonl"
@@ -374,12 +374,8 @@ def _run_harness(
         on_process_exit(outcome)
     record_exit(proc, outcome, ended)
     record_sandbox_denials()
-    if request_timeout:
-        return "request_timeout", ""
-    if fenced_cancellation:
-        return "fenced_cancellation", ""
-    if not proc.returncode:
-        return "ok", ""
+    if outcome != "nonzero_exit":
+        return outcome, ""
     detail = f"exit code {proc.returncode}: {_read_tail(stderr_path, 250).strip()}"
     return ("crash" if proc.returncode in model_failure_exit_codes else "error"), detail
 

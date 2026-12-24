@@ -48,7 +48,7 @@ def profile(
 ) -> str:
     """Allow reads and network; permit writes only to approved roots.
 
-    Pi runs may also write data to /dev/null.
+    Every harness may also write data to /dev/null.
     """
     roots = [Path(workspace)]
     roots.extend(_harness_state_paths(harness_name, env))
@@ -62,10 +62,9 @@ def profile(
         f"(allow file-write* (subpath {json.dumps(str(path))}))"
         for path in unique_roots
     )
-    if harness_name == "pi":
-        # file-write-data alone covers redirects and leaves the device's
-        # metadata and every other /dev node refused.
-        rules.append('(allow file-write-data (literal "/dev/null"))')
+    # file-write-data alone covers redirects and leaves the device's
+    # metadata and every other /dev node refused.
+    rules.append('(allow file-write-data (literal "/dev/null"))')
     return "\n".join(rules)
 
 

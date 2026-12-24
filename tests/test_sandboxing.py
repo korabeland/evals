@@ -89,16 +89,11 @@ def test_every_registered_harness_runs_with_write_confinement(
 @pytest.mark.skipif(
     not Path("/usr/bin/sandbox-exec").is_file(), reason="requires macOS sandbox-exec"
 )
-def test_pi_may_write_to_dev_null_and_no_other_device(
-    tmp_path, real_sandbox_launcher
+@pytest.mark.parametrize("harness_name", config.HARNESSES)
+def test_harness_may_write_to_dev_null_and_no_other_device(
+    harness_name, tmp_path, real_sandbox_launcher
 ):
-    # Intent, approved 2026-12-18: "allow /dev/null writes in the evals Pi
-    # sandbox, keep every other sandbox rule".
-    env = dict(
-        os.environ,
-        EVAL_HARNESS_NAME="pi",
-        PI_CODING_AGENT_DIR=str(tmp_path / "agent"),
-    )
+    env = dict(os.environ, EVAL_HARNESS_NAME=harness_name, HOME=str(tmp_path))
     script = "echo x > /dev/null; echo x >> /dev/null; echo x > /dev/zero; true"
 
     outcome, detail = runner._run_harness(

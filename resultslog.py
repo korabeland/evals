@@ -205,7 +205,7 @@ def append(path: str | Path, row: dict) -> None:
         values.append("" if v is None or v == "" else str(v))
     line = _row_to_csv_line(values)
 
-    with path.open("a", encoding="utf-8", newline="") as f:
+    with path.open("w", encoding="utf-8", newline="") as f:
         if not file_has_content:
             f.write(_row_to_csv_line(COLUMNS))
         f.write(line)

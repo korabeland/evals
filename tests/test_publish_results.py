@@ -1,10 +1,12 @@
 """Exercise publication against real disposable Git remotes, never GitHub."""
+import csv
 from pathlib import Path
 import subprocess
 
 import pytest
 import cli
 import publish_results
+import resultslog
 
 
 def git(repo, *args):
@@ -285,3 +287,103 @@ def test_cli_returns_publication_status(repos, monkeypatch, case, expected):
         assert git(remote, "rev-parse", "main") == git(live, "rev-parse", "HEAD")
     else:
         assert git(remote, "rev-parse", "main") != git(live, "rev-parse", "HEAD")
+
+
+# Real published rows, so night rows have the shape and content a run records.
+with (Path(__file__).resolve().parents[1] / "results.csv").open(newline="") as stream:
+    REAL = [row for _, row in zip(range(4), csv.DictReader(stream))]
+OLD, NEW, OTHER, LAST = REAL
+
+
+def write_rows(path, *rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for row in rows:
+        resultslog.append(path, row)
+
+
+def remote_rows(remote, name):
+    return publish_results._rows(git(remote, "show", f"main:{name}") + "\n")
+
+
+def runs(rows):
+    return [(row["run_id"], row["task"]) for row in rows]
+
+
+@pytest.fixture
+def night(repos, tmp_path):
+    """Live results log and a published December file, beside a night folder."""
+    live, peer, remote = repos
+    (live / "results.csv").unlink()
+    write_rows(live / "results.csv", OLD)
+    write_rows(live / "results-2026-12" / "answers-results.csv", OTHER)
+    git(live, "add", "results.csv", "results-2026-12")
+    git(live, "commit", "-m", "published results")
+    git(live, "push", "origin", "main")
+    git(peer, "pull", "origin", "main")
+    return live, peer, remote, tmp_path / "lab-nights" / "evals"
+
+
+def test_night_rows_are_published_once(night, monkeypatch):
+    """Intent (EVAL-18): results written in the night folder reach the repository
+    through the nightly publish command, without repeating published rows."""
+    live, _, remote, folder = night
+    monkeypatch.setattr(cli, "REPO_ROOT", live)
+    write_rows(folder / "results.csv", OLD, NEW)
+    write_rows(folder / "results-ifbench.csv", OTHER, LAST)
+    write_rows(folder / "ratings.csv", NEW)
+    write_rows(folder / "smoke-results.csv", NEW)
+    with (folder / "results.csv").open("a") as stream:
+        stream.write("20261224T0300,half-written")
+
+    assert cli.main(["publish-results"]) == 0
+
+    assert runs(remote_rows(remote, "results.csv")) == runs([OLD, NEW])
+    assert runs(remote_rows(remote, "night-results/results-ifbench.csv")) == runs([LAST])
+    files = git(remote, "ls-tree", "-r", "--name-only", "main").split()
+    assert not [name for name in files if "ratings" in name or "smoke" in name]
+    head = git(remote, "rev-parse", "main")
+    assert cli.main(["publish-results"]) == 0
+    assert git(remote, "rev-parse", "main") == head
+
+
+def test_night_rows_are_checked_before_publication(night, capsys):
+    """Intent (EVAL-18): no names or paths become public through a night row."""
+    live, _, remote, folder = night
+    denial = ("sandbox denied write: PermissionError: [Errno 1] Operation not permitted: "
+              "'/Users/someone/Library/Caches/com.apple.python'")
+    write_rows(folder / "results.csv", dict(NEW, notes=denial),
+               dict(LAST, notes="wrote to someone@example.com"))
+
+    assert publish_results.publish(live) == 1
+
+    published = remote_rows(remote, "results.csv")
+    assert runs(published) == runs([OLD, NEW])
+    assert "'~/Library/Caches/com.apple.python'" in published[-1]["notes"]
+    out = capsys.readouterr().out
+    assert "held back" in out and "email address" in out and "someone@" not in out
+
+
+def test_live_row_with_private_content_is_not_published(night, capsys):
+    """Intent (EVAL-18): the check covers every row before it is published."""
+    live, _, remote, _ = night
+    head = git(remote, "rev-parse", "main")
+    write_rows(live / "results.csv", dict(NEW, notes="/Users/someone/notes.txt"))
+
+    assert publish_results.publish(live) == 1
+    assert "home folder path" in capsys.readouterr().out
+    assert git(remote, "rev-parse", "main") == head
+
+
+def test_night_rows_join_a_live_folder_that_is_behind(night):
+    """Intent (EVAL-18): a change merged since the last publish, such as rows
+    added by pull request, must not leave night rows stuck on a conflict."""
+    live, peer, remote, folder = night
+    write_rows(peer / "results.csv", OTHER)
+    git(peer, "commit", "-am", "results added by pull request")
+    git(peer, "push", "origin", "main")
+    write_rows(folder / "results.csv", OLD, OTHER, NEW)
+
+    assert publish_results.publish(live) == 0
+
+    assert runs(remote_rows(remote, "results.csv")) == runs([OLD, OTHER, NEW])
+    assert git(live, "status", "--porcelain") == ""

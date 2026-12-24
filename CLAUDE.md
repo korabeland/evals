@@ -53,10 +53,10 @@ The doc is a living draft, not a contract. It captures current-best-thinking and
 - **Run an eval**: `python3 cli.py run --model <name> --harness <harness> --pack coding-python [--task <id>] [--reps N]` — model names come from `models.toml`.
 - **Benches**: `python3 cli.py bench speed --model <name>` / `bench tool --model <name>`.
 - **Report**: `python3 cli.py report [--pack ID] [--since DATE] [--until DATE] [--format table|json]`.
-- **Layout**: flat modules at root (`cli.py`, `runner.py`, `proxy.py`, `grading.py`, `resultslog.py`, `report.py`, `config.py`, `ollamaapi.py`, `workspace.py`) + `harnesses/` (adapters), `tasks/<pack>/<task>/` (task.toml + prompt.md + grade.py, self-contained), `benches/`, `tests/`.
+- **Layout**: flat modules at root (`cli.py`, `runner.py`, `proxy.py`, `grading.py`, `resultslog.py`, `report.py`, `config.py`, `ollamaapi.py`, `workspace.py`, `publish_results.py`, `night_results.py`) + `harnesses/` (adapters), `tasks/<pack>/<task>/` (task.toml + prompt.md + grade.py, self-contained), `benches/`, `tests/`.
 - **Harnesses**: pi · qwen-code · goose · claude-code · opencode · mini-swe-agent (6 registered).
 - **Adding a model**: one table in `models.toml` (quote keys containing dots). **Adding a harness**: adapter module in `harnesses/` + one entry in `config.HARNESSES`. **Adding a task**: new self-contained dir under the pack — never reference harness names inside `tasks/`.
-- **Results log**: baseline task-pack results use `results.csv`; aided rows use the separate file documented in the [aid guide](docs/aids.md). v1 rows stay frozen in `results-archive-v1.csv`.
+- **Results log**: baseline task-pack results use `results.csv`; aided rows use the separate file documented in the [aid guide](docs/aids.md). v1 rows stay frozen in `results-archive-v1.csv`. The publish command also collects night-folder rows ([nightly results guide](docs/nightly-results.md#results-from-the-night-folder)).
 
 ## Test series and results
 - Run only a named series that states its decision, the evidence that settles it and a stopping point. The log is ~/ai-workstation/lab-nights/series.md.

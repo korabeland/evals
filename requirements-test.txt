@@ -1,0 +1,4 @@
+# Test-only add-ons. pytest-xdist runs tests side by side (-n 4), and
+# pytest-split assigns each test to one of the CI shares (--splits 6).
+pytest-xdist==3.8.0
+pytest-split==0.11.0

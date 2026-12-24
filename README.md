@@ -48,4 +48,18 @@ The rows show observed results, not a controlled head-to-head experiment. The da
 
 Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) and [Playground guide](docs/playground-build.md) explain how the suite isolates work and checks results. The report compares saved runs by task group and date.
 
+## Running the tests
+
+The tests need Python 3.13 (the version CI uses) and a headless Chromium browser. Install the test requirements, then the browser, then run the suite with four tests at a time:
+
+```
+python3 -m pip install pytest -r requirements-browser.txt -r requirements-answer-packs.txt -r requirements-test.txt
+python3 -m playwright install chromium
+python3 -m pytest tests/ -n 4 --dist worksteal
+```
+
+Four workers need about 1 GB of memory across all the test processes together. The peak measured on macOS was 1,015 MiB at 4 workers, with the browser tests included. Running with no `-n` option needs less memory and takes about 3.6 times as long on the same Mac (583 s against 163 s).
+
+CI runs the same tests on six machines, each taking one share of them. To refresh the timings that split the tests after adding or changing tests, run `python3 -m pytest tests/ -n 4 --dist worksteal --store-durations --durations-path .test_durations` and commit the updated `.test_durations` file.
+
 For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this repository. The matching public-facing lab page is a separate site deliverable.

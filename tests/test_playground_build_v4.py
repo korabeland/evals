@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import config
 import runner
 
@@ -24,9 +26,8 @@ TASK_FIXTURES = {
 }
 
 
-def _grade_fixtures_once():
-    fixtures = sorted({*TASK_FIXTURES.values(), "known_bad"})
-    workspaces = {name: str(FIXTURES / name) for name in fixtures}
+def _grade_fixture(name):
+    workspaces = {name: str(FIXTURES / name)}
     script = """
 import json
 import sys
@@ -59,7 +60,7 @@ print(json.dumps(results))
         timeout=180,
     )
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return json.loads(result.stdout)[name]
 
 
 def test_v4_pack_is_separate_and_has_nine_rung_tasks():
@@ -70,23 +71,24 @@ def test_v4_pack_is_separate_and_has_nine_rung_tasks():
     assert packs["playground-build"].version == "3"
 
 
-def test_each_task_accepts_a_rung_reference_and_rejects_the_known_bad_case():
-    results = _grade_fixtures_once()
-    for task_id, fixture in TASK_FIXTURES.items():
-        good = results[fixture]
-        assert good["status"] == "pass", (task_id, good)
-        assert good["input_changed_fraction"] >= 0.05
-        assert len(good["input_step_fractions"]) == 3
-        assert all(fraction >= 0.03 for fraction in good["input_step_fractions"])
-        assert good["animation_changed_fraction"] >= 0.05
+@pytest.mark.parametrize("fixture", sorted(set(TASK_FIXTURES.values())))
+def test_each_task_accepts_a_rung_reference(fixture):
+    good = _grade_fixture(fixture)
+    assert good["status"] == "pass", good
+    assert good["input_changed_fraction"] >= 0.05
+    assert len(good["input_step_fractions"]) == 3
+    assert all(fraction >= 0.03 for fraction in good["input_step_fractions"])
+    assert good["animation_changed_fraction"] >= 0.05
 
-        bad = results["known_bad"]
-        assert bad["status"] == "fail", (task_id, bad)
-        assert len(bad["input_step_fractions"]) == 3
-        assert bad["input_step_fractions"][0] >= 0.03
-        assert all(fraction < 0.03 for fraction in bad["input_step_fractions"][1:])
-        assert {
-            "no_input_response_step_2",
-            "no_input_response_step_3",
-        }.issubset(bad["details"])
-        assert bad["animation_changed_fraction"] >= 0.05
+
+def test_the_known_bad_case_is_rejected():
+    bad = _grade_fixture("known_bad")
+    assert bad["status"] == "fail", bad
+    assert len(bad["input_step_fractions"]) == 3
+    assert bad["input_step_fractions"][0] >= 0.03
+    assert all(fraction < 0.03 for fraction in bad["input_step_fractions"][1:])
+    assert {
+        "no_input_response_step_2",
+        "no_input_response_step_3",
+    }.issubset(bad["details"])
+    assert bad["animation_changed_fraction"] >= 0.05

@@ -32,9 +32,11 @@ The [publish job](examples/nightly-publish-results.toml) owns the launchd
 command, environment, and resource settings.
 
 Individual Git commands time out after two minutes. Publication logs start with
-`publish-results:`. Push rejection, rebase failure, and other Git or file
-errors return nonzero, leaving results in the live folder for retry next night.
-Successful publication and benign skips, such as no new rows, return zero.
+`publish-results:`. A refused publication, a rejected push, a rebase failure,
+and other Git or file errors return nonzero, so Nightshift records the job as
+failed. Results stay in the live folder for a later run.
+Only a successful publication and a skip with no new rows or pending commits
+return zero.
 For `results.csv`, the commit message is
 `chore(results): nightly <UTC date> (<n> rows)`. A separate results file uses
 `chore(results): publish <path> <UTC date> (<n> rows)`. The date is the
@@ -44,8 +46,10 @@ including rows left by earlier nights.
 Publication requires the live checkout to be on `main`, with nothing except
 the selected results CSV staged. Historical rows and the header must remain
 unchanged.
-An unmet requirement skips publication and returns zero. Pending local merge
-commits or commits that change other files also skip publication and return zero.
+An unmet requirement refuses publication and returns nonzero, even when there
+are no new rows. Pending local merge commits or commits that change other files
+do the same. The log line starts with `publish-results: failed:` and names the
+reason.
 Unrelated unstaged and untracked files are preserved. The publisher uses a
 private Git index and creates commits without hooks, so no other file or
 co-author trailer is added. It does not stash, reset, discard changes, rewrite

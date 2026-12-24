@@ -43,6 +43,35 @@ For `results.csv`, the commit message is
 publication date and the count covers all previously uncommitted rows,
 including rows left by earlier nights.
 
+## Results from the night folder
+
+Night jobs can run in a second copy of the suite, `lab-nights/evals` beside the
+live folder. It cannot push. Each publish command collects the new rows of its
+own results file from there and appends them to the live file.
+
+The default command (no `--results`) also publishes every other
+`*results*.csv` in the night folder, such as answer-pack results, under
+`night-results/`. Trial and memory-check files (names containing `smoke` or
+`memcheck`), `ratings.csv`, backups and subfolders are never collected.
+
+A row counts as new when no committed results file holds the same content.
+An unfinished last line waits for the next run. When the live folder is behind
+`origin/main`, it takes that first, so appended rows do not conflict.
+
+Every new row is checked before it is published. Home folder paths in night
+rows are shortened to `~`, and the night file keeps the original. A night row
+with an email address, a key or token, this account's or computer's name, or a
+column outside the results schema is held back: the other rows publish and the
+job fails, naming the file, record number and kind. A row written directly in
+the live folder with any of these, a home path included, stops that file.
+
+To update the night folder's code after it has appended rows, first confirm the
+rows are on `origin/main`. Then restore the appended results files there with
+`git restore <file>` and fast-forward. Do this only when no open test series
+depends on its grader.
+
+## Publication rules
+
 Publication requires the live checkout to be on `main`, with nothing except
 the selected results CSV staged. Historical rows and the header must remain
 unchanged.

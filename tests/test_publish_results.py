@@ -48,7 +48,9 @@ def advance(peer, file="other.txt", content="remote change\n"):
 
 
 @pytest.mark.parametrize("case", ["branch", "detached", "staged", "no_rows", "edited"])
-def test_skip(repos, case, capsys):
+def test_refusal_fails_and_changes_nothing(repos, case, capsys):
+    """Intent (EVAL-17): a night job that cannot publish must report failure;
+    only having nothing new to publish is a success."""
     live, _, remote = repos
     head = git(live, "rev-parse", "HEAD")
     if case != "no_rows":
@@ -64,8 +66,8 @@ def test_skip(repos, case, capsys):
         (live / "results.csv").write_text("run_id,timestamp,model_tag\nchanged,date,model\n")
     status = git(live, "status", "--porcelain")
     content = (live / "results.csv").read_bytes()
-    publish(live)
-    assert "skipped" in capsys.readouterr().out
+    assert publish_results.publish(live) == (0 if case == "no_rows" else 1)
+    assert ("skipped:" if case == "no_rows" else "failed:") in capsys.readouterr().out
     assert git(live, "rev-parse", "HEAD") == head == git(remote, "rev-parse", "main")
     assert git(live, "status", "--porcelain") == status
     assert (live / "results.csv").read_bytes() == content
@@ -188,7 +190,7 @@ def test_staged_filename_with_leading_space_skips(repos, capsys):
     (live / " results.csv").write_text("unrelated")
     git(live, "add", " results.csv")
     head = git(live, "rev-parse", "HEAD")
-    publish(live)
+    assert publish_results.publish(live) == 1
     assert "other than results.csv are staged" in capsys.readouterr().out
     assert git(live, "rev-parse", "HEAD") == head
 
@@ -227,7 +229,7 @@ def test_unrelated_local_commit_never_pushed(repos, capsys):
     git(live, "commit", "-m", "local code")
     local = git(live, "rev-parse", "HEAD")
     append(live)
-    publish(live)
+    assert publish_results.publish(live) == 1
     assert "commits other than results-only" in capsys.readouterr().out
     assert git(live, "rev-parse", "HEAD") == local
     assert git(remote, "rev-parse", "main") == remote_head

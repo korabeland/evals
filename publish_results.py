@@ -45,7 +45,7 @@ def _append_only(before: str, current: str) -> tuple[bool, list[dict]]:
 
 
 def publish(repo: Path, results_file: str | Path = "results.csv") -> int:
-    """Return nonzero on publication errors, retaining results for retry."""
+    """Return nonzero when publication is refused or fails, retaining results."""
     def log(message):
         print(f"publish-results: {message}", flush=True)
 
@@ -59,13 +59,14 @@ def publish(repo: Path, results_file: str | Path = "results.csv") -> int:
             log("failed: results path must name a file")
             return 1
         results_name = relative_path.as_posix()
+        # Nightshift reads only the exit status: a refusal must not exit 0.
         if _git(repo, "rev-parse", "--abbrev-ref", "HEAD") != "main":
-            log("skipped: checkout is not on main")
-            return 0
+            log("failed: checkout is not on main")
+            return 1
         staged = _git(repo, "diff", "--cached", "--name-only", "-z").split("\0")
         if any(name and name != results_name for name in staged):
-            log(f"skipped: files other than {results_name} are staged")
-            return 0
+            log(f"failed: files other than {results_name} are staged")
+            return 1
         # Fetch before committing: a failed fetch leaves the original index intact.
         _git(repo, "fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
         remote = _git(repo, "rev-parse", "refs/remotes/origin/main")
@@ -76,8 +77,8 @@ def publish(repo: Path, results_file: str | Path = "results.csv") -> int:
             parents = _git(repo, "rev-list", "--parents", "-n", "1", commit).split()
             changed = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", commit)
             if len(parents) != 2 or changed != results_name:
-                log("skipped: local main contains commits other than results-only commits")
-                return 0
+                log("failed: local main contains commits other than results-only commits")
+                return 1
         path = repo / relative_path
         try:
             before = _git(repo, "show", f"HEAD:{results_name}")
@@ -88,8 +89,8 @@ def publish(repo: Path, results_file: str | Path = "results.csv") -> int:
         current = path.read_text(encoding="utf-8")
         is_append_only, added = _append_only(before, current)
         if not is_append_only:
-            log(f"skipped: {results_name} is not an append-only change")
-            return 0
+            log(f"failed: {results_name} is not an append-only change")
+            return 1
         if added:
             date = datetime.now(timezone.utc).date().isoformat()
             if results_name == "results.csv":

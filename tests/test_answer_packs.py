@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from answer_packs.grading import ifbench_grade, natural_plan_grade
-from answer_packs import runner
+from answer_packs import PACKS, runner
 from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
 import config
 import report
@@ -238,7 +238,7 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         with output.open(newline="", encoding="utf-8") as handle:
             rows = list(csv.DictReader(handle))
         assert [row["task_pack"] for row in rows] == [pack, pack]
-        assert [row["task_pack_version"] for row in rows] == ["1", "1"]
+        assert [row["task_pack_version"] for row in rows] == [PACKS[pack][0]] * 2
         assert [row["model_digest"] for row in rows] == ["build-sha", "build-sha"]
         assert [row["context_length"] for row in rows] == ["", ""]
         assert [row["thinking"] for row in rows] == ["", ""]

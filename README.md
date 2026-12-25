@@ -45,10 +45,12 @@ Follow these six steps to go from nothing to a first scored run on macOS. You ne
    ```
    This opens a page in your browser that shows your results first, with a switch to the published ones. The page is one file, `artifacts/scorecard.html`, and it works without a network.
 
-To add extra models, write results to your own file, or point to custom program paths without editing this repository, create an optional `~/.config/evals/settings.toml` file:
+Your runs are saved in `my-results.csv`, in this folder. Git ignores that file, so your results stay on your computer and apart from the published ones in `results.csv`.
+
+To add models, use another results file, or point to custom program paths without editing this repository, create an optional `~/.config/evals/settings.toml` file. Leave out any line you do not need:
 
 ```toml
-results_file = "my-results.csv"
+results_file = "~/Documents/evals-results.csv"
 
 [programs]
 pi = "/custom/path/to/pi"
@@ -75,9 +77,9 @@ The same run flow is available as [an SVG diagram](docs/assets/run-flow.svg) for
 
 ## What the suite has helped decide
 
-- The founding model and agent setup sweep selected Qwen 3.6 35B for regular use. The project notes record the comparison and its rationale in [CLAUDE.md](CLAUDE.md).
+- The first comparison of models and agent setups put Qwen 3.6 35B with Pi ahead of the other local pairs. It passed 40 of 41 attempts, and the run records are in [`results-archive-v1.csv`](results-archive-v1.csv).
 - A harder coding ladder was added after the first task pack stopped separating stronger combinations. The ladder adds tasks with greater difficulty, as described in the [ladder guide](docs/ladder-build.md).
-- A version 3 comparison led the owner to switch from Qwen 3.6 35B to the Qwen 3.8 27B DFlash2 build. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
+- A later comparison on version 3 of the software-building tasks put the Qwen 3.8 27B DFlash2 build ahead of Qwen 3.6 35B. With Pi, DFlash2 at medium thinking passed 63 of 76 attempts (83%). Qwen 3.6 35B with thinking on passed 32 of 54 attempts (59%). The run records are in [`playground-results.csv`](playground-results.csv).
 - The scorecard below is a separate sample of later software-building results.
 
 ## Sample scorecard
@@ -95,12 +97,12 @@ The rows show observed results, not a controlled head-to-head experiment. The da
 ## Defects the suite exposed
 
 - One agent setup did not apply a model's configured reply limit. The integration was changed to pass that limit through and record it with the run settings. See [the fix](https://github.com/korabeland/evals/commit/ff7c5f1b6a634f0a1f23c6e30d06a257c36efd3f).
-- Agents attempted writes outside their task workspace. The suite added macOS write confinement, and result notes now retain denied paths. The [isolation requirements](docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md#isolation--metrics) describe the boundary, and [CSV rows](playground-results.csv) include denied-write notes.
+- Agents attempted writes outside their task workspace. The suite added macOS write confinement, and result notes now retain denied paths. The [design document](docs/design.md#isolation-and-metrics) describes the boundary, and [CSV rows](playground-results.csv) include denied-write notes.
 - A timed-out request could be retried after cancellation. The suite now records the timeout as a scored failure and refuses replacement requests for that run. See the [timeout behavior](docs/ladder-build.md#coding-ladder-build) and [fix history](https://github.com/korabeland/evals/commit/f03c5b001019dc315e31e1fddd8e61855d50317c).
 
 ## Using the suite
 
-Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) and [Playground guide](docs/playground-build.md) explain how the suite isolates work and checks results. The report compares saved runs by task group and date.
+Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) and [Playground guide](docs/playground-build.md) explain how the suite isolates work and checks results. The [design document](docs/design.md) gives the rules behind the suite and the reasons for them. The report compares saved runs by task group and date.
 
 `python3 cli.py view` draws the same results as a scorecard page, with models down the side and agent setups across the top. Each score shows its pass rate, its number of runs, and the range the true rate is likely to be in. Press a score to see its tasks and single runs. The page shows one version of one task set at a time. When settings changed between runs, the newest settings make the score, and older ones are listed beside it. Errors are shown as errors and never count as failures.
 
@@ -113,7 +115,7 @@ Choose a task group, model, and agent setup to start a run. Some cloud models al
 If you fork or copy this repository, GitHub Pages can publish your committed results using the included [Pages workflow](.github/workflows/pages.yml).
 
 1. In your repository on GitHub, open **Settings**, then **Pages**, and set **Source** to **GitHub Actions**.
-2. Commit your results CSV file (any CSV whose filename includes `results`) to `main`, or run the **Pages** workflow manually from the **Actions** tab.
+2. Commit your results CSV file (any CSV whose filename includes `results`) to `main`, or run the **Pages** workflow manually from the **Actions** tab. Git ignores `my-results.csv` until you add it on purpose with `git add --force my-results.csv`.
 3. Wait for the workflow to finish. It runs `python cli.py view --no-open --out site/index.html`, checks that no raw home folder path appears in the page, and publishes it at `https://<your-username>.github.io/<your-repo>/`.
 
 ## Running the tests
@@ -130,7 +132,7 @@ Four workers need about 1 GB of memory across all the test processes together. T
 
 CI runs the same tests on six machines, each taking one share of them. To refresh the timings that split the tests after adding or changing tests, run `python3 -m pytest tests/ -n 4 --dist worksteal --store-durations --durations-path .test_durations` and commit the updated `.test_durations` file.
 
-For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this repository. The matching public-facing lab page is a separate site deliverable.
+For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this repository.
 
 ## License
 

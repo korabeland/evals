@@ -22,5 +22,9 @@ python3 -m playwright install chromium
 The test suite installs that dependency and browser in CI. Tests use only
 checked-in fixtures and stub models; they never call a model service.
 
-For separate results files and their run, report, and publish commands, see the
-[nightly results guide](nightly-results.md).
+Run the pack, then report on it alone:
+
+```sh
+python3 cli.py run --model MODEL --harness HARNESS --pack web-build
+python3 cli.py report --pack web-build
+```

@@ -97,7 +97,7 @@ def _publish(repo: Path, results_file: str | Path, night: Path) -> int:
             log("failed: results path must name a file")
             return 1
         results_name = relative_path.as_posix()
-        # Nightshift reads only the exit status: a refusal must not exit 0.
+        # The scheduler reads only the exit status: a refusal must not exit 0.
         if _git(repo, "rev-parse", "--abbrev-ref", "HEAD") != "main":
             log("failed: checkout is not on main")
             return 1

@@ -1,4 +1,4 @@
-"""Tests for proxy.py (unit U4) against a stub upstream.
+"""Tests for proxy.py against a stub upstream.
 
 The stub is deliberately honest about framing: streamed responses are written
 with REAL chunked transfer-encoding on the wire (hex length / CRLF / data /
@@ -1179,7 +1179,7 @@ def test_malformed_v1_body_forwarded_byte_identical():
 
 # ---------------------------------------------------------------------------
 # 16. _usage_from_obj / _extract_usage: Anthropic-style usage.input_tokens/
-#     usage.output_tokens (Claude Code's harness, U11), plus a regression
+#     usage.output_tokens (Claude Code's harness), plus a regression
 #     guard that the existing two field styles still work alongside it.
 # ---------------------------------------------------------------------------
 

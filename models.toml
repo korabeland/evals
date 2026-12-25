@@ -39,102 +39,21 @@
 # context_length = 8192
 # thinking = "on"
 #
-# Format preference (Korab, 2026-07-17): when a model exists in both formats,
-# prefer the MLX build (safetensors, nvfp4/int4 quant — Ollama's MLX engine,
-# Apple-Silicon-native) over the gguf/llama.cpp twin. `format` in
-# `ollama show` / /api/tags tells you which is which. e.g. use
-# qwen3.6-35b-a3b:latest (MLX) rather than qwen3.6-35b-a3b:gguf-backup.
+# Every model here can be downloaded with `ollama pull <tag>` or runs in the
+# cloud. Models that exist only on your own computer, such as a copy you built
+# with a larger context (docs/laguna-xs2-64k.md shows one), belong in your
+# settings file (~/.config/evals/settings.toml, table [models."name"]), which
+# this suite adds to the list below.
+#
+# When a model exists in both formats, prefer the MLX build (safetensors,
+# Ollama's Apple Silicon engine) over the gguf one. `ollama show` names the
+# format.
 
 # NVIDIA Build free route. Uncomment only after the operator stores NVIDIA_API_KEY.
 # ["gpt-oss-120b-nvidia"]
 # tag = "openai/gpt-oss-120b"
 # backend = "nvidia"
 # free_tier = true
-
-# The two standing daily models (pinned Forever in GPU via keep-alive) —
-# both MLX. Anything else evaluated on this machine runs alongside their
-# ~30 GB residency; that's the realistic condition, but remember it when
-# comparing tok/s or memory against external numbers.
-
-["qwen3.6-35b-a3b"]      # MLX nvfp4, 35B MoE — the pinned daily driver
-tag = "qwen3.6-35b-a3b"
-backend = "local"
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
-context_length = 64000
-max_tokens = 49152
-thinking = "on"
-
-# Context-ladder copy: shares the 35B's weights, removed after its set. max_tokens is 24576 (not 49152) so it stays below the 32768 context.
-["qwen3.6-35b-a3b-ctx32k"]
-tag = "qwen3.6-35b-a3b:ctx32k"
-backend = "local"
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
-context_length = 32768
-max_tokens = 24576
-thinking = "on"
-
-["inkling-2-mini-64k"]   # MLX nvfp4, 26.4B MoE (looped transformer), separate 64k eval copy of inkling-2-mini:latest
-tag = "inkling-2-mini:64k"
-backend = "local"
-# Sampling: the Hugging Face model card (thinkingmachines/Inkling-2-Mini) publishes no
-# recommended sampling settings, so none are set here (Ollama's own defaults apply).
-# Thinking levels reported by Ollama: false, true, none, minimal, low, medium, high, xhigh, max
-# (default high); "on" is sent as true. Card warns of repetitive reasoning loops, hence the token cap.
-context_length = 64000
-max_tokens = 49152
-thinking = "on"
-
-["laguna-xs.2"]          # MLX nvfp4, separate 64k eval copy of Ollama's Laguna XS.2 build
-tag = "laguna-xs.2:nvfp4-64k"
-backend = "local"
-context_length = 64000
-max_tokens = 49152
-thinking = "on"
-
-["qwen3.6-27b-coding-64k"] # MLX nvfp4, separate 64k eval copy of qwen3.6:27b-coding-nvfp4 (dense 27B)
-tag = "qwen3.6:27b-coding-nvfp4-64k"
-backend = "local"
-context_length = 64000
-max_tokens = 49152
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0, repeat_penalty = 1.0 }
-thinking = "on"
-
-["qwen3.8-27b-64k"] # MLX nvfp4, separate 64k eval copy of qwen3.8:27b-mlx (dense 27.8B)
-tag = "qwen3.8:27b-mlx-64k"
-backend = "local"
-context_length = 64000
-max_tokens = 49152
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0, repeat_penalty = 1.0 }
-thinking = "medium"
-
-["qwen3.8-27b-dflash2-64k"] # official Ollama DFlash2 speculative-decoding build of qwen3.8:27b, separate 64k eval copy
-tag = "qwen3.8:27b-dflash2-nvfp4-64k"
-backend = "local"
-context_length = 64000
-max_tokens = 49152
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0, repeat_penalty = 1.0 }
-thinking = "medium"
-
-["qwen3.5-9b"]           # MLX nvfp4, separate 64k eval copy of pinned qwen3.5-9b:latest
-tag = "qwen3.5:9b-nvfp4-64k"
-backend = "local"
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
-context_length = 64000
-thinking = "on"
-
-["qwen3.5-4b"]           # MLX nvfp4, 4.5B, separate 64k eval copy (FROM qwen3.5:4b-nvfp4) — boolean thinking
-tag = "qwen3.5:4b-nvfp4-64k"
-backend = "local"
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
-context_length = 64000
-thinking = "on"
 
 ["gemma4-e4b"]           # GGUF Q4_K_M, 8.0B with embeddings (E4B effective) — boolean thinking
 tag = "gemma4:e4b"
@@ -151,14 +70,6 @@ backend = "local"
 # https://huggingface.co/ornith-ai/Ornith-1.5-9B (precise coding tasks)
 temperature = 0.6
 sampling = { top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0, repeat_penalty = 1.0 }
-context_length = 64000
-thinking = "on"
-
-["qwen3.5-9b-mtp"]       # MLX safetensors nvfp4, 9.7B — boolean thinking
-tag = "qwen3.5:9b-mtp-nvfp4-64k"
-backend = "local"
-temperature = 0.6
-sampling = { top_p = 0.95, top_k = 20, presence_penalty = 0.0 }
 context_length = 64000
 thinking = "on"
 

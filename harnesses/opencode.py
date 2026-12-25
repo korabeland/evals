@@ -4,9 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from harnesses import run_version_command
+from harnesses import resolve_binary, run_version_command
 
 BINARY = "/opt/homebrew/bin/opencode"
+PATH_NAME = "opencode"
 RUNTIME = Path(__file__).resolve().parent.parent / ".runtime" / "opencode"
 
 
@@ -35,9 +36,9 @@ def command(prompt_text, model_entry, proxy_url):
         }}
     })
     env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
-    return [BINARY, "run", "--pure", "--format", "json", "--model", "eval-proxy/" + model_entry.tag, prompt_text], env
+    return [resolve_binary("opencode", BINARY, PATH_NAME), "run", "--pure", "--format", "json", "--model", "eval-proxy/" + model_entry.tag, prompt_text], env
 
 
 @functools.cache
 def version():
-    return run_version_command([BINARY, "--version"])
+    return run_version_command([resolve_binary("opencode", BINARY, PATH_NAME), "--version"])

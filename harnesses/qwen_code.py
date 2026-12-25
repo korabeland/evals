@@ -30,9 +30,10 @@ import os
 import tempfile
 from pathlib import Path
 
-from harnesses import run_version_command
+from harnesses import resolve_binary, run_version_command
 
 BINARY = str(Path("~/.local/bin/qwen").expanduser())
+PATH_NAME = "qwen"
 SYSTEM_SETTINGS = Path(__file__).with_name("qwen_code_settings.json")
 
 
@@ -50,7 +51,7 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
     QWEN_CODE_SYSTEM_SETTINGS_PATH; argv carries only the prompt and the flag
     that skips Qwen-Code's interactive approval prompts.
     """
-    argv = [BINARY, "--yolo", "-p", prompt_text]
+    argv = [resolve_binary("qwen-code", BINARY, PATH_NAME), "--yolo", "-p", prompt_text]
     # An exported QWEN_HOME would lead straight back to the personal folder.
     env = {k: v for k, v in os.environ.items() if not k.startswith("QWEN_")}
     env["HOME"] = tempfile.mkdtemp(prefix="eval-qwen-code-home-")
@@ -63,4 +64,4 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
 
 @functools.cache
 def version() -> str:
-    return run_version_command([BINARY, "--version"])
+    return run_version_command([resolve_binary("qwen-code", BINARY, PATH_NAME), "--version"])

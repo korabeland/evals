@@ -69,22 +69,8 @@ HARNESSES: dict[str, str] = {
 }
 
 
-def load_models(path: str | Path) -> dict[str, ModelEntry]:
-    """Parse models.toml into a dict of name -> ModelEntry.
-
-    Each top-level table is one model, keyed by its registry name (the value
-    --model takes on the CLI). Malformed TOML is re-raised as ConfigError
-    naming the file, never a raw tomllib traceback.
-    """
-    path = Path(path)
-    try:
-        with path.open("rb") as f:
-            raw = tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
-        raise ConfigError(f"{path}: malformed TOML ({e})") from e
-    except FileNotFoundError as e:
-        raise ConfigError(f"{path}: model registry file not found") from e
-
+def parse_models_table(raw: dict, path: Path) -> dict[str, ModelEntry]:
+    """Validate a mapping of model names to TOML tables into ModelEntry objects."""
     models: dict[str, ModelEntry] = {}
     for name, fields in raw.items():
         if not isinstance(fields, dict):
@@ -163,6 +149,36 @@ def load_models(path: str | Path) -> dict[str, ModelEntry]:
             input_price_per_mtok=fields.get("input_price_per_mtok"),
             output_price_per_mtok=fields.get("output_price_per_mtok"),
         )
+    return models
+
+
+def load_models(path: str | Path) -> dict[str, ModelEntry]:
+    """Parse models.toml into a dict of name -> ModelEntry.
+
+    Each top-level table is one model, keyed by its registry name (the value
+    --model takes on the CLI). Malformed TOML is re-raised as ConfigError
+    naming the file, never a raw tomllib traceback.
+    """
+    path = Path(path)
+    try:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: malformed TOML ({e})") from e
+    except FileNotFoundError as e:
+        raise ConfigError(f"{path}: model registry file not found") from e
+
+    return parse_models_table(raw, path)
+
+
+def load_effective_models(
+    path: str | Path,
+    extra_models: dict[str, ModelEntry] | None = None,
+) -> dict[str, ModelEntry]:
+    """Load base models.toml and merge optional settings.toml model overrides."""
+    models = load_models(path)
+    if extra_models:
+        models.update(extra_models)
     return models
 
 

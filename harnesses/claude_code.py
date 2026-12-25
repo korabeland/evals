@@ -43,9 +43,10 @@ import os
 import tempfile
 from pathlib import Path
 
-from harnesses import run_version_command
+from harnesses import resolve_binary, run_version_command
 
 BINARY = str(Path("~/.local/bin/claude").expanduser())
+PATH_NAME = "claude"
 
 # One stable scratch config dir for the whole process, under the system temp
 # dir — never the user's home, never rebuilt per run (see module docstring).
@@ -90,7 +91,7 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
     against a hosted backend (see module docstring).
     """
     argv = [
-        BINARY,
+        resolve_binary("claude-code", BINARY, PATH_NAME),
         "-p", prompt_text,
         "--allowedTools", "Write,Edit,Read,Bash,Glob,Grep",
         "--strict-mcp-config",
@@ -107,4 +108,4 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
 
 @functools.cache
 def version() -> str:
-    return run_version_command([BINARY, "--version"])
+    return run_version_command([resolve_binary("claude-code", BINARY, PATH_NAME), "--version"])

@@ -12,9 +12,10 @@ import functools
 import os
 from pathlib import Path
 
-from harnesses import run_version_command
+from harnesses import resolve_binary, run_version_command
 
 BINARY = "/opt/homebrew/bin/goose"
+PATH_NAME = "goose"
 
 
 def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], dict]:
@@ -23,7 +24,7 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
     The proxy redirection happens entirely through the GOOSE_*/OLLAMA_HOST
     env vars overlaid on os.environ.
     """
-    argv = [BINARY, "run", "-t", prompt_text]
+    argv = [resolve_binary("goose", BINARY, PATH_NAME), "run", "-t", prompt_text]
     env = dict(os.environ)
     env["GOOSE_PROVIDER"] = "ollama"
     env["GOOSE_MODEL"] = model_entry.tag
@@ -35,4 +36,4 @@ def command(prompt_text: str, model_entry, proxy_url: str) -> tuple[list[str], d
 
 @functools.cache
 def version() -> str:
-    return run_version_command([BINARY, "--version"])
+    return run_version_command([resolve_binary("goose", BINARY, PATH_NAME), "--version"])

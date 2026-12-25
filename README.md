@@ -4,6 +4,52 @@ This repository holds an active evaluation suite for comparing local and cloud m
 
 The suite also tests models directly, without an agent setup. Results stay available so that decisions can be checked against individual runs.
 
+## Quickstart on a clean Mac
+
+Follow these five steps to go from nothing to a first scored run on macOS. Running agent tasks requires macOS because the write boundary uses macOS `sandbox-exec`.
+
+1. **Install uv and Ollama.**
+   ```sh
+   brew install uv
+   brew install --cask ollama
+   open -a Ollama
+   ```
+   Wait until Ollama is running in the menu bar.
+
+2. **Install Pi (the default agent setup).**
+   ```sh
+   npm install -g @earendil-works/pi-coding-agent
+   ```
+
+3. **Run the setup check.**
+   ```sh
+   uv run cli.py check
+   ```
+   This prints one line each for Python, Ollama, the model, the agent, the test tool, and the browser, with the exact command to fix any missing item. It does not install anything itself.
+
+4. **Download one starter model (about 6.6 GB).**
+   ```sh
+   ollama pull ornith-1.5:9b
+   ```
+
+5. **Run one task.**
+   ```sh
+   uv run cli.py run --model ornith-1.5-9b --harness pi --pack coding-python --task create_file
+   ```
+
+To add extra models, write results to your own file, or point to custom program paths without editing this repository, create an optional `~/.config/evals/settings.toml` file:
+
+```toml
+results_file = "my-results.csv"
+
+[programs]
+pi = "/custom/path/to/pi"
+
+[models."my-model"]
+tag = "my-model:latest"
+backend = "local"
+```
+
 ## How a run works
 
 Each task starts in a fresh temporary workspace. On macOS, a write boundary limits where the agent can save files. The system records model traffic and checks the files the agent produced, or opens a web build in an automated browser. It saves the outcome and measurements for later comparison.

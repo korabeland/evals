@@ -39,6 +39,8 @@ import config
 import grading
 import ollamaapi
 import resultslog
+import settings as user_settings
+import setup_check
 import workspace
 import sandboxing
 from grading import Verdict
@@ -942,7 +944,7 @@ def run(
     results_path = (
         Path(results_path)
         if results_path
-        else resultslog.AID_PATH if aid else RESULTS_PATH
+        else resultslog.AID_PATH if aid else user_settings.resolve_results_path(RESULTS_PATH)
     )
 
     # Preflight validation, BEFORE the proxy starts and before any row is
@@ -977,7 +979,7 @@ def run(
                 chosen_aid = aid_mod.resolve(aid, Path(aids_dir) if aids_dir else aid_mod.AIDS_DIR)
             except aid_mod.AidError as e:
                 raise config.ConfigError(str(e)) from None
-        registry = config.load_models(models_toml)
+        registry = config.load_effective_models(models_toml, user_settings.load_settings().models)
         packs = config.discover_packs(tasks_dir)
         for name in models:
             if name not in registry:
@@ -1068,6 +1070,16 @@ def run(
     models = eligible
     if not models:
         return 0
+    preflight_failures = setup_check.check_for_run(
+        models=[registry[name] for name in models],
+        harnesses_requested=harnesses,
+        pack_id=pack_info.id,
+        task_ids=[t.id for t in tasks],
+        default_upstream=PROXY_UPSTREAM,
+    )
+    if preflight_failures:
+        print(setup_check.format_checks(preflight_failures), file=sys.stderr)
+        return 1
     run_id = resultslog.new_run_id()
     commit = resultslog.suite_commit()
     proxy_url = f"http://127.0.0.1:{PROXY_PORT}"

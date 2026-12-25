@@ -122,12 +122,16 @@ def _own_files(repo: Path) -> set[Path]:
 def _committed(repo: Path, results_file: Path) -> dict[str, list[dict]]:
     if (repo / ".git").exists():
         return publish_results.committed_rows(repo, "HEAD")
-    # A downloaded copy has no history, so the files it came with are the
-    # published ones, and the ones runs write here are the person's own.
+    # A downloaded copy has no history, so the rows it came with are the
+    # published ones. Those all name the commit of the suite that made them,
+    # which a run in this copy cannot. The files runs write to are left out as
+    # well: inside another Git folder, a run records that folder's commit.
+    own = {results_file, resultslog.aid_path(results_file), *_own_files(repo)}
+    own.discard(repo / "aid-results.csv")  # published, and beside results.csv
     return {
-        path.relative_to(repo).as_posix(): _read(path)
+        path.relative_to(repo).as_posix(): [row for row in _read(path) if row.get("suite_commit")]
         for path in sorted({*repo.glob("*results*.csv"), *repo.glob("*results*/*results*.csv")})
-        if path not in {results_file, *_own_files(repo)}
+        if path not in own
     }
 
 

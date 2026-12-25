@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 
 import cli
@@ -23,7 +24,7 @@ def test_run_results_option_writes_only_named_file(tmp_path, monkeypatch):
     assert resultslog.read(tmp_path / "playground-results.csv")[0]["run_id"] == "stub"
 
 
-def test_runs_without_settings_save_to_a_file_git_ignores(monkeypatch):
+def test_runs_without_settings_save_to_a_file_git_ignores(tmp_path, monkeypatch):
     """Fault: a person's first runs join the published results, or wait to be committed."""
     received = {}
 
@@ -38,8 +39,14 @@ def test_runs_without_settings_save_to_a_file_git_ignores(monkeypatch):
 
     own = received["results_path"]
     assert own == cli.REPO_ROOT / "my-results.csv"
+    # In a repository of its own: a ZIP download has none, and the computer's
+    # own ignore list must not hide a missing line.
+    subprocess.run(["git", "init", "--quiet", tmp_path], check=True)
+    shutil.copy(cli.REPO_ROOT / ".gitignore", tmp_path)
     for path in (own, resultslog.aid_path(own)):
-        assert subprocess.run(["git", "check-ignore", "--quiet", path], cwd=cli.REPO_ROOT).returncode == 0
+        assert subprocess.run(
+            ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--quiet", path.name], cwd=tmp_path,
+        ).returncode == 0
 
 
 def test_report_reads_named_results_file(tmp_path, monkeypatch):

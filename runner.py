@@ -1,10 +1,10 @@
-"""The sequential run loop: matrix expansion, one cell at a time, R12 containment.
+"""The sequential run loop: matrix expansion, one cell at a time, failures contained.
 
 One cell = (model, harness, task, repetition). For each cell: fresh workspace →
 reset proxy counters → adapter subprocess (headless, cwd=workspace, timeout) →
 grade the workspace filesystem → snapshot metrics → append one CSV row. Any
 exception inside a cell becomes a status=error row and the loop advances, so a
-single broken combo can never kill an overnight sweep (R12/AE1). Rows are
+single broken combo can never kill an overnight sweep. Rows are
 appended after every cell — a killed sweep keeps everything completed.
 
 Runs are STRICTLY sequential, never parallel. That's a correctness decision,
@@ -16,8 +16,7 @@ current run — no request tagging).
 Outcome taxonomy note: model-caused timeouts count against pass rate;
 excluding them would inflate a hang-prone model's ranking. A proven upstream
 outage before any accepted model response is an infrastructure error even
-at the agent cap. See the Grading mechanism section in
-docs/brainstorms/2026-07-16-local-model-eval-suite-requirements.md.
+at the agent cap. See the Grading mechanism section in docs/design.md.
 """
 
 from __future__ import annotations
@@ -85,18 +84,16 @@ def _memory_preflight(
 ) -> None:
     """Warn when an eval model won't fit alongside already-resident models.
 
-    This is a 48 GB unified-memory Mac and other projects keep models pinned
-    in GPU (keep_alive Forever) — ~36 GB wired budget (75% of RAM, the macOS
-    default when iogpu.wired_limit_mb is 0). A model that doesn't fit next to
-    the pinned residents gets evicted-into / thrashed, and the resulting
-    tok/s and memory rows measure the thrash, not the model. We WARN and
-    keep going — never auto-unpin: the pins belong to Perian's residency
-    system, and requesting a release (via its model_release.py hook, which
-    stands its enforcers down for a TTL) is the operator's call.
+    macOS lets the GPU use about 75% of a Mac's memory (its default when
+    iogpu.wired_limit_mb is 0), and other programs can keep models loaded
+    there. A model that doesn't fit next to them gets evicted-into /
+    thrashed, and the resulting tok/s and memory rows measure the thrash, not
+    the model. We WARN and keep going — never unload anything: another
+    program may be using that model, so stopping it is the person's call.
 
     Disk size from /api/tags stands in for the weights' VRAM footprint
-    (verified within ~1% for the nvfp4 models on this machine). Best-effort:
-    any lookup failure means no warning, never a failed sweep.
+    (measured within ~1% for nvfp4 models). Best-effort: any lookup failure
+    means no warning, never a failed sweep.
     """
     try:
         mem_total = int(
@@ -139,10 +136,8 @@ def _memory_preflight(
                     f"{', '.join(sorted(resident))}) exceeds the ~"
                     f"{budget / 1024**3:.0f} GB GPU budget — expect eviction/"
                     f"thrashing; tok/s and memory rows for this model will be "
-                    f"suspect. Release the pinned crew model first: `python3 "
-                    f"~/.hermes/scripts/model_release.py release --requester "
-                    f"evals` (enforcers stand down for the TTL, re-pin after; "
-                    f"`clear` ends it early).",
+                    f"suspect. If nothing else needs a loaded model, stop it "
+                    f"first with `ollama stop <name>`; `ollama ps` lists them.",
                     file=sys.stderr,
                 )
     except Exception:
@@ -661,7 +656,7 @@ def _metric_fields(snap: dict) -> dict:
     across the run's agentic calls; wall_time_s is the summed per-call
     generation time.
 
-    The prefill/decode split leans on the plan's sanctioned approximation:
+    The prefill/decode split is an approximation:
     TTFB of a streamed response ≈ time-to-first-token ≈ prefill time. So
     prefill rate = prompt_tokens / sum(TTFBs) and decode rate =
     completion_tokens / (wall - sum(TTFBs)).
@@ -708,7 +703,7 @@ def _compute_cost(entry, prompt_tokens, completion_tokens):
 
     Subscription-flat backends (local, ollama-cloud) deliberately log a
     blank: a notional dollar figure in an append-only log invites future
-    misreading (origin doc, "Cloud backends & cost"). No metered provider
+    misreading (docs/design.md, "Cloud backends and cost"). No metered provider
     is configured by default; this exists so the escape hatch is real.
     """
     if entry.backend != "metered":
@@ -937,15 +932,16 @@ def run(
     tasks_dir = Path(tasks_dir) if tasks_dir else TASKS_DIR
     if aid is not None and results_path is not None:
         print(
-            "error: --results cannot be used with --aid; aided runs always write to aid-results.csv",
+            "error: --results cannot be used with --aid; aided runs always write to their own file",
             file=sys.stderr,
         )
         return 1
-    results_path = (
-        Path(results_path)
-        if results_path
-        else resultslog.AID_PATH if aid else user_settings.resolve_results_path(RESULTS_PATH)
-    )
+    if results_path is not None:
+        results_path = Path(results_path)
+    else:
+        results_path = user_settings.resolve_results_path(RESULTS_PATH)
+        if aid:
+            results_path = resultslog.aid_path(results_path)
 
     # Preflight validation, BEFORE the proxy starts and before any row is
     # written: a config typo must never become status=error rows in the
@@ -1499,7 +1495,7 @@ def run(
                 if notes_parts:
                     row["notes"] = "; ".join(notes_parts)
             except Exception as exc:
-                # R12 containment: any unexpected exception is this cell's
+                # Containment: any unexpected exception is this cell's
                 # problem, never the sweep's. The workspace (if one exists)
                 # is kept for the post-mortem, same as a graded failure.
                 row["status"] = "error"

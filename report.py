@@ -1,9 +1,9 @@
-"""The report command: answers F2 ("which (model, harness) pair wins?").
+"""The report command: which (model, harness) pair wins?
 
 Reads the whole results log and prints a plain fixed-width comparison table.
 Measurement identity prevents changed execution conditions from being pooled;
 comparison identity permits advice across harnesses with common settings.
-Aggregation is plain dict loops over the in-memory row list (R13: readable
+Aggregation is plain dict loops over the in-memory row list (readable
 end-to-end, no pandas) -- at this suite's scale that is plenty fast.
 """
 
@@ -299,7 +299,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
 
 
 def _sort_key(cell: dict) -> tuple:
-    # F2 uses seconds per pass to charge failed attempts as well as successes.
+    # Ranking uses seconds per pass to charge failed attempts as well as successes.
     # Cells with no valid measurements sort last.
     pass_rank = cell["pass_fraction"] if cell["pass_fraction"] is not None else -1
     speed = (
@@ -311,7 +311,7 @@ def _sort_key(cell: dict) -> tuple:
 
 
 def _close_call_notice(cells: list[dict]) -> str | None:
-    """F2 close-call rule: when the top two *local* cells (in ranked order)
+    """Close-call rule: when the top two *local* cells (in ranked order)
     are within one task's worth of pass rate (<=20 points) of each other,
     recommend re-running both contenders at N=5 before deciding.
 
@@ -334,7 +334,7 @@ def _close_call_notice(cells: list[dict]) -> str | None:
         f"close call: {top['model_tag']}/{top['harness']} and "
         f"{runner_up['model_tag']}/{runner_up['harness']} are within "
         f"{gap:.0f} points of each other on this data -- re-run both "
-        "at N=5 before deciding (R14)."
+        "at N=5 before deciding."
     )
 
 
@@ -412,8 +412,8 @@ def _aggregate(rows: list[dict]) -> dict:
     formats because they come from this single place.
 
     Bench rows (harness == "direct") are aggregated the same way but kept
-    out of `cells`: a direct API call isn't a daily-driver candidate, so it
-    must not compete in the F2 ranking or trigger the close-call rule. They
+    out of `cells`: a direct API call isn't a (model, harness) pair, so it
+    must not compete in the ranking or trigger the close-call rule. They
     come back separately as `benches` so the data stays visible.
     """
     all_cells = [_build_cell(key, cell_rows) for key, cell_rows in group_by_setup(rows).items()]
@@ -463,8 +463,8 @@ def _render_report(agg: dict, out: IO[str]) -> None:
     if agg["benches"]:
         print("", file=out)
         print(
-            "direct benches (not ranked -- harness=direct rows never "
-            "compete for daily driver):",
+            "direct benches (not ranked -- harness=direct rows are model "
+            "calls without an agent):",
             file=out,
         )
         for line in _render_table(agg["benches"]):
@@ -538,10 +538,16 @@ def run(
             )
         else:
             print("no runs yet", file=out)
+            if not Path(path).exists():
+                print(
+                    f"{Path(path).name} is made by your first run. "
+                    "For the published results: python3 cli.py report --results results.csv",
+                    file=out,
+                )
         return 0
 
     agg = _aggregate(rows)
-    # The captain's scores live in their own file; they are only joined here.
+    # A person's scores live in their own file; they are only joined here.
     rated = ratings_file.summarize(rows, ratings_file.read(ratings_path)) if ratings_path else None
     if fmt == "json":
         if rated and rated["groups"]:
@@ -551,7 +557,7 @@ def run(
         _render_report(agg, out)
         if rated and rated["groups"]:
             print("", file=out)
-            print("captain ratings (pass rate next to his average overall score):", file=out)
+            print("ratings by a person (pass rate next to the average overall score):", file=out)
             for group in rated["groups"]:
                 pack = group["task_pack"]
                 if group["task_pack_version"]:

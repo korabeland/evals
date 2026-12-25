@@ -1,0 +1,63 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*results*.csv'
+      - 'viewer.py'
+      - 'viewer.html'
+      - 'cli.py'
+      - 'report.py'
+      - 'resultslog.py'
+      - 'publish_results.py'
+      - 'night_results.py'
+      - 'settings.py'
+      - 'setup_check.py'
+      - 'config.py'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build scorecard page
+        run: python cli.py view --no-open --out site/index.html
+      - name: Check no home folder paths leaked
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("site/index.html").read_text(encoding="utf-8")
+          leaks = sorted(set(re.findall(r"/(?:Users|home)/[^\s\"'\\<>{}\[\],)]+", html)))
+          assert not leaks, f"found home folder paths in scorecard: {leaks[:5]}"
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

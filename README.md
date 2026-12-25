@@ -4,6 +4,8 @@ This repository holds an active evaluation suite for comparing local and cloud m
 
 The suite also tests models directly, without an agent setup. Results stay available so that decisions can be checked against individual runs.
 
+Live scorecard: [korabeland.github.io/evals](https://korabeland.github.io/evals/), refreshed automatically when published results change.
+
 ## Quickstart on a clean Mac
 
 Follow these six steps to go from nothing to a first scored run on macOS. You need [Homebrew](https://brew.sh) and a copy of this repository, with Terminal open in its folder. Running agent tasks requires macOS because the write boundary uses macOS `sandbox-exec`.
@@ -105,6 +107,14 @@ Choose a task group, model, and agent setup to start a run. Some cloud models al
 - `--results PATH` shows only that file as your results.
 - `--out PATH` writes the page somewhere else.
 - `--no-open` writes the page without opening a browser.
+
+### Publishing your own scorecard
+
+If you fork or copy this repository, GitHub Pages can publish your committed results using the included [Pages workflow](.github/workflows/pages.yml).
+
+1. In your repository on GitHub, open **Settings**, then **Pages**, and set **Source** to **GitHub Actions**.
+2. Commit your results CSV file (any CSV whose filename includes `results`) to `main`, or run the **Pages** workflow manually from the **Actions** tab.
+3. Wait for the workflow to finish. It runs `python cli.py view --no-open --out site/index.html`, checks that no raw home folder path appears in the page, and publishes it at `https://<your-username>.github.io/<your-repo>/`.
 
 ## Running the tests
 

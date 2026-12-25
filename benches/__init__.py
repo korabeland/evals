@@ -1,4 +1,4 @@
-"""Direct-call benchmarks (unit U9) — harness = "direct", no workspace.
+"""Direct-call benchmarks — harness = "direct", no workspace.
 
 speed_bench.py and tool_bench.py each expose a `run(entry, results_path, ...)`
 function called by the `bench` CLI subcommand. Unlike coding-pack tasks, a

@@ -4,7 +4,7 @@ Fixture workspaces are built fresh in tmp_path and driven through
 grading.grade() against the real task directory (tasks/coding_python/...),
 so the whole engine+grader path gets exercised - not just the grade.py
 script in isolation. Graders are the suite's ground truth, so these get the
-strictest coverage (per the plan's execution note).
+strictest coverage.
 """
 
 import importlib.util

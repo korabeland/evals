@@ -22,6 +22,7 @@ import publish_results
 import report
 import resultslog
 import setup_check
+from answer_packs import PACKS
 
 TEMPLATE = Path(__file__).resolve().with_name("viewer.html")
 RUN_COMMAND = (
@@ -100,8 +101,8 @@ def load(repo: Path, results_file: Path, *, all_mine: bool, only: bool = False) 
     paths = {results_file}
     if not only:
         # Aided runs and answer packs write to files of their own.
-        paths |= {repo / name for name in committed}
-        paths |= {repo / resultslog.AID_PATH.name, *repo.glob("results-*.csv")}
+        paths |= {repo / name for name in committed} | _own_files(repo)
+        paths |= {resultslog.aid_path(results_file), *repo.glob("results-*.csv")}
     mine = {}
     for path in sorted(paths):
         for row in _read(path):
@@ -111,15 +112,26 @@ def load(repo: Path, results_file: Path, *, all_mine: bool, only: bool = False) 
     return [_typed(row) for row in mine.values()], [_typed(row) for row in published.values()]
 
 
+def _own_files(repo: Path) -> set[Path]:
+    """Where runs save when nothing names another file. No download ships these."""
+    default = repo / resultslog.DEFAULT_PATH.name
+    answer_packs = {repo / f"results-{name}.csv" for _, _, name in PACKS.values()}
+    return {default, resultslog.aid_path(default)} | answer_packs
+
+
 def _committed(repo: Path, results_file: Path) -> dict[str, list[dict]]:
     if (repo / ".git").exists():
         return publish_results.committed_rows(repo, "HEAD")
-    # A downloaded copy has no history, so the files it came with are the
-    # published ones.
+    # A downloaded copy has no history, so the rows it came with are the
+    # published ones. Those all name the commit of the suite that made them,
+    # which a run in this copy cannot. The files runs write to are left out as
+    # well: inside another Git folder, a run records that folder's commit.
+    own = {results_file, resultslog.aid_path(results_file), *_own_files(repo)}
+    own.discard(repo / "aid-results.csv")  # published, and beside results.csv
     return {
-        path.relative_to(repo).as_posix(): _read(path)
+        path.relative_to(repo).as_posix(): [row for row in _read(path) if row.get("suite_commit")]
         for path in sorted({*repo.glob("*results*.csv"), *repo.glob("*results*/*results*.csv")})
-        if path != results_file
+        if path not in own
     }
 
 

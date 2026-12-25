@@ -1,7 +1,7 @@
-"""Unit U7 tests: pi/qwen-code/goose argv+env assembly.
+"""Tests for the harness adapters: pi/qwen-code/goose argv+env assembly.
 
 Pure argv/env assembly — no binaries invoked. Version-hook capture is left
-to live smoke runs, per the plan.
+to live smoke runs.
 """
 
 from __future__ import annotations

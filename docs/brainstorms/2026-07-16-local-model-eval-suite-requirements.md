@@ -119,7 +119,7 @@ Infrastructure exits remain errors with their reason retained. Proven upstream o
 
 ## Isolation & metrics
 
-Resolved 2026-07-17 (grilling session), updated 2026-11-09 for harness write confinement. The metric-extraction details were verified against the live Ollama API on this machine.
+Resolved 2026-07-17 (grilling session), updated 2026-12-24 for harness write confinement. The metric-extraction details were verified against the live Ollama API on this machine.
 
 **What isolation must guarantee (scoped deliberately):**
 
@@ -129,7 +129,7 @@ Resolved 2026-07-17 (grilling session), updated 2026-11-09 for harness write con
 
 **Sandboxing mechanism:**
 
-- **A fresh run folder per eval** (`tempfile.mkdtemp()`), used as the harness's working directory, with a `tmp` subfolder selected by `TMPDIR`, `TEMP`, and `TMP`. The harness process runs under macOS `sandbox-exec`: reads and network keep their current behavior, while writes are denied by default and allowed only inside the run workspace and required harness state or configuration folders (for example `~/.qwen`). The grader and eval runner stay outside the sandbox. Literal `/tmp` writes remain blocked. Every harness may also write to `/dev/null`, which keeps nothing; all other devices stay refused. Refused writes are kept in the harness stderr log and summarized in the result row's notes, including for passing runs. Notes retain only the error kind and denied path, including matches inside a single large JSON line.
+- **A fresh run folder per eval** (`tempfile.mkdtemp()`), used as the harness's working directory, with a `tmp` subfolder selected by `TMPDIR`, `TEMP`, and `TMP`. The harness process runs under macOS `sandbox-exec`: reads and network keep their current behavior, while writes are denied by default and allowed only inside the run workspace and required harness state or configuration folders (for example `~/.qwen`). The grader and eval runner stay outside the sandbox. Literal `/tmp` writes remain blocked. Every harness may also write to `/dev/null`, which keeps nothing; all other devices stay refused. Two harnesses are adjusted so their shell tools can start inside this boundary: Claude Code ignores `TMPDIR`, so `CLAUDE_CODE_TMPDIR` also points at the run's `tmp`; Qwen-Code's interactive shell needs a pseudo-terminal, which the sandbox refuses, so `harnesses/qwen_code_settings.json` turns it off. Refused writes are kept in the harness stderr log and summarized in the result row's notes, including for passing runs. Notes retain only the error kind and denied path, including matches inside a single large JSON line.
 - **Keep-on-fail lifecycle:** delete the workspace on `pass`; on `fail`/`error`, leave it and record its path in `notes`. Refused-write summaries stay in the append-only result row even when a passing workspace is deleted.
 - **Seeding:** a task declares its input files (e.g. `input.csv` for a filter task); the runner copies them into the fresh workspace before the harness starts. This lives in the harness-neutral task definition, never in an adapter.
 

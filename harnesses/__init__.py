@@ -23,6 +23,10 @@ invocation. Each adapter module exposes:
         provider entry). The runner calls it duck-typed via getattr, so
         adapters without the hook need no stub.
 
+    optional `TEMP_DIR_ENV_VARS` — variables, besides TMPDIR/TEMP/TMP, that
+        a harness reads for its temp folder. The runner points them at the
+        run's own temp folder, the only one the sandbox lets it write.
+
 The runner owns everything else: subprocess execution, cwd=workspace, output
 capture, timeout, and kill. Adapters never spawn anything themselves.
 """

@@ -1290,7 +1290,8 @@ def run(
                         )
                     run_temp = ws / "tmp"
                     run_temp.mkdir()
-                    for key in ("TMPDIR", "TEMP", "TMP"):
+                    temp_vars = getattr(adapter, "TEMP_DIR_ENV_VARS", ())
+                    for key in ("TMPDIR", "TEMP", "TMP", *temp_vars):
                         env[key] = str(run_temp)
                     if harness_name == "mini-swe-agent":
                         env["EVAL_MINI_REQUEST_TIMEOUT_S"] = str(request_timeout)

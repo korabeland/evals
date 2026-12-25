@@ -51,6 +51,11 @@ BINARY = str(Path("~/.local/bin/claude").expanduser())
 # dir — never the user's home, never rebuilt per run (see module docstring).
 CLAUDE_CONFIG_DIR = Path(tempfile.gettempdir()) / "eval-suite-claude-code-config"
 
+# Claude Code ignores TMPDIR and makes its own folder under /private/tmp,
+# which the eval sandbox refuses, so its shell tool could not start. The runner
+# points these variables at the run's temp folder, as it does TMPDIR.
+TEMP_DIR_ENV_VARS = ("CLAUDE_CODE_TMPDIR",)
+
 # Env vars whose presence would redirect Claude Code at a hosted backend
 # instead of the local proxy (see module docstring's scrubbing rationale).
 _SCRUBBED_ENV_VARS = (

@@ -196,7 +196,7 @@ def check_pytest(*, required: bool = False) -> CheckResult:
         "test tool",
         False,
         "pytest not installed (needed for write_tests)",
-        fix="uv sync --extra test",
+        fix="uv sync --inexact --extra test",
         required=required,
     )
 
@@ -222,7 +222,7 @@ def check_browser(*, required: bool = False) -> CheckResult:
             "browser",
             False,
             f"playwright check failed ({exc})",
-            fix="uv sync --extra browser && uv run playwright install chromium",
+            fix="uv sync --inexact --extra browser && uv run playwright install chromium",
             required=required,
         )
     if proc.returncode == 0:
@@ -240,7 +240,7 @@ def check_browser(*, required: bool = False) -> CheckResult:
         "browser",
         False,
         "playwright not installed (needed for browser-graded packs)",
-        fix="uv sync --extra browser && uv run playwright install chromium",
+        fix="uv sync --inexact --extra browser && uv run playwright install chromium",
         required=required,
     )
 

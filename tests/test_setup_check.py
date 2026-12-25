@@ -157,7 +157,7 @@ def test_check_prints_six_lines_with_fixes_when_missing(tmp_path, monkeypatch, c
             "browser",
             False,
             "playwright not installed",
-            fix="uv sync --extra browser && uv run playwright install chromium",
+            fix="uv sync --inexact --extra browser && uv run playwright install chromium",
             required=required,
         ),
     )
@@ -174,7 +174,8 @@ def test_check_prints_six_lines_with_fixes_when_missing(tmp_path, monkeypatch, c
             assert "fix: " in line
     assert "brew install --cask ollama" in "\n".join(lines)
     assert "npm install -g @earendil-works/pi-coding-agent" in "\n".join(lines)
-    assert "uv sync --extra test" in "\n".join(lines)
+    # Without --inexact, one fix command uninstalls what the other installed.
+    assert "uv sync --inexact --extra test" in "\n".join(lines)
     assert "uv run playwright install chromium" in "\n".join(lines)
 
 
@@ -198,7 +199,7 @@ def test_check_exits_0_when_required_items_ok_and_checks_pack_requirements(
             "browser",
             False,
             "playwright not installed",
-            fix="uv sync --extra browser && uv run playwright install chromium",
+            fix="uv sync --inexact --extra browser && uv run playwright install chromium",
             required=required,
         ),
     )
@@ -206,7 +207,7 @@ def test_check_exits_0_when_required_items_ok_and_checks_pack_requirements(
     # Without --pack, missing optional test tool / browser still print fixes but exit 0.
     assert cli.main(["check"]) == 0
     out = capsys.readouterr().out
-    assert "missing" in out and "fix: uv sync --extra test" in out
+    assert "missing" in out and "fix: uv sync --inexact --extra test" in out
 
     # With --pack coding-python, pytest is required -> exit 1.
     assert cli.main(["check", "--pack", "coding-python"]) == 1

@@ -6,11 +6,11 @@ The suite also tests models directly, without an agent setup. Results stay avail
 
 ## Quickstart on a clean Mac
 
-Follow these five steps to go from nothing to a first scored run on macOS. Running agent tasks requires macOS because the write boundary uses macOS `sandbox-exec`.
+Follow these five steps to go from nothing to a first scored run on macOS. You need [Homebrew](https://brew.sh) and a copy of this repository, with Terminal open in its folder. Running agent tasks requires macOS because the write boundary uses macOS `sandbox-exec`.
 
-1. **Install uv and Ollama.**
+1. **Install uv and Ollama.** Node.js comes with them because step 2 needs it.
    ```sh
-   brew install uv
+   brew install uv node
    brew install --cask ollama
    open -a Ollama
    ```

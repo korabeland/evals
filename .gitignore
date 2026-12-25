@@ -5,6 +5,7 @@ __pycache__/
 
 .runtime/
 .venv/
+uv.lock
 .venv-mini/
 artifacts/
 

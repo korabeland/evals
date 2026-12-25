@@ -47,14 +47,23 @@ def _append_only(before: str, current: str) -> tuple[bool, list[dict]]:
     return True, current_rows[len(old_rows):]
 
 
+def committed_rows(repo: Path, ref: str) -> dict[str, list[dict]]:
+    """The untyped rows of every results file committed at ref, by file name."""
+    return {
+        name: _rows(_git(repo, "show", f"{ref}:{name}"))
+        for name in _git(repo, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
+        if name.endswith(".csv") and "results" in Path(name).name
+    }
+
+
 def _published(repo: Path, refs: tuple[str, ...]) -> set:
     """Identities of every results row already committed at any of the refs."""
-    keys = set()
-    for ref in refs:
-        for name in _git(repo, "ls-tree", "-r", "-z", "--name-only", ref).split("\0"):
-            if name.endswith(".csv") and "results" in Path(name).name:
-                keys.update(map(night_results.identity, _rows(_git(repo, "show", f"{ref}:{name}"))))
-    return keys
+    return {
+        night_results.identity(row)
+        for ref in refs
+        for rows in committed_rows(repo, ref).values()
+        for row in rows
+    }
 
 
 def publish(repo: Path, results_file: str | Path = "results.csv", night: Path | None = None) -> int:

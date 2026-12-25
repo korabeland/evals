@@ -211,6 +211,21 @@ def append(path: str | Path, row: dict) -> None:
         f.write(line)
 
 
+def typed(raw_row: dict) -> dict:
+    """One row of CSV text with its numbers parsed and its blanks as None."""
+    typed_row: dict = {}
+    for key, value in raw_row.items():
+        if value is None or value == "":
+            typed_row[key] = None
+        elif key in _INT_COLUMNS:
+            typed_row[key] = int(value)
+        elif key in _FLOAT_COLUMNS:
+            typed_row[key] = float(value)
+        else:
+            typed_row[key] = value
+    return typed_row
+
+
 def read(path: str | Path) -> list[dict]:
     """Read the whole log back with typed values for the report.
 
@@ -225,17 +240,7 @@ def read(path: str | Path) -> list[dict]:
     rows: list[dict] = []
     with path.open("r", encoding="utf-8", newline="") as f:
         for raw_row in csv.DictReader(f):
-            typed_row: dict = {}
-            for key, value in raw_row.items():
-                if value is None or value == "":
-                    typed_row[key] = None
-                elif key in _INT_COLUMNS:
-                    typed_row[key] = int(value)
-                elif key in _FLOAT_COLUMNS:
-                    typed_row[key] = float(value)
-                else:
-                    typed_row[key] = value
-            rows.append(typed_row)
+            rows.append(typed(raw_row))
     return rows
 
 

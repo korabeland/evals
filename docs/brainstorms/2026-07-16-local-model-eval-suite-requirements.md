@@ -60,7 +60,7 @@ For repetition coverage and error replacement, see the [ladder guide](../ladder-
 **Results and reporting**
 
 - R9. Every run appends a persistent record with execution identity, outcome, tokens used, and timing. See "Results log format" for the schema owner and compatibility rules. Version fields matter because harness updates and task edits shift pass rates independently of models.
-- R10. A report command reads the log and applies F2's comparison rule without hand-querying. The report supports optional filtering by task-pack and date range.
+- R10. A report command reads the log and applies F2's comparison rule without hand-querying. The report supports optional filtering by task-pack and date range. A view command draws the same scores, under the same grouping rule, as a page that opens in the browser.
 - R11. Local and cloud comparisons use F2's shared axes, with available memory and historical cost measurements alongside. See "Cloud backends & cost" for cost interpretation.
 - R12. A task failure or infrastructure error records its distinct status and reason, and the sweep continues. See "Outcome taxonomy" below. One bad combination never aborts the rest of the matrix.
 
@@ -232,7 +232,7 @@ Ollama Cloud use is credit-metered, so a blank cost must not be interpreted as f
 - ~~Claude Code~~ **ADDED 2026-08-08 as the fourth harness** — the v1 deferral rested on two research claims, and measurement settled them differently. (a) *"No native local-endpoint path"* — **wrong**: Ollama serves an Anthropic-compatible `/v1/messages`, so Claude Code needs no translation layer, only env redirection. This is what made the addition cheap, and it validated R4's bet that a fourth harness is glue rather than rework. (b) *"~29k-token request overhead"* — **right in spirit, and it is the real cost**: measured 23,167 input tokens on a trivial isolated prompt, and a 241,500-token mean per graded task. That shows up as ~162s/task versus Pi's ~43s (≈4×) at comparable decode. It did **not** cost accuracy: 14/15 (93%), third of four local harnesses. Two adapter safeguards turned out to be correctness-critical rather than hygiene — scrubbing `ANTHROPIC_API_KEY` (a stray credential would silently benchmark a hosted frontier model into the append-only log) and isolating `CLAUDE_CONFIG_DIR` (otherwise the user's global CLAUDE.md + MCP servers add ~15k tokens of prompt shaping the other three never receive, breaking comparability).
 - Hermes Agent as a harness — still deliberately dropped for v1 (no small-model accommodation its peers lack). Addable later via R4.
 - Codex CLI — swapped out for Qwen-Code by explicit choice; also addable later.
-- No web UI or dashboard — CLI report output only.
+- No web server, accounts, or hosted dashboard. **Updated 2026-12-25:** `cli.py view` writes the results as one local page that needs no server or network, beside the CLI report.
 - No automated model discovery/downloading — pulling models is manual and stays that way.
 - Not a contribution back to the reference repo — this is a personal fork-in-spirit, free to diverge.
 

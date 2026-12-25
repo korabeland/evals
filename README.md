@@ -63,3 +63,9 @@ Four workers need about 1 GB of memory across all the test processes together. T
 CI runs the same tests on six machines, each taking one share of them. To refresh the timings that split the tests after adding or changing tests, run `python3 -m pytest tests/ -n 4 --dist worksteal --store-durations --durations-path .test_durations` and commit the updated `.test_durations` file.
 
 For controlled Pi runs with one aid enabled, see the [aid guide](docs/aids.md). The suite keeps task instructions, model connections, automatic checks, and result history in this repository. The matching public-facing lab page is a separate site deliverable.
+
+## License
+
+This repository is licensed under the [MIT License](LICENSE): anyone may use, copy, change, and share it, including for commercial work, if they keep the copyright and permission notice.
+
+The bundled IFBench and Natural Plan calendar scheduling packs keep their own licenses and attribution notices; see [tasks/ifbench/LICENSES.md](tasks/ifbench/LICENSES.md), [answer_packs/vendor/ifbench/LICENSE](answer_packs/vendor/ifbench/LICENSE), and [tasks/natural_plan_calendar_scheduling/LICENSES.md](tasks/natural_plan_calendar_scheduling/LICENSES.md).

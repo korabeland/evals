@@ -34,9 +34,63 @@ capture, timeout, and kill. Adapters never spawn anything themselves.
 from __future__ import annotations
 
 import importlib
+import os
+import shutil
 import subprocess
+from pathlib import Path
 
 from config import HARNESSES
+
+
+def _is_executable_file(path: str | Path) -> bool:
+    candidate = Path(path)
+    return candidate.is_file() and os.access(candidate, os.X_OK)
+
+
+def find_binary(
+    name: str, default_binary: str, path_name: str | None = None
+) -> str | None:
+    """Locate a harness executable: settings override, present folder, then PATH."""
+    import settings
+
+    override = settings.load_settings().programs.get(name)
+    if override:
+        return override if _is_executable_file(override) else None
+    if _is_executable_file(default_binary):
+        return default_binary
+    if path_name:
+        found = shutil.which(path_name)
+        if found:
+            return found
+    return None
+
+
+def resolve_binary(
+    name: str, default_binary: str, path_name: str | None = None
+) -> str:
+    """Like find_binary, but returns the settings override or default_binary when missing."""
+    import settings
+
+    override = settings.load_settings().programs.get(name)
+    if override:
+        return override
+    if _is_executable_file(default_binary):
+        return default_binary
+    if path_name:
+        found = shutil.which(path_name)
+        if found:
+            return found
+    return default_binary
+
+
+def resolve_for_harness(name: str) -> str | None:
+    """Return the executable path for a registered harness, or None if missing."""
+    adapter = get_adapter(name)
+    default_binary = getattr(adapter, "BINARY", None)
+    if not default_binary:
+        return None
+    path_name = getattr(adapter, "PATH_NAME", None)
+    return find_binary(name, default_binary, path_name)
 
 
 def get_adapter(name: str):

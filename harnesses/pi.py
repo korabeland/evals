@@ -12,9 +12,10 @@ import json
 import os
 from pathlib import Path
 
-from harnesses import run_version_command
+from harnesses import resolve_binary, run_version_command
 
 BINARY = str(Path("~/.local/bin/pi").expanduser())
+PATH_NAME = "pi"
 
 # The provider name the eval suite owns inside models.json. Everything under
 # this key is ours to overwrite; everything else in the file is untouchable.
@@ -63,7 +64,7 @@ def command(
     --skill path while --no-skills stays, so nothing else is discovered.
     """
     argv = [
-        BINARY,
+        resolve_binary("pi", BINARY, PATH_NAME),
         "--provider", PROVIDER_NAME,
         "--model", model_entry.tag,
         "--no-context-files", "--no-skills", "--no-extensions", "--no-session",
@@ -102,7 +103,7 @@ def stray_context_files(ws: Path) -> list[Path]:
 
 @functools.cache
 def version() -> str:
-    return run_version_command([BINARY, "--version"])
+    return run_version_command([resolve_binary("pi", BINARY, PATH_NAME), "--version"])
 
 
 def ensure_provider_entry(

@@ -19,9 +19,11 @@ import ratings
 import recheck
 import resultslog
 import runner
+import settings
+import setup_check
 from answer_packs import PACKS as ANSWER_PACKS
 from benches import classify_bench, speed_bench, tool_bench
-from config import HARNESSES, ConfigError, load_models
+from config import HARNESSES, ConfigError, load_effective_models
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODELS_TOML = REPO_ROOT / "models.toml"
@@ -54,19 +56,21 @@ def positive_seconds(value: str) -> int:
 
 
 def _results_path(args: argparse.Namespace) -> Path:
+    if args.results is None:
+        return settings.resolve_results_path(resultslog.DEFAULT_PATH)
     path = Path(args.results)
     return path if path.is_absolute() else REPO_ROOT / path
 
 
 def _run_results_path(args: argparse.Namespace) -> Path:
-    """`run` writes to the default results file unless overridden."""
+    """`run` writes to settings results_file or the default results file unless overridden."""
     if args.results is not None:
         return _results_path(args)
-    return resultslog.DEFAULT_PATH
+    return settings.resolve_results_path(resultslog.DEFAULT_PATH)
 
 
 def _add_results_argument(parser: argparse.ArgumentParser, help_text: str) -> None:
-    parser.add_argument("--results", default=resultslog.DEFAULT_PATH,
+    parser.add_argument("--results", default=None,
                         metavar="PATH", help=help_text)
 
 
@@ -244,6 +248,29 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="Print what would change; write nothing.")
     _add_results_argument(recheck_parser, "Results CSV to correct (default: results.csv).")
 
+    check_parser = subparsers.add_parser(
+        "check",
+        help="Check Python, Ollama, model, agent, test tool, and browser readiness.",
+    )
+    check_parser.add_argument(
+        "--model",
+        default=None,
+        metavar="NAME",
+        help=f"Model registry name to check (default: {setup_check.DEFAULT_MODEL}).",
+    )
+    check_parser.add_argument(
+        "--harness",
+        default=setup_check.DEFAULT_HARNESS,
+        metavar="NAME",
+        help=f"Agent harness to check (default: {setup_check.DEFAULT_HARNESS}).",
+    )
+    check_parser.add_argument(
+        "--pack",
+        default=None,
+        metavar="ID",
+        help="Task-pack id (marks test tool or browser required when that pack uses it).",
+    )
+
     return parser
 
 
@@ -276,7 +303,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def cmd_bench(args: argparse.Namespace) -> int:
     try:
-        models = load_models(DEFAULT_MODELS_TOML)
+        models = load_effective_models(DEFAULT_MODELS_TOML, settings.load_settings().models)
     except ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -334,10 +361,29 @@ def cmd_convert_ratings(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    try:
+        results = setup_check.run_checks(
+            models_toml=DEFAULT_MODELS_TOML,
+            model_name=args.model,
+            harness_name=args.harness,
+            pack_id=args.pack,
+            upstream=runner.PROXY_UPSTREAM,
+            tasks_dir=runner.TASKS_DIR,
+        )
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(setup_check.format_checks(results))
+    return 0 if all(r.ok for r in results if r.required) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "check":
+        return cmd_check(args)
     if args.command == "publish-results":
         return publish_results.publish(REPO_ROOT, args.results)
     if args.command == "recheck":

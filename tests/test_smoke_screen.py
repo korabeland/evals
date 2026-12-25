@@ -15,7 +15,7 @@ def test_smoke_screen_runs_and_checks_complete_t0(tmp_path, monkeypatch, args, f
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["smoke_screen.py", *args])
     monkeypatch.setattr(smoke_screen.ollamaapi, "fetch_json", lambda *args: {
-        "models": [{"name": "qwen3.6-35b-a3b:latest"}]
+        "models": [{"name": "ornith-1.5:9b"}]
     })
     expected_harnesses = ["opencode"] if args else ["pi", "opencode", "mini-swe-agent"]
     expected_reps = 3 if args else 1
@@ -23,7 +23,7 @@ def test_smoke_screen_runs_and_checks_complete_t0(tmp_path, monkeypatch, args, f
     resultslog.append(result_path, {"status": "error", "task": "historical"})
 
     def run(models, harnesses, pack, **kwargs):
-        assert models == ["qwen3.6-35b-a3b"]
+        assert models == ["ornith-1.5-9b"]
         assert harnesses == expected_harnesses
         assert pack == "coding-python"
         assert kwargs["task"] is None
@@ -47,7 +47,7 @@ def test_smoke_screen_rejects_incomplete_new_results(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["smoke_screen.py", "--harness", "pi"])
     monkeypatch.setattr(smoke_screen.ollamaapi, "fetch_json", lambda *args: {
-        "models": [{"name": "qwen3.6-35b-a3b:latest"}]
+        "models": [{"name": "ornith-1.5:9b"}]
     })
     path = tmp_path / "artifacts" / "smoke-results.csv"
     for task in TASKS:

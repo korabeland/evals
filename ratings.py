@@ -1,4 +1,4 @@
-"""The ratings file: the captain's scores, kept apart from every results file.
+"""The ratings file: a person's scores, kept apart from every results file.
 
 One row = one human rating of one result row. A rating is found by the same
 five values that identify a result row (run_id, model_tag, harness, task,
@@ -7,8 +7,8 @@ repetition_index), so models and harnesses in one run cannot share a score.
 the exact pages even after the workspace is gone.
 
 Plain CSV, append-only like the results log. This module reads the file,
-converts the older captain-ratings.json into it, and joins ratings to result
-rows for the report.
+converts saved JSON scores into it, and joins ratings to result rows for the
+report.
 """
 
 from __future__ import annotations
@@ -86,16 +86,16 @@ def _write_new(path: Path, rows: list[dict]) -> None:
             os.unlink(tmp)
 
 
-def convert_captain_json(
+def convert_json(
     ratings_json: str | Path,
     page_map: str | Path,
     pages_dir: str | Path,
     out: str | Path,
     *,
-    rater: str = "captain",
+    rater: str = "reviewer",
     rated_on: str | None = None,
 ) -> int:
-    """Turn captain-ratings.json into a ratings CSV; returns rows written.
+    """Turn a JSON file of scores by page id into a ratings CSV; returns rows written.
 
     page_map maps each page id to its run_id, model_tag, harness, task and repetition_index.
     Refuses to overwrite an existing file: the ratings file is append-only.

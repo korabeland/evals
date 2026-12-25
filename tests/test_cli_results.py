@@ -1,3 +1,6 @@
+import shutil
+import subprocess
+
 import cli
 import resultslog
 
@@ -21,9 +24,8 @@ def test_run_results_option_writes_only_named_file(tmp_path, monkeypatch):
     assert resultslog.read(tmp_path / "playground-results.csv")[0]["run_id"] == "stub"
 
 
-def test_run_default_results_path_is_unchanged(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(resultslog, "DEFAULT_PATH", tmp_path / "results.csv")
+def test_runs_without_settings_save_to_a_file_git_ignores(tmp_path, monkeypatch):
+    """Fault: a person's first runs join the published results, or wait to be committed."""
     received = {}
 
     def stub_run(**kwargs):
@@ -35,7 +37,16 @@ def test_run_default_results_path_is_unchanged(tmp_path, monkeypatch):
         "run", "--model", "stub-model", "--harness", "stub-harness", "--pack", "stub-pack",
     ]) == 0
 
-    assert received["results_path"] == tmp_path / "results.csv"
+    own = received["results_path"]
+    assert own == cli.REPO_ROOT / "my-results.csv"
+    # In a repository of its own: a ZIP download has none, and the computer's
+    # own ignore list must not hide a missing line.
+    subprocess.run(["git", "init", "--quiet", tmp_path], check=True)
+    shutil.copy(cli.REPO_ROOT / ".gitignore", tmp_path)
+    for path in (own, resultslog.aid_path(own)):
+        assert subprocess.run(
+            ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--quiet", path.name], cwd=tmp_path,
+        ).returncode == 0
 
 
 def test_report_reads_named_results_file(tmp_path, monkeypatch):
@@ -54,7 +65,6 @@ def test_report_reads_named_results_file(tmp_path, monkeypatch):
 
 def test_run_aid_routes_to_aid_results(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(resultslog, "AID_PATH", tmp_path / "aid-results.csv")
     received = []
     monkeypatch.setattr(cli.runner, "run", lambda **kw: received.append(kw) or 0)
     base = ["run", "--model", "m", "--harness", "pi", "--pack", "p"]
@@ -64,5 +74,5 @@ def test_run_aid_routes_to_aid_results(tmp_path, monkeypatch, capsys):
     assert received[0]["aid"] == "self-check"
     assert received[0]["results_path"] is None
     assert cli.main(base + ["--aid", "self-check", "--results", "mine.csv"]) == 1
-    assert "always write to aid-results.csv" in capsys.readouterr().err
+    assert "always write to their own file" in capsys.readouterr().err
     assert len(received) == 1

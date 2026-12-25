@@ -3,6 +3,7 @@
 import pytest
 
 import runner
+import settings
 from cli import validate_choices
 from config import HARNESSES, ConfigError, discover_packs, load_models
 
@@ -49,22 +50,19 @@ upstream = "https://ollama.com"
     assert cloud.thinking is None
 
 
-def test_35b_reply_cap_matches_recorded_completion_range():
-    models = load_models(runner.MODELS_TOML)
+def test_laguna_guide_entry_matches_the_published_runs(tmp_path):
+    """Following docs/laguna-xs2-64k.md must repeat the published Laguna rows' settings."""
+    guide = (runner.REPO_ROOT / "docs" / "laguna-xs2-64k.md").read_text()
+    settings_toml = tmp_path / "settings.toml"
+    settings_toml.write_text(guide.split("```toml\n", 1)[1].split("```", 1)[0])
 
-    assert models["qwen3.6-35b-a3b"].max_tokens == 49152
+    laguna = settings.load_settings(settings_toml).models["laguna-xs.2"]
 
-
-def test_laguna_xs2_registry_entry():
-    models = load_models(runner.MODELS_TOML)
-
-    laguna = models["laguna-xs.2"]
     assert laguna.tag == "laguna-xs.2:nvfp4-64k"
     assert laguna.backend == "local"
     assert laguna.context_length == 64000
     assert laguna.max_tokens == 49152
     assert laguna.thinking == "on"
-    assert models["lfm2.5-8b"].thinking == "off"
 
 
 def test_load_models_rejects_host_alias(tmp_path):

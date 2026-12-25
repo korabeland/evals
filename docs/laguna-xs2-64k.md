@@ -1,11 +1,8 @@
-# Laguna XS.2 64k eval copy
+# Laguna XS.2 with a 64,000-token context
 
-The registry uses `laguna-xs.2:nvfp4-64k`. Create that local tag from the
-official `laguna-xs.2:nvfp4` build so its model-level context matches the
-64,000-token eval setting. This command is documented for the machine owner;
-the review did not run it.
+The published Laguna XS.2 rows name the tag `laguna-xs.2:nvfp4-64k`. That tag is a local copy of the official `laguna-xs.2:nvfp4` build with its context size set to 64,000 tokens, so you cannot download it. To repeat those runs, make the same copy.
 
-From the repository root, create a Modelfile and then create the Ollama tag:
+MLX models ignore the context size sent with each request, so the size must be set in the copy itself. Write a Modelfile and create the copy:
 
 ```sh
 cat > Modelfile.laguna-xs2-64k <<'EOF'
@@ -15,5 +12,15 @@ EOF
 ollama create laguna-xs.2:nvfp4-64k -f Modelfile.laguna-xs2-64k
 ```
 
-After creation, `/api/show` should report `num_ctx 64000` in the model
-parameters. The eval runner requires that value when the model is not resident.
+Then add the model to your settings file, `~/.config/evals/settings.toml`:
+
+```toml
+[models."laguna-xs.2"]
+tag = "laguna-xs.2:nvfp4-64k"
+backend = "local"
+context_length = 64000
+max_tokens = 49152
+thinking = "on"
+```
+
+`ollama show laguna-xs.2:nvfp4-64k` should list `num_ctx 64000` under its parameters. The runner checks that value before it uses a model that is not loaded yet.

@@ -97,7 +97,7 @@ def get_adapter(name: str):
     """Resolve a harness name to its adapter module via config.HARNESSES.
 
     Import happens on demand, so naming a harness in the registry before its
-    adapter module exists (U7) is fine as long as nobody selects it.
+    adapter module exists is fine as long as nobody selects it.
     """
     try:
         module_path = HARNESSES[name]

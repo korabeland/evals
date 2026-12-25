@@ -1,7 +1,7 @@
 """The scorecard page, read in a browser with no network, as `cli.py view` opens it.
 
 The rows in fixtures/scorecard are copies of saved results. The intents come from
-the owner's approved plan for a results viewer other people can use.
+the plan for a results viewer other people can use.
 """
 import csv
 from pathlib import Path
@@ -15,6 +15,7 @@ import pytest
 import cli
 import config
 import resultslog
+import settings
 
 ROWS = Path(__file__).parent / "fixtures" / "scorecard"
 
@@ -90,6 +91,39 @@ def test_own_results_open_first_and_are_never_added_to_published_ones(repo, view
 
     expect(page.get_by_role("button", name="Your results")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#score tbody button")).to_have_count(1)
+    expect(score(page, "ornith-1.5:9b", "Pi")).to_contain_text("5 of 6")
+    page.get_by_role("button", name="Published results").click()
+    expect(score(page, "ornith-1.5:9b", "Pi")).to_contain_text("4 of 6")
+
+
+@pytest.mark.parametrize("own_files", [
+    ("my-results.csv", "aid-my-results.csv", "results-ifbench.csv"),
+    ("team-results.csv", "aid-team-results.csv", "results-ifbench.csv"),
+], ids=["no-settings", "file-named-in-settings"])
+def test_a_download_without_history_keeps_its_published_results_apart(repo, view, monkeypatch, own_files):
+    """Fault: in a copy from a ZIP download, the results it came with read as the person's own,
+    or the person's own runs, aided runs or answer pack runs read as published."""
+    shutil.rmtree(repo / ".git")
+    monkeypatch.setattr(resultslog, "DEFAULT_PATH", repo / "my-results.csv")
+    shutil.copy(ROWS / "published.csv", repo / "results.csv")
+    if own_files[0] != "my-results.csv":
+        settings.DEFAULT_PATH.write_text(f'results_file = "{repo / own_files[0]}"\n')
+
+    page = view()
+
+    expect(score(page, "ornith-1.5:9b", "Pi")).to_contain_text("4 of 6")
+    page.get_by_role("button", name="Your results").click()
+    expect(page.get_by_role("heading", name="You have no results yet")).to_be_visible()
+
+    # A run in such a copy records no commit, unless the copy lies inside another
+    # Git folder: then it records that folder's, like the rows left as saved here.
+    *rows, last = saved("own.csv")
+    for number, row in enumerate(rows):
+        resultslog.append(repo / own_files[number % 3], row)
+    resultslog.append(repo / "one-off-results.csv", {**last, "suite_commit": ""})
+
+    page = view()
+
     expect(score(page, "ornith-1.5:9b", "Pi")).to_contain_text("5 of 6")
     page.get_by_role("button", name="Published results").click()
     expect(score(page, "ornith-1.5:9b", "Pi")).to_contain_text("4 of 6")

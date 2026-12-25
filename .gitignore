@@ -15,7 +15,11 @@ artifacts/
 !.env.example
 .claude/settings.local.json
 
+# Your own results; results.csv holds the published ones
+my-results.csv
+aid-my-results.csv
+
 # Private task files and local-only records
 tasks/private/
-captain-ratings.json
+*-ratings.json
 page-map.json

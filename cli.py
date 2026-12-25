@@ -28,6 +28,7 @@ from config import HARNESSES, ConfigError, load_effective_models
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODELS_TOML = REPO_ROOT / "models.toml"
+OWN_RESULTS = "results_file in your settings, or my-results.csv"
 
 
 def validate_choices(requested: list[str], valid: list[str], kind: str) -> str | None:
@@ -90,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         required=True,
         metavar="NAME",
-        help="Model registry name from models.toml (repeatable).",
+        help="Model name from models.toml or your settings file (repeatable).",
     )
     run_parser.add_argument(
         "--harness",
@@ -118,7 +119,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repetitions per (model, harness, task) cell (default: 1).",
     )
     run_parser.add_argument("--results", default=None, metavar="PATH",
-                            help="Results CSV (default: results.csv, or aid-results.csv with --aid).")
+                            help=f"Results CSV (default: {OWN_RESULTS}). "
+                                 "Aided runs save beside it, in a file whose name starts with aid-.")
     run_parser.add_argument("--aid", metavar="NAME",
                             help="Pi only: give the agent one fixed aid from aids/ "
                                  "(page-check is limited to playground-build-v4). "
@@ -152,12 +154,12 @@ def build_parser() -> argparse.ArgumentParser:
     speed_parser = bench_subparsers.add_parser(
         "speed", help="Prefill/decode tok/s and peak memory across prompt sizes."
     )
-    _add_results_argument(speed_parser, "Results CSV (default: results.csv).")
+    _add_results_argument(speed_parser, f"Results CSV (default: {OWN_RESULTS}).")
     speed_parser.add_argument(
         "--model",
         required=True,
         metavar="NAME",
-        help="Model registry name from models.toml.",
+        help="Model name from models.toml or your settings file.",
     )
     speed_parser.add_argument(
         "--sizes",
@@ -169,20 +171,20 @@ def build_parser() -> argparse.ArgumentParser:
     tool_parser = bench_subparsers.add_parser(
         "tool", help="Tool-call correctness bench (no execution)."
     )
-    _add_results_argument(tool_parser, "Results CSV (default: results.csv).")
+    _add_results_argument(tool_parser, f"Results CSV (default: {OWN_RESULTS}).")
     tool_parser.add_argument(
         "--model",
         required=True,
         metavar="NAME",
-        help="Model registry name from models.toml.",
+        help="Model name from models.toml or your settings file.",
     )
 
     classify_parser = bench_subparsers.add_parser(
         "classify", help="Router replay or judge agreement benchmark."
     )
-    _add_results_argument(classify_parser, "Results CSV (default: results.csv).")
+    _add_results_argument(classify_parser, f"Results CSV (default: {OWN_RESULTS}).")
     classify_parser.add_argument("--model", required=True, metavar="NAME",
-                                 help="Model registry name from models.toml.")
+                                 help="Model name from models.toml or your settings file.")
     classify_parser.add_argument("--mode", required=True, choices=["router", "judge"],
                                  help="Evaluate model routing or pass/fail judging.")
 
@@ -212,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="table",
         help="Output format: fixed-width table (default) or machine-readable JSON.",
     )
-    _add_results_argument(report_parser, "Results CSV to read (default: results.csv).")
+    _add_results_argument(report_parser, f"Results CSV to read (default: {OWN_RESULTS}).")
     report_parser.add_argument(
         "--ratings", default="ratings.csv", metavar="PATH",
         help="Ratings CSV to show beside pass rates (default: ratings.csv; missing files show zero ratings).",
@@ -230,7 +232,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ratings_parser = subparsers.add_parser(
         "convert-ratings",
-        help="Write a ratings CSV from captain-ratings.json (never overwrites a file).",
+        help="Write a ratings CSV from saved JSON scores (never overwrites a file).",
     )
     ratings_parser.add_argument("--ratings-json", required=True, metavar="PATH")
     ratings_parser.add_argument("--page-map", required=True, metavar="PATH",
@@ -238,7 +240,8 @@ def build_parser() -> argparse.ArgumentParser:
     ratings_parser.add_argument("--pages-dir", required=True, metavar="DIR",
                                 help="Folder holding one subfolder of page files per page id.")
     ratings_parser.add_argument("--out", default="ratings.csv", metavar="PATH")
-    ratings_parser.add_argument("--rater", default="captain")
+    ratings_parser.add_argument("--rater", default="reviewer", metavar="NAME",
+                                help="Name to record as the rater (default: reviewer).")
     ratings_parser.add_argument("--date", default=None, metavar="YYYY-MM-DD",
                                 help="Rating date to record (default: today).")
 
@@ -257,7 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="failure_reason to re-check (default: grader_timeout).")
     recheck_parser.add_argument("--dry-run", action="store_true",
                                 help="Print what would change; write nothing.")
-    _add_results_argument(recheck_parser, "Results CSV to correct (default: results.csv).")
+    _add_results_argument(recheck_parser, f"Results CSV to correct (default: {OWN_RESULTS}).")
 
     check_parser = subparsers.add_parser(
         "check",
@@ -289,7 +292,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.aid and args.results is not None:
         print(
             "error: --results cannot be used with --aid; "
-            "aided runs always write to aid-results.csv",
+            "aided runs always write to their own file",
             file=sys.stderr,
         )
         return 1
@@ -379,7 +382,7 @@ def cmd_convert_ratings(args: argparse.Namespace) -> int:
     if not out.is_absolute():
         out = REPO_ROOT / out
     try:
-        count = ratings.convert_captain_json(
+        count = ratings.convert_json(
             args.ratings_json, args.page_map, args.pages_dir, out, rater=args.rater, rated_on=args.date
         )
     except (FileExistsError, ValueError, OSError) as error:

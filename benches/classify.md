@@ -2,7 +2,7 @@
 
 Run `python3 cli.py bench classify --model NAME --mode router` or use
 `--mode judge`. Both modes call Ollama directly and append one row per item to
-`results.csv` under `task=classify-router` or `task=classify-judge`.
+your results file under `task=classify-router` or `task=classify-judge`.
 
 `/api/show` metadata determines whether a local model has the `decision`
 capability. Decision models use `POST /v1/systemone` with typed questions;
@@ -33,7 +33,7 @@ truncation are recorded as row failure reasons.
 
 ## Judge cases
 
-The judge first uses retained workspaces referenced in results.csv. It takes
+The judge first uses retained workspaces referenced in your results file. It takes
 the answer key from each saved `grader_stdout.txt` verdict and excludes runs
 without a pass/fail grader verdict, including timeouts, crashes, and
 `no_tool_calls` overrides. It reports the count excluded. Judge input contains

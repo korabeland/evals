@@ -1,4 +1,4 @@
-"""Speed/memory bench (R7): prefill vs. decode tok/s and peak VRAM across a
+"""Speed/memory bench: prefill vs. decode tok/s and peak VRAM across a
 prompt-size sweep, called directly against Ollama's native API.
 
 This is the ONE place in the suite that logs Ollama's intrinsic nanosecond
@@ -9,13 +9,13 @@ exists on Ollama's native path and using it there would measure Goose and
 Qwen-Code (routed via /v1) differently, silently breaking the cross-harness
 comparison. A direct bench call has no harness and no cross-harness
 comparison to protect, so the intrinsic fields are exactly what a "how fast
-is this model/serving-stack combo" bench wants (plan's U9 rationale).
+is this model/serving-stack combo" bench wants.
 
 Each prompt size gets its own row (condition=f"prompt_size={n}") in the
 results log with harness="direct". A transport failure (e.g. Ollama
 unreachable) logs an error row for that size and the sweep moves on to the
-next size — the same "one bad cell never aborts the sweep" spirit as R12,
-just at bench granularity instead of matrix-cell granularity.
+next size — the runner's "one bad cell never aborts the sweep" rule, at
+bench granularity instead of matrix-cell granularity.
 """
 
 from __future__ import annotations
@@ -112,8 +112,8 @@ def run(
 
     One row per size, appended as it completes. A transport exception for
     one size becomes an error row for that size only; the loop still tries
-    every remaining size (bench-level echo of R12's "one bad cell never
-    aborts the sweep").
+    every remaining size (the runner's "one bad cell never aborts the
+    sweep" rule, at bench level).
     """
     try:
         route = execution_route(entry)

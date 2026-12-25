@@ -1,4 +1,4 @@
-"""Tests for runner.py (unit U5) — no live model, no real harness binary.
+"""Tests for runner.py — no live model, no real harness binary.
 
 Fake harness adapters return [sys.executable, script] where the script does
 whatever the scenario needs (write the artifact, write nothing, sleep past
@@ -747,7 +747,7 @@ def test_reps_three_rows_three_workspaces(rig):
 
 
 # ---------------------------------------------------------------------------
-# Scenario (c): AE1 — one adapter raises, the sweep continues
+# Scenario (c): one adapter raises, the sweep continues
 # ---------------------------------------------------------------------------
 
 
@@ -1200,7 +1200,7 @@ def test_memory_preflight_warns_when_model_wont_fit(monkeypatch, capsys):
     monkeypatch.setattr(ollamaapi, "fetch_json", fake_fetch)
     runner._memory_preflight("http://x", ["big-model"])
     err = capsys.readouterr().err
-    assert "warning:" in err and "big-model" in err and "model_release.py" in err
+    assert "warning:" in err and "big-model" in err and "ollama stop" in err
 
 
 def test_memory_preflight_quiet_when_model_fits(monkeypatch, capsys):
@@ -1401,7 +1401,7 @@ open('output.txt','w').write('READY')
 
 
 # ---------------------------------------------------------------------------
-# Metered cost computation (U10) — the escape hatch, unit-tested only
+# Metered cost computation — the escape hatch, unit-tested only
 # ---------------------------------------------------------------------------
 
 
@@ -2159,7 +2159,7 @@ def test_no_aid_run_is_unchanged(rig, monkeypatch):
 
 def test_context_aid_is_staged_tagged_and_removed_before_grading(rig, monkeypatch):
     aid_path = rig.tmp_path / "aid-results.csv"
-    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     calls = []
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, calls)
@@ -2183,7 +2183,7 @@ def test_context_aid_is_staged_tagged_and_removed_before_grading(rig, monkeypatc
 
 def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
     aid_path = rig.tmp_path / "aid-results.csv"
-    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     calls = []
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, calls)
@@ -2202,7 +2202,7 @@ def test_skill_aid_stages_only_the_skill(rig, monkeypatch):
 
 def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(rig, monkeypatch):
     aid_path = rig.tmp_path / "aid-results.csv"
-    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
     pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
     pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
@@ -2266,7 +2266,7 @@ def test_page_check_aid_stages_companion_command_and_removes_it_before_grading(r
 
 
 def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
-    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: pytest.fail("runtime should not be checked"))
     rig.adapters["pi"] = aid_adapter(Path("unused"), [])
 
@@ -2277,7 +2277,7 @@ def test_page_check_aid_is_refused_outside_v4_pack(rig, monkeypatch, capsys):
 
 def test_page_check_partial_staging_is_cleaned_on_error(rig, monkeypatch):
     aid_path = rig.tmp_path / "aid-results.csv"
-    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
     pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
     pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
@@ -2300,7 +2300,7 @@ def test_page_check_partial_staging_is_cleaned_on_error(rig, monkeypatch):
 @pytest.mark.parametrize("failure", ["poller_start", "aid_cleanup"])
 def test_memory_poller_cleanup_is_independent_of_aid_cleanup(rig, monkeypatch, failure):
     aid_path = rig.tmp_path / "aid-results.csv"
-    monkeypatch.setattr(resultslog, "AID_PATH", aid_path)
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     monkeypatch.setattr(aid_mod, "verify_page_check_runtime", lambda: None)
     pack_toml = rig.tasks_dir / "toy_pack" / "pack.toml"
     pack_toml.write_text('id = "playground-build-v4"\nversion = "1"\n')
@@ -2397,19 +2397,19 @@ def test_context_aid_stages_resolved_bytes(rig, tmp_path):
 
 
 def test_explicit_results_path_is_refused_for_aid(rig, monkeypatch, capsys):
-    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 
     assert run_aided(rig, "self-check", results_path=rig.results_path) == 1
 
-    assert "always write to aid-results.csv" in capsys.readouterr().err
+    assert "always write to their own file" in capsys.readouterr().err
     assert not rig.results_path.exists()
     assert not (rig.tmp_path / "aid-results.csv").exists()
 
 
 def test_unknown_aid_is_refused_before_any_row(rig, monkeypatch, capsys):
-    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [])
 
@@ -2422,7 +2422,7 @@ def test_unknown_aid_is_refused_before_any_row(rig, monkeypatch, capsys):
 
 
 def test_aid_refused_for_non_pi_harness(rig, monkeypatch, capsys):
-    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["fake-pass"] = fake_adapter(script)
 
@@ -2439,7 +2439,7 @@ def test_aid_refused_for_non_pi_harness(rig, monkeypatch, capsys):
 
 
 def test_context_aid_refused_when_other_context_file_in_reach(rig, monkeypatch):
-    monkeypatch.setattr(resultslog, "AID_PATH", rig.tmp_path / "aid-results.csv")
+    monkeypatch.setattr(runner, "RESULTS_PATH", rig.results_path)
     script = write_script(rig.tmp_path, "see.py", SEE_AID_SCRIPT)
     rig.adapters["pi"] = aid_adapter(script, [], stray=[Path("/elsewhere/AGENTS.md")])
 

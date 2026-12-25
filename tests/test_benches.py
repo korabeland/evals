@@ -1,4 +1,4 @@
-"""Tests for the direct-call benchmarks (unit U9) — no network.
+"""Tests for the direct-call benchmarks — no network.
 
 The shared HTTP helpers (ollamaapi.post_json / ollamaapi.fetch_json) get
 monkeypatched with fixed responses so rows are deterministic.

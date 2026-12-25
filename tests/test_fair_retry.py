@@ -47,23 +47,12 @@ def test_thinking_on_maps_to_true_for_mixed_boolean_and_level_models(monkeypatch
     assert settings['thinking'] is True
 
 
-def test_inkling_registry_entry_matches_35b_setup():
-    entry = config.load_models(runner.MODELS_TOML)['inkling-2-mini-64k']
-    assert (entry.tag, entry.backend, entry.context_length, entry.max_tokens, entry.thinking) == (
-        'inkling-2-mini:64k', 'local', 64000, 49152, 'on')
-
-
 def test_registry_equal_context_explicit_thinking_and_ornith_card():
     models = config.load_models(runner.MODELS_TOML)
-    for name in ('ornith-1.5-9b', 'qwen3.5-9b', 'qwen3.5-9b-mtp', 'lfm2.5-8b', 'qwen3.6-35b-a3b'):
+    for name in ('gemma4-e4b', 'ornith-1.5-9b', 'lfm2.5-8b'):
         assert models[name].context_length == 64000
         assert models[name].thinking == ('off' if name == 'lfm2.5-8b' else 'on')
-    assert models['qwen3.5-9b-mtp'].tag == 'qwen3.5:9b-mtp-nvfp4-64k'
     assert models['lfm2.5-8b'].temperature is None
-    for name in ('qwen3.5-9b', 'qwen3.5-9b-mtp', 'qwen3.6-35b-a3b'):
-        assert models[name].temperature == 0.6
-        assert models[name].sampling == {'top_p': 0.95, 'top_k': 20, 'presence_penalty': 0.0}
-    assert models['qwen3.5-9b'].tag == 'qwen3.5:9b-nvfp4-64k'
     assert models['ornith-1.5-9b'].temperature == 0.6
     assert models['ornith-1.5-9b'].sampling['presence_penalty'] == 0.0
 
@@ -288,13 +277,7 @@ def test_report_counts_historical_missing_failure_reasons():
                        'thinking': None, 'capabilities': ['tools', 'thinking']}, True),
     ('lfm2.5-8b', {'details': {'format': 'gguf'}, 'parameters': 'temperature 0.2\ntop_k 80\n',
                    'thinking': {'values': [False]}}, False),
-    ('qwen3.5-9b-mtp', {'details': {'format': 'safetensors'},
-                        'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
-                        'thinking': {'values': [False, True]}}, True),
-    ('qwen3.6-35b-a3b', {'details': {'format': 'safetensors'},
-                        'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
-                        'thinking': {'values': [False, True]}}, True),
-    ('qwen3.5-9b', {'details': {'format': 'safetensors'},
+    ('toy-registry-params', {'details': {'format': 'safetensors'},
                         'parameters': 'num_ctx 64000\ntemperature 1\ntop_p 0.95\ntop_k 20\npresence_penalty 1.5\n',
                         'thinking': {'values': [False, True]}}, True),
     ('toy-ollama-params', {'details': {'format': 'safetensors'},
@@ -317,8 +300,10 @@ def test_registry_settings_reach_backend_and_result_rows(rig, monkeypatch, name,
         handler.end_headers()
         handler.wfile.write(body)
 
-    if name == 'toy-ollama-params':
-        rig.models_toml.write_text('["toy-ollama-params"]\ntag="toy:latest"\nbackend="local"\ncontext_length=64000\nthinking="on"\n')
+    if name.startswith('toy-'):
+        own = ('temperature=0.6\nsampling={top_p=0.95, top_k=20, presence_penalty=0.0}\n'
+               if name == 'toy-registry-params' else '')
+        rig.models_toml.write_text(f'["{name}"]\ntag="toy:latest"\nbackend="local"\ncontext_length=64000\nthinking="on"\n{own}')
     else:
         rig.models_toml.write_text(runner.MODELS_TOML.read_text())
     script = write_script(rig.tmp_path, 'settings_client.py', '''
@@ -358,7 +343,7 @@ open('output.txt', 'w').write('READY')
     assert row['thinking'] == ('on' if thinking else 'off')
     settings = json.loads(row['sampling_params'])
     assert settings['effective']['thinking'] is thinking
-    if name.startswith('qwen'):
+    if name == 'toy-registry-params':
         expected = {'temperature': 0.6, 'top_p': 0.95, 'top_k': 20, 'presence_penalty': 0.0}
         assert {key: sent[0]['options'][key] for key in expected} == expected
         assert settings['effective']['sampling'] == expected

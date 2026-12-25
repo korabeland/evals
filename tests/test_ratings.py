@@ -1,4 +1,4 @@
-"""The ratings file: conversion from captain-ratings.json, the join, and the report line."""
+"""The ratings file: conversion from saved JSON scores, the join, and the report line."""
 
 import csv
 import io
@@ -44,7 +44,7 @@ def _convert(tmp_path, scores, pages=None):
     (tmp_path / "scores.json").write_text(json.dumps(scores))
     (tmp_path / "map.json").write_text(json.dumps(page_map))
     out = tmp_path / "ratings.csv"
-    count = ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", pages_dir, out, rated_on="2026-11-22")
+    count = ratings.convert_json(tmp_path / "scores.json", tmp_path / "map.json", pages_dir, out, rated_on="2026-11-22")
     return count, out
 
 
@@ -56,7 +56,7 @@ def test_convert_writes_one_row_per_page_with_a_fingerprint_and_blank_overall(tm
     assert count == 2
     rows = list(csv.DictReader(out.open()))
     assert list(rows[0]) == ratings.COLUMNS
-    assert (rows[0]["run_id"], rows[0]["model_tag"], rows[0]["harness"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "m1", "pi", "0", "4", "captain")
+    assert (rows[0]["run_id"], rows[0]["model_tag"], rows[0]["harness"], rows[0]["repetition_index"], rows[0]["overall"], rows[0]["rater"]) == ("r1", "m1", "pi", "0", "4", "reviewer")
     assert rows[1]["overall"] == "" and rows[1]["motion"] == "0"
     assert len(rows[0]["fingerprint"]) == 16 and rows[0]["fingerprint"] != rows[1]["fingerprint"]
     assert [r["overall"] for r in ratings.read(out)] == [4, None]
@@ -84,7 +84,7 @@ def test_fingerprint_distinguishes_missing_files_and_conversion_accepts_them(tmp
     (tmp_path / "map.json").write_text(json.dumps([
         {"page": "rated", "run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": 0},
     ]))
-    assert ratings.convert_captain_json(
+    assert ratings.convert_json(
         tmp_path / "scores.json", tmp_path / "map.json", pages, tmp_path / "out.csv"
     ) == 1
     with (tmp_path / "out.csv").open(newline="") as handle:
@@ -95,10 +95,10 @@ def test_fingerprint_distinguishes_missing_files_and_conversion_accepts_them(tmp
 def test_convert_never_overwrites_and_rejects_pages_missing_from_the_map(tmp_path):
     _, out = _convert(tmp_path, {"p-a1": {"motion": 1, "overall": 1}})
     with pytest.raises(FileExistsError):
-        ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", tmp_path / "pages", out)
+        ratings.convert_json(tmp_path / "scores.json", tmp_path / "map.json", tmp_path / "pages", out)
     (tmp_path / "scores.json").write_text(json.dumps({"ghost": {"motion": 1, "overall": 1}}))
     with pytest.raises(ValueError):
-        ratings.convert_captain_json(tmp_path / "scores.json", tmp_path / "map.json", tmp_path / "pages", tmp_path / "new.csv")
+        ratings.convert_json(tmp_path / "scores.json", tmp_path / "map.json", tmp_path / "pages", tmp_path / "new.csv")
 
 
 def _rating(run, task, rep, overall):
@@ -197,6 +197,7 @@ def test_report_shows_zero_ratings_when_file_is_missing_or_has_no_matching_rows(
         writer = csv.DictWriter(handle, fieldnames=ratings.COLUMNS)
         writer.writeheader()
         for rep in range(6):
+            # Older files hold the rater name "captain" and must still load.
             writer.writerow({"run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
                              "date": "2026-11-22", "motion": 2, "overall": 4, "note": ""})
     plain, rated = io.StringIO(), io.StringIO()
@@ -229,7 +230,7 @@ def test_report_labels_rating_groups_with_their_pack(tmp_path):
         for result in result_rows:
             writer.writerow({
                 "run_id": result["run_id"], "model_tag": "m1", "harness": "pi", "task": result["task"],
-                "repetition_index": 0, "fingerprint": "f", "rater": "captain", "date": "2026-11-22",
+                "repetition_index": 0, "fingerprint": "f", "rater": "reviewer", "date": "2026-11-22",
                 "motion": 3, "overall": 4, "note": "",
             })
     output = io.StringIO()

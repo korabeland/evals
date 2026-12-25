@@ -5,8 +5,8 @@ mutation/edit API, only `append` and `read`. Hand-fixing a demonstrably-wrong
 row is still possible (open the file in an editor), but nothing in this
 module offers to do it for you.
 
-This module owns column order and typed reads. The requirements document
-owns storage policy; docs/ladder-build.md owns coding-run parameter semantics.
+This module owns column order and typed reads. docs/design.md owns storage
+policy; docs/ladder-build.md owns coding-run parameter semantics.
 """
 
 from __future__ import annotations
@@ -21,12 +21,17 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-# The one canonical results.csv location, repo-anchored (not cwd-relative)
-# so run/bench/report all agree on the same file regardless of where the CLI
-# was invoked from.
-DEFAULT_PATH = Path(__file__).resolve().parent / "results.csv"
-# Aided runs (--aid) never share a file with clean baselines.
-AID_PATH = Path(__file__).resolve().parent / "aid-results.csv"
+# Where runs save unless the settings file or --results names another file.
+# Git ignores it, so a person's own runs never mix with the published results
+# in results.csv. Repo-anchored (not cwd-relative) so run/bench/report all
+# agree on the same file regardless of where the CLI was invoked from.
+DEFAULT_PATH = Path(__file__).resolve().parent / "my-results.csv"
+
+
+def aid_path(results_path: Path) -> Path:
+    """The file for aided runs (--aid), which never share one with clean baselines."""
+    return results_path.with_name("aid-" + results_path.name)
+
 
 COLUMNS: list[str] = [
     # Identity / dimensions

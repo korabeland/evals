@@ -12,6 +12,7 @@ from pathlib import Path
 import config
 import ollamaapi
 import resultslog
+import settings
 from benches import DEFAULT_UPSTREAM
 from answer_packs import PACKS
 from answer_packs.grading import ifbench_grade, natural_plan_grade
@@ -58,7 +59,7 @@ def run(model: str, pack: str) -> int:
         print(f"error: {pack} case and answer files do not match", file=sys.stderr)
         return 1
     try:
-        entry = config.load_models(ROOT / "models.toml")[model]
+        entry = config.load_effective_models(ROOT / "models.toml", settings.load_settings().models)[model]
     except (config.ConfigError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

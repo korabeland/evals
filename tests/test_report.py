@@ -1,4 +1,4 @@
-"""Tests for report.py: the F2 comparison table over the results log."""
+"""Tests for report.py: the comparison table over the results log."""
 
 from __future__ import annotations
 
@@ -429,7 +429,7 @@ def test_json_format_parses_and_matches_table_numbers(tmp_path):
 
     assert set(payload) == {"cells", "benches", "error_notice", "close_call"}
 
-    # Same F2 order and the same numbers the table shows.
+    # Same order and the same numbers the table shows.
     cells = payload["cells"]
     assert [(c["model_tag"], c["harness"]) for c in cells] == [
         ("model-a", "pi"),

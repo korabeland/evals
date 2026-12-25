@@ -13,6 +13,7 @@ from answer_packs import PACKS, runner
 from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
 import config
 import report
+import settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -205,6 +206,9 @@ def test_direct_ollama_transport_ignores_configured_http_proxy(monkeypatch):
 
 
 def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_path, capsys):
+    """Also a fault here: a model named only in the person's settings file cannot run."""
+    (tmp_path / "models.toml").write_text('["listed"]\ntag = "listed:latest"\nbackend = "local"\n')
+    monkeypatch.setattr(settings, "DEFAULT_PATH", tmp_path / "settings.toml")
     monkeypatch.setattr(runner.ollamaapi, "fetch_json_direct", lambda *_args, **_kwargs: {
         "models": [{"name": "fixture", "digest": "build-sha"}]
     })
@@ -225,14 +229,10 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
         ))
         output = tmp_path / f"results-{results_name}.csv"
         for max_tokens in (None, 49152):
-            entry = config.ModelEntry(
-                name="local-test", tag="fixture", backend="local", max_tokens=max_tokens,
-                context_length=64000, thinking="low"
-            )
-            monkeypatch.setattr(
-                runner.config,
-                "load_models",
-                lambda _path, model=entry: {"local-test": model},
+            settings.DEFAULT_PATH.write_text(
+                '[models."local-test"]\ntag = "fixture"\nbackend = "local"\n'
+                'context_length = 64000\nthinking = "low"\n'
+                + (f"max_tokens = {max_tokens}\n" if max_tokens else "")
             )
             assert runner.run("local-test", pack) == 0
         with output.open(newline="", encoding="utf-8") as handle:

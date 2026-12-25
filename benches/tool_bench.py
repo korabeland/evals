@@ -1,7 +1,6 @@
-"""Tool-reasoning bench (R7): does the model return a correct, well-formed
-tool call without anything being executed? This is the sub-15B floor gate
-from the origin doc's Success Criteria — a model that can't manage this
-shouldn't be trusted on a real repo.
+"""Tool-reasoning bench: does the model return a correct, well-formed
+tool call without anything being executed? This is the floor for small
+models: one that can't manage this shouldn't be trusted on a real repo.
 
 Design note (review finding, binding): the tool schema is embedded IN THE
 PROMPT TEXT as a JSON block, and the model is asked to reply with a JSON
@@ -39,7 +38,7 @@ TEMPERATURE = 0  # sent in every request and recorded in every row
 
 # Five original items (not ported from the reference repo — see project
 # license note), spanning single- to multi-arg tool calls and including at
-# least one enum-typed argument, per the plan's calibration requirement.
+# least one enum-typed argument.
 TOOL_ITEMS = [
     {
         "id": "weather_lookup",

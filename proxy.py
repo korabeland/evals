@@ -1,4 +1,4 @@
-"""Logging proxy in front of Ollama — the harness-neutral metrics tap (unit U4).
+"""Logging proxy in front of Ollama — the harness-neutral metrics tap.
 
 Every harness is pointed at this proxy via its base-URL/host config; the proxy
 routes each HTTP call to the configured upstream and records token counts
@@ -850,8 +850,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # Rebuild headers for the upstream: end-to-end headers pass through,
         # hop-by-hop are dropped (see _HOP_BY_HOP), then we set our own
         # framing — Host names the upstream, Content-Length matches the body
-        # we actually hold. extra_headers merge last so future cloud auth
-        # (U10) can inject/override anything.
+        # we actually hold. extra_headers merge last so cloud auth can
+        # inject/override anything.
         up_headers = {}
         for name, value in self.headers.items():
             if name.lower() not in _HOP_BY_HOP:
@@ -1145,7 +1145,7 @@ class LoggingProxy:
     forwarding everything to upstream_base_url, stop() to tear down.
 
     extra_headers (optional dict) is merged into every upstream request —
-    the hook for cloud auth headers later (U10).
+    the hook for cloud auth headers.
     """
 
     def __init__(self, upstream_base_url, port, extra_headers=None):

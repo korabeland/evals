@@ -1,5 +1,8 @@
 {
   "$version": 4,
+  "memory": {
+    "enableManagedAutoMemory": false
+  },
   "tools": {
     "shell": {
       "enableInteractiveShell": false

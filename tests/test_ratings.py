@@ -197,7 +197,7 @@ def test_report_shows_zero_ratings_when_file_is_missing_or_has_no_matching_rows(
         writer = csv.DictWriter(handle, fieldnames=ratings.COLUMNS)
         writer.writeheader()
         for rep in range(6):
-            # Files written before the rater could be named hold "captain" and must still load.
+            # Older files hold the rater name "captain" and must still load.
             writer.writerow({"run_id": "r1", "model_tag": "m1", "harness": "pi", "task": "t1", "repetition_index": rep, "fingerprint": "f", "rater": "captain",
                              "date": "2026-11-22", "motion": 2, "overall": 4, "note": ""})
     plain, rated = io.StringIO(), io.StringIO()

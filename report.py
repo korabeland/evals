@@ -97,12 +97,16 @@ def _settings_identity(row):
     return tuple(values)
 
 
-# Per-run markers (re-graded later, finished past the time limit) never split a cell.
-_REGRADED_MARKER = re.compile(r";(?:regraded|finished_late)=[^;]*")
+# Markers that describe one run, not its setup, never split a cell: re-graded later,
+# finished past the time limit, or context limit not confirmed (Ollama reports a loaded
+# model's limit only after its first request, so a session's first run can carry it alone).
+_PER_RUN_MARKER = re.compile(
+    r";(?:(?:regraded|finished_late)=[^;]*|context_enforcement=unconfirmed:model-parameter(?=;|$))"
+)
 
 
 def _condition_identity(row):
-    condition = _REGRADED_MARKER.sub("", row.get("condition") or "")
+    condition = _PER_RUN_MARKER.sub("", row.get("condition") or "")
     return condition or "historical"
 
 
@@ -127,6 +131,44 @@ def _measurement_identity(row):
         _settings_identity(row),
         json.dumps(parameters.get("effective", {}).get("sampling"), sort_keys=True),
     )
+
+
+# What each part of _measurement_identity is, in its order, for naming a difference.
+_MEASUREMENT_PARTS = (
+    "model", "agent", "task set", "task set version", "server", "model file",
+    "agent version", "tier", "run rules", "server address", "time limits",
+    "model settings", "sampling",
+)
+
+
+def group_by_setup(rows: list[dict]) -> dict[tuple, list[dict]]:
+    """Rows that may share one score, for the text report and the scorecard page."""
+    grouped = defaultdict(list)
+    for row in rows:
+        grouped[_measurement_identity(row)].append(row)
+    return dict(grouped)
+
+
+def setup_differences(a: tuple, b: tuple) -> list[str]:
+    """Plain names of what separates two group_by_setup keys."""
+    return [
+        name
+        for name, x, y in zip(_MEASUREMENT_PARTS, a, b, strict=True)
+        if x != y
+    ]
+
+
+def pass_interval(passes: int, runs: int) -> list[float]:
+    """The 95% Wilson interval of a pass rate over at least one scored run."""
+    z = 1.959963984540054
+    fraction = passes / runs
+    centre = (fraction + z * z / (2 * runs)) / (1 + z * z / runs)
+    radius = (
+        z
+        * math.sqrt(fraction * (1 - fraction) / runs + z * z / (4 * runs**2))
+        / (1 + z * z / runs)
+    )
+    return [max(0, centre - radius), min(1, centre + radius)]
 
 
 def _comparison_identity(row):
@@ -184,20 +226,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
     backend_source = valid[0] if valid else rows_in_cell[0]
     is_local = backend_source.get("backend_type") == "local"
 
-    z = 1.959963984540054
-    if valid_runs:
-        centre = (pass_fraction + z * z / (2 * valid_runs)) / (1 + z * z / valid_runs)
-        radius = (
-            z
-            * math.sqrt(
-                pass_fraction * (1 - pass_fraction) / valid_runs
-                + z * z / (4 * valid_runs**2)
-            )
-            / (1 + z * z / valid_runs)
-        )
-        interval = [max(0, centre - radius), min(1, centre + radius)]
-    else:
-        interval = None
+    interval = pass_interval(passes, valid_runs) if valid_runs else None
     walls = [r.get("wall_time_s") for r in valid]
     seconds_per_pass = (
         sum(walls) / passes if passes and all(w is not None for w in walls) else None
@@ -245,7 +274,7 @@ def _build_cell(key: tuple[str, str], rows_in_cell: list[dict]) -> dict:
         "pack": rows_in_cell[0].get("task_pack"),
         "pack_version": rows_in_cell[0].get("task_pack_version"),
         "tier": tier_for(rows_in_cell[0]),
-        "condition": rows_in_cell[0].get("condition") or "historical",
+        "condition": _condition_identity(rows_in_cell[0]),
         "comparison_identity": _comparison_identity(rows_in_cell[0]),
         "mini_failfast": _mini_failfast(rows_in_cell[0]),
         "measurement": measurement,
@@ -387,11 +416,7 @@ def _aggregate(rows: list[dict]) -> dict:
     must not compete in the F2 ranking or trigger the close-call rule. They
     come back separately as `benches` so the data stays visible.
     """
-    grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for row in rows:
-        grouped[_measurement_identity(row)].append(row)
-
-    all_cells = [_build_cell(key, cell_rows) for key, cell_rows in grouped.items()]
+    all_cells = [_build_cell(key, cell_rows) for key, cell_rows in group_by_setup(rows).items()]
     cells = [c for c in all_cells if c["harness"] != "direct"]
     benches = [c for c in all_cells if c["harness"] == "direct"]
     cells.sort(key=_sort_key)

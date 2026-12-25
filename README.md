@@ -6,7 +6,7 @@ The suite also tests models directly, without an agent setup. Results stay avail
 
 ## Quickstart on a clean Mac
 
-Follow these five steps to go from nothing to a first scored run on macOS. You need [Homebrew](https://brew.sh) and a copy of this repository, with Terminal open in its folder. Running agent tasks requires macOS because the write boundary uses macOS `sandbox-exec`.
+Follow these six steps to go from nothing to a first scored run on macOS. You need [Homebrew](https://brew.sh) and a copy of this repository, with Terminal open in its folder. Running agent tasks requires macOS because the write boundary uses macOS `sandbox-exec`.
 
 1. **Install uv and Ollama.** Node.js comes with them because step 2 needs it.
    ```sh
@@ -36,6 +36,12 @@ Follow these five steps to go from nothing to a first scored run on macOS. You n
    ```sh
    uv run cli.py run --model ornith-1.5-9b --harness pi --pack coding-python --task create_file
    ```
+
+6. **Open your scorecard.**
+   ```sh
+   uv run cli.py view
+   ```
+   This opens a page in your browser that shows your results first, with a switch to the published ones. The page is one file, `artifacts/scorecard.html`, and it works without a network.
 
 To add extra models, write results to your own file, or point to custom program paths without editing this repository, create an optional `~/.config/evals/settings.toml` file:
 
@@ -93,6 +99,12 @@ The rows show observed results, not a controlled head-to-head experiment. The da
 ## Using the suite
 
 Choose a task group, model, and agent setup to start a run. Some cloud models also need credentials. The [model registry](models.toml) lists configured models, and the [task guides](docs/ladder-build.md) and [Playground guide](docs/playground-build.md) explain how the suite isolates work and checks results. The report compares saved runs by task group and date.
+
+`python3 cli.py view` draws the same results as a scorecard page, with models down the side and agent setups across the top. Each score shows its pass rate, its number of runs, and the range the true rate is likely to be in. Press a score to see its tasks and single runs. The page shows one version of one task set at a time. When settings changed between runs, the newest settings make the score, and older ones are listed beside it. Errors are shown as errors and never count as failures.
+
+- `--results PATH` shows only that file as your results.
+- `--out PATH` writes the page somewhere else.
+- `--no-open` writes the page without opening a browser.
 
 ## Running the tests
 

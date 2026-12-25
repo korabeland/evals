@@ -71,14 +71,14 @@ def private_content(row: dict) -> str | None:
     return None
 
 
-def _without_home(row: dict) -> dict:
+def without_home(row: dict) -> dict:
     # Sandbox refusals quote paths under the home folder, which names the account.
     return {column: _HOME.sub("~", value) for column, value in row.items() if value}
 
 
 def identity(row: dict) -> frozenset:
     """A row's whole content, so an appended correction counts as a new row."""
-    return frozenset(_without_home(row).items())
+    return frozenset(without_home(row).items())
 
 
 def new_rows(source: Path, published: set) -> tuple[list[dict], list[str]]:
@@ -98,7 +98,7 @@ def new_rows(source: Path, published: set) -> tuple[list[dict], list[str]]:
         if len(record) != len(header):
             held.append(f"{source.name} record {number} is incomplete")
             continue
-        row = _without_home(dict(zip(header, record)))
+        row = without_home(dict(zip(header, record)))
         key = identity(row)
         if key in seen:
             continue

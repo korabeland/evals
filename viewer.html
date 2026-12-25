@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-SCRIPT_HASH'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Evals scorecard</title>
+<style>
+:root{--p:#fff;--p2:#f5f5f7;--i:#111;--i2:#55555a;--r:#dcdce0;--s:#ffc400;--g:#1a7f45;--gd:#bfe3cd}
+@media (prefers-color-scheme:dark){:root{--p:#000;--p2:#141416;--i:#f5f5f7;--i2:#a5a5ab;--r:#2e2e33;--s:#ffd21f;--g:#5fd08a;--gd:#1f4d31}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--p);color:var(--i);font:14px/1.45 "Atkinson Hyperlegible Next",system-ui,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:40px 24px 64px}
+h1{font-size:34px;line-height:1.1;font-weight:800;letter-spacing:-.03em;margin:0 0 20px}
+h2{font-size:18px;font-weight:700;margin:0;overflow-wrap:anywhere}
+h3{font-size:14px;font-weight:700;margin:0}
+p{margin:0}
+.sub{color:var(--i2);font-size:13px;margin:2px 0 12px;max-width:100ch}
+button,select{font:inherit;color:var(--i);background:var(--p);border:1px solid var(--r);border-radius:2px;margin:0}
+button{cursor:pointer;padding:4px 10px;font-size:13px}
+button:hover{background:var(--p2)}
+button[aria-pressed=true]{border-color:var(--i);background:var(--p2);font-weight:700}
+select{padding:4px 6px;font-size:13px;max-width:100%}
+:focus-visible{outline:2px solid var(--i);outline-offset:2px}
+label{color:var(--i2);font-size:13px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;min-width:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.set{display:flex;flex-wrap:wrap;gap:8px}
+.top{justify-content:space-between;border-top:1px solid var(--r);border-bottom:1px solid var(--r);padding:12px 0;margin-bottom:20px}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%}
+th,td{border-bottom:1px solid var(--r);text-align:left;vertical-align:middle;font-weight:400}
+
+#score{table-layout:fixed}
+#score th,#score td{padding:0}
+#score tbody th{padding:0 8px 0 0;font-weight:600;font-size:13px;overflow-wrap:anywhere}
+#score th:first-child{position:sticky;left:0;z-index:1;background:var(--p)}
+#score button{display:block;width:100%;border:0;background:transparent;text-align:left}
+#score button:focus-visible,.sort:focus-visible{outline-offset:-3px}
+#score thead button{padding:8px;font-weight:700}
+#score th:first-child button{padding-left:0}
+#score thead button[aria-pressed=true]{text-decoration:underline;text-decoration-color:var(--s);text-decoration-thickness:3px;text-underline-offset:5px}
+#score td button{padding:7px 8px 9px;font-size:14px;font-weight:400}
+#score td button:hover{background:var(--p2)}
+#score td button[aria-pressed=true]{background:var(--p2);box-shadow:inset 0 0 0 2px var(--s)}
+.n{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums}
+.n b{font-size:16px}
+.n span{font-size:12px;white-space:nowrap;color:var(--i2)}
+.range{display:block;position:relative;height:8px;margin-top:4px}
+.range:before{content:"";position:absolute;left:0;right:0;top:3px;height:2px;background:var(--r)}
+.range i{position:absolute;top:2px;height:4px;background:var(--g);border-radius:2px}
+.range u{position:absolute;top:0;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--i);box-shadow:0 0 0 1px var(--p)}
+.none{display:block;color:var(--i2);font-size:12px}
+td>.none,#score td button:has(.none){padding:8px}
+
+#detail{margin-top:16px;padding-top:14px;border-top:2px solid var(--i)}
+#setups{gap:8px;margin:0 0 12px}
+#setups .sub{margin:0}
+#tasks{display:grid;grid-template-columns:minmax(0,max-content) 1fr max-content;gap:6px 12px;align-items:center;margin:10px 0 16px;font-size:13px;max-width:640px}
+#tasks.long{max-height:330px;border:solid var(--r);border-width:1px 0;padding:8px 0}
+#tasks .name{overflow-wrap:anywhere}
+.marks{display:flex;flex-wrap:wrap;gap:3px}
+.marks i{font-style:normal;width:17px;height:17px;display:grid;place-items:center;font-size:11px;line-height:1;border-radius:2px;border:1px solid var(--g);background:var(--gd)}
+.marks .r1{border-color:var(--i2);background:var(--p)}
+.marks .r2{border-style:dashed;border-color:var(--i2);background:var(--p);color:var(--i2)}
+.count{font-variant-numeric:tabular-nums;color:var(--i2)}
+#filters{margin:12px 0 6px}
+#filters h3{margin-right:auto}
+#filters select{width:150px}
+#list{max-height:420px;border-top:1px solid var(--r)}
+#list table{min-width:560px}
+#list th,#list td{padding:6px 12px 6px 0;font-size:13px;vertical-align:top}
+#list td:first-child,#list td:nth-child(3){white-space:nowrap}
+#list thead th{position:sticky;top:0;background:var(--p);z-index:1}
+.sort{border:0;padding:0;font-weight:700;background:transparent;white-space:nowrap}
+th[aria-sort] .sort{text-decoration:underline;text-decoration-color:var(--s);text-decoration-thickness:3px;text-underline-offset:4px}
+#list .num{text-align:right;font-variant-numeric:tabular-nums}
+#list .num:last-child{padding-right:4px}
+.note{display:block;color:var(--i2)}
+details{color:var(--i2)}
+summary{cursor:pointer;white-space:nowrap}
+details p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:2px 0 4px;max-width:60ch}
+code{display:block;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--p2);border:1px solid var(--r);border-radius:2px;padding:10px 12px;margin:10px 0;overflow-wrap:anywhere;user-select:all}
+@media (max-width:620px){main{padding:24px 16px 48px}h1{font-size:28px}.top label,.top select{width:100%}button{padding:7px 10px}select{padding:7px 6px}#list th,#list td{padding-right:8px}#list table{min-width:0}}
+</style>
+</head>
+<body>
+<main>
+<h1>Evals scorecard</h1>
+<noscript><p>This page needs JavaScript to draw the scores. It uses no network.</p></noscript>
+<div class="bar top">
+  <div class="set" id="sources" role="group" aria-label="Whose results"></div>
+  <label id="set-label">Task set <select id="set"></select></label>
+</div>
+<div id="empty" hidden>
+  <h2 id="empty-title"></h2>
+  <p class="sub">Run one set of tasks with this command, then run <b>uv run cli.py view</b> again.</p>
+  <code id="command"></code>
+</div>
+<div id="results">
+  <h2 id="set-name"></h2>
+  <p class="sub">Share of runs passed. The green bar is the likely range: fewer runs make it wider. Newest run: <span id="newest"></span>.</p>
+  <div class="scroll" id="score-box" tabindex="0" role="region" aria-label="Scores by model and agent">
+    <table id="score"><colgroup></colgroup><thead><tr></tr></thead><tbody></tbody></table>
+  </div>
+  <section id="detail" aria-labelledby="pair">
+    <h2 id="pair"></h2>
+    <p class="sub" id="summary" aria-live="polite"></p>
+    <div class="bar" id="setups"></div>
+    <div id="tasks"></div>
+    <div class="bar" id="filters">
+      <h3>Single runs</h3>
+      <span class="count" id="shown" aria-live="polite"></span>
+      <div class="set" id="results-chips" role="group" aria-label="Which results"></div>
+      <label>Task <select id="task"></select></label>
+      <label>Why <select id="why"></select></label>
+    </div>
+    <div class="scroll" id="list" tabindex="0" role="region" aria-label="Single runs">
+      <table><thead><tr></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+</div>
+</main>
+<script type="application/json" id="data">RESULTS_DATA</script>
+<script>
+'use strict';
+// Everything from a results file is written with textContent, never as markup.
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const PASS = 0, FAIL = 1, ERROR = 2;
+const RESULTS = ['passed', 'failed', 'error'];
+const MARKS = ['✓', '✕', '!'];
+// The fields of one run, in the order viewer.py writes them.
+const DATE = 0, TASK = 1, RESULT = 2, WHY = 3, SECONDS = 4, SPEED = 5, DETAIL = 6, UNCONFIRMED = 7;
+
+const $ = id => document.getElementById(id);
+const percent = share => Math.round(100 * share) + '%';
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const text = index => index < 0 ? '' : DATA.texts[index];
+
+function el(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content !== undefined && content !== null) node.textContent = content;
+  return node;
+}
+
+function button(key, label, pressed, press) {
+  const node = el('button', '', label);
+  node.type = 'button';
+  node.dataset.key = key;
+  if (pressed !== null) node.setAttribute('aria-pressed', pressed);
+  node.onclick = () => { press(); draw(); };
+  return node;
+}
+
+function options(select, choices, chosen) {
+  select.replaceChildren(...choices.map(([value, label]) => {
+    const node = el('option', '', label);
+    node.value = value;
+    return node;
+  }));
+  select.value = chosen;
+}
+
+const view = { source: 0, set: null, sort: 'best', model: 0, agent: 0, group: 0 };
+let list;
+const set = () => DATA.sources[view.source].sets[view.set];
+const cell = (model, agent) => set().cells.find(c => c[0] === model && c[1] === agent)?.[2];
+const rate = group => group && group.scored ? group.passes / group.scored : -1;
+
+// Best score first; the average of the row's scores only breaks ties.
+function rank(model) {
+  if (view.sort !== 'best') return rate(cell(model, view.sort)?.[0]);
+  const rates = set().agents.map((_, a) => rate(cell(model, a)?.[0])).filter(r => r >= 0);
+  if (!rates.length) return -1;
+  return Math.max(...rates) + rates.reduce((a, b) => a + b, 0) / rates.length / 1000;
+}
+const rankedModels = () => set().models.map((_, m) => m).sort((a, b) => rank(b) - rank(a));
+
+function chooseSource(index) {
+  const before = view.set === null ? null : set().name;
+  view.source = index;
+  const sets = DATA.sources[index].sets;
+  if (!sets.length) { view.set = null; return; }
+  const same = sets.findIndex(s => s.name === before);
+  const scores = s => s.cells.filter(c => c[2][0].scored).length;
+  const widest = sets.reduce((best, s, i) => scores(s) > scores(sets[best]) ? i : best, 0);
+  chooseSet(same >= 0 ? same : widest);
+}
+
+function chooseSet(index) {
+  const before = view.set === null ? null : [set().models[view.model], set().agents[view.agent]];
+  view.set = index;
+  view.sort = 'best';
+  const model = before ? set().models.indexOf(before[0]) : -1;
+  const agent = before ? set().agents.indexOf(before[1]) : -1;
+  if (cell(model, agent)) return chooseCell(model, agent);
+  const top = rankedModels()[0];
+  const agents = set().agents.map((_, a) => a).filter(a => cell(top, a));
+  chooseCell(top, agents.reduce((best, a) => rate(cell(top, a)[0]) > rate(cell(top, best)[0]) ? a : best));
+}
+
+function chooseCell(model, agent) {
+  view.model = model;
+  view.agent = agent;
+  chooseGroup(0);
+}
+
+function chooseGroup(index) {
+  view.group = index;
+  list = { result: 'all', task: 'all', why: 'all', column: DATE, down: true };
+}
+
+function draw() {
+  const focused = document.activeElement?.dataset.key;
+  $('sources').replaceChildren(...DATA.sources.map((source, i) =>
+    button('source' + i, source.name, view.source === i, () => chooseSource(i))));
+  const empty = view.set === null;
+  $('empty').hidden = !empty;
+  $('results').hidden = $('set-label').hidden = empty;
+  if (empty) {
+    $('empty-title').textContent = view.source ? 'No published results' : 'You have no results yet';
+    $('command').textContent = DATA.command;
+  } else {
+    options($('set'), DATA.sources[view.source].sets.map((s, i) => [i, s.name]), view.set);
+    drawScores();
+    drawDetail();
+  }
+  if (focused) document.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
+}
+
+function drawScores() {
+  const { name, newest, models, agents } = set();
+  $('set-name').textContent = name;
+  $('newest').textContent = newest;
+  const table = $('score');
+  table.style.minWidth = 170 + 118 * agents.length + 'px';
+  table.style.maxWidth = 280 + 280 * agents.length + 'px';
+  const first = el('col');
+  first.style.width = agents.length > 1 ? '27%' : '50%';
+  table.querySelector('colgroup').replaceChildren(first, ...agents.map(() => el('col')));
+
+  const heads = [['best', 'Model (best first)'], ...agents.map((agent, a) => [a, agent])];
+  table.tHead.rows[0].replaceChildren(...heads.map(([sort, label]) => {
+    const th = el('th');
+    th.scope = 'col';
+    const head = button('sort' + sort, label, view.sort === sort, () => { view.sort = sort; });
+    head.title = 'Sort by this column';
+    th.append(head);
+    return th;
+  }));
+  table.tBodies[0].replaceChildren(...rankedModels().map(m => {
+    const row = el('tr'), th = el('th', '', models[m]);
+    th.scope = 'row';
+    row.append(th, ...agents.map((_, a) => {
+      const td = el('td'), groups = cell(m, a);
+      td.append(groups ? scoreButton(m, a, groups[0]) : el('span', 'none', 'not run'));
+      return td;
+    }));
+    return row;
+  }));
+}
+
+function scoreButton(model, agent, group) {
+  const node = button(`cell${model}-${agent}`, '', view.model === model && view.agent === agent, () => {
+    chooseCell(model, agent);
+    requestAnimationFrame(showDetail);
+  });
+  const who = pairName(model, agent) + ': ';
+  if (!group.scored) {
+    node.append(el('span', 'none', `no score, ${count(group.errors, 'error')}`));
+    node.setAttribute('aria-label', who + node.textContent);
+    return node;
+  }
+  const share = group.passes / group.scored, [low, high] = group.range;
+  const across = x => `calc(4px + ${x} * (100% - 8px))`;
+  const numbers = el('span', 'n'), range = el('span', 'range'), bar = el('i'), dot = el('u');
+  numbers.append(el('b', '', percent(share)), el('span', '', `${group.passes} of ${group.scored}`));
+  bar.style.left = across(low);
+  bar.style.width = `calc(${high - low} * (100% - 8px))`;
+  dot.style.left = across(share);
+  range.append(bar, dot);
+  node.append(numbers, range);
+  node.title = likely(group);
+  node.setAttribute('aria-label', `${who}${percent(share)}, ${group.passes} of ${group.scored}. ${node.title}`);
+  return node;
+}
+
+const likely = group => `Likely between ${percent(group.range[0])} and ${percent(group.range[1])}`;
+function pairName(model, agent) {
+  const name = set().agents[agent];
+  return set().models[model] + (name === 'No agent' ? ', no agent' : ' with ' + name);
+}
+
+// On a phone the table can fill the screen, so a press would seem to do nothing.
+function showDetail() {
+  const top = $('pair').getBoundingClientRect().top;
+  if (top > innerHeight - 80) {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    $('pair').scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+  }
+}
+
+function drawDetail() {
+  const groups = cell(view.model, view.agent), group = groups[view.group];
+  $('pair').textContent = pairName(view.model, view.agent);
+
+  const facts = [];
+  if (group.scored) {
+    facts.push(`${group.passes} of ${count(group.scored, 'run')} passed.`, likely(group) + '.');
+    if (group.errors) facts.push(group.errors === 1 ? '1 error is not scored.' : `${group.errors} errors are not scored.`);
+  } else {
+    facts.push(`No run finished, so there is no score. ${count(group.errors, 'error')}.`);
+  }
+  if (view.group) facts.push(`Not part of the score above. Different: ${group.differs.join(', ')}.`);
+  $('summary').textContent = facts.join(' ');
+
+  const label = g => (g.scored ? `${g.passes} of ${g.scored}` : `no score, ${count(g.errors, 'error')}`) + ` (${g.last})`;
+  const chips = groups.map((g, i) =>
+    button('group' + i, (i ? '' : 'Score: ') + label(g), view.group === i, () => chooseGroup(i)));
+  $('setups').hidden = groups.length < 2;
+  $('setups').replaceChildren(chips[0], el('span', 'sub', 'Kept apart, with different settings:'), ...chips.slice(1));
+
+  drawTasks(group.runs);
+  drawFilters(group.runs);
+  drawRuns(group.runs);
+}
+
+function drawTasks(runs) {
+  const byTask = new Map();
+  for (const run of runs) byTask.set(run[TASK], [...(byTask.get(run[TASK]) || []), run]);
+  const box = $('tasks');
+  box.classList.toggle('long', byTask.size > 14);
+  box.classList.toggle('scroll', byTask.size > 14);
+  // A box that scrolls must be reachable by keyboard.
+  if (byTask.size > 14) box.tabIndex = 0; else box.removeAttribute('tabindex');
+  box.replaceChildren(...[...byTask.keys()].sort((a, b) => a - b).flatMap(task => {
+    const marks = el('span', 'marks'), own = byTask.get(task);
+    marks.setAttribute('aria-hidden', 'true');
+    marks.append(...own.map(run => {
+      const mark = el('i', 'r' + run[RESULT], MARKS[run[RESULT]]);
+      mark.title = RESULTS[run[RESULT]] + (run[WHY] < 0 ? '' : ': ' + text(run[WHY]));
+      return mark;
+    }));
+    const of = result => own.filter(run => run[RESULT] === result).length;
+    const scored = of(PASS) + of(FAIL), parts = [];
+    if (scored) parts.push(`${of(PASS)} of ${scored}`);
+    if (of(ERROR)) parts.push(count(of(ERROR), 'error'));
+    return [el('span', 'name', set().tasks[task]), marks, el('span', 'count', parts.join(', '))];
+  }));
+  box.scrollTop = 0;
+}
+
+function drawFilters(runs) {
+  const has = result => runs.some(run => run[RESULT] === result);
+  const chips = [['all', 'All'], [FAIL, 'Only failures']];
+  if (has(ERROR)) chips.push([ERROR, 'Only errors']);
+  $('results-chips').replaceChildren(...chips.map(([value, label]) =>
+    button('result' + value, label, list.result === value, () => { list.result = value; })));
+
+  const tasks = [...new Set(runs.map(run => run[TASK]))].sort((a, b) => a - b);
+  options($('task'), [['all', 'All tasks'], ...tasks.map(task => [task, set().tasks[task]])], list.task);
+  const reasons = [...new Set(runs.map(run => run[WHY]))].filter(why => why >= 0);
+  reasons.sort((a, b) => text(a).localeCompare(text(b)));
+  options($('why'), [['all', 'Any reason'], ...reasons.map(why => [why, text(why)])], list.why);
+  $('task').parentNode.hidden = tasks.length < 2;
+  $('why').parentNode.hidden = !reasons.length;
+}
+
+const COLUMNS = [
+  ['Date', DATE], ['Task', TASK], ['Result', RESULT], ['Why', WHY], ['Seconds', SECONDS], ['Tokens a second', SPEED],
+];
+
+function drawRuns(runs) {
+  const { column, down } = list;
+  const table = $('list').querySelector('table');
+  table.tHead.rows[0].replaceChildren(...COLUMNS.map(([label, field]) => {
+    const th = el('th', field >= SECONDS ? 'num' : '');
+    th.scope = 'col';
+    const head = button('column' + field, label, null, () => {
+      list.down = column === field ? !down : field === DATE || field >= SECONDS;
+      list.column = field;
+    });
+    head.className = 'sort';
+    if (column === field) {
+      th.setAttribute('aria-sort', down ? 'descending' : 'ascending');
+      head.append(down ? ' ↓' : ' ↑');
+    }
+    th.append(head);
+    return th;
+  }));
+
+  const wanted = (choice, value) => choice === 'all' || String(choice) === String(value);
+  const shown = runs.filter(run =>
+    wanted(list.result, run[RESULT]) && wanted(list.task, run[TASK]) && wanted(list.why, run[WHY]));
+  const value = run => column === WHY ? text(run[WHY]) || null : run[column];
+  // Runs without the value stay last whichever way the column is sorted.
+  shown.sort((a, b) => {
+    const x = value(a), y = value(b);
+    if (x === null || y === null) return (x === null) - (y === null);
+    return (x < y ? -1 : x > y ? 1 : 0) * (down ? -1 : 1);
+  });
+  $('shown').textContent = `Showing ${shown.length} of ${runs.length}`;
+  table.tBodies[0].replaceChildren(...shown.map(runRow));
+  if (!shown.length) {
+    const td = el('td', '', list.result === FAIL && list.task === 'all' && list.why === 'all' ? 'No failures.' : 'No runs match.');
+    td.colSpan = COLUMNS.length;
+    table.tBodies[0].append(el('tr'));
+    table.tBodies[0].rows[0].append(td);
+  }
+}
+
+function runRow(run) {
+  const row = el('tr'), why = el('td', '', text(run[WHY]));
+  if (run[UNCONFIRMED]) why.append(el('span', 'note', 'context limit not confirmed'));
+  if (run[DETAIL] >= 0) {
+    const more = el('details');
+    more.append(el('summary', '', 'Run notes'), el('p', '', text(run[DETAIL])));
+    why.append(more);
+  }
+  row.append(
+    el('td', '', run[DATE]), el('td', '', set().tasks[run[TASK]]),
+    el('td', '', `${MARKS[run[RESULT]]} ${RESULTS[run[RESULT]]}`), why,
+    el('td', 'num', run[SECONDS]), el('td', 'num', run[SPEED]));
+  return row;
+}
+
+$('set').onchange = event => { chooseSet(Number(event.target.value)); draw(); };
+$('task').onchange = event => { list.task = event.target.value; draw(); };
+$('why').onchange = event => { list.why = event.target.value; draw(); };
+
+const firstWithResults = DATA.sources.findIndex(source => source.sets.length);
+chooseSource(Math.max(firstWithResults, 0));
+draw();
+</script>
+</body>
+</html>

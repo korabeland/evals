@@ -708,13 +708,22 @@ def test_measurements_separate_settings_versions_digests_routes_and_timeouts(tmp
     assert payload["cells"][0]["measurement"]["max_tokens"] == 8192
 
 
-def test_regraded_rows_keep_the_original_measurement_group(tmp_path):
+@pytest.mark.parametrize(
+    ("plain", "noted"),
+    [
+        ("protocol=3", "protocol=3;regraded=2026-11-21"),
+        (
+            "protocol=3;context_override=not-applied:mlx-ignores-num_ctx",
+            "protocol=3;context_enforcement=unconfirmed:model-parameter"
+            ";context_override=not-applied:mlx-ignores-num_ctx",
+        ),
+    ],
+)
+def test_a_note_about_one_run_does_not_split_its_score(tmp_path, plain, noted):
+    """The second note split 235 of 428 saved sessions into two scores."""
     log = tmp_path / "rows.csv"
-    resultslog.append(log, _measured_row(status="fail"))
-    resultslog.append(
-        log,
-        _measured_row(status="pass", condition="protocol=3;regraded=2026-11-21"),
-    )
+    resultslog.append(log, _measured_row(status="fail", condition=plain))
+    resultslog.append(log, _measured_row(status="pass", condition=noted))
 
     payload = json.loads(_run_report(log, fmt="json"))
 

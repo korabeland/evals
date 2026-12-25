@@ -21,6 +21,7 @@ import resultslog
 import runner
 import settings
 import setup_check
+import viewer
 from answer_packs import PACKS as ANSWER_PACKS
 from benches import classify_bench, speed_bench, tool_bench
 from config import HARNESSES, ConfigError, load_effective_models
@@ -217,6 +218,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ratings CSV to show beside pass rates (default: ratings.csv; missing files show zero ratings).",
     )
 
+    view_parser = subparsers.add_parser(
+        "view", help="Write the results scorecard page and open it in the browser."
+    )
+    _add_results_argument(view_parser, "Show only this results CSV as your results "
+                                       "(default: every results file on this computer).")
+    view_parser.add_argument("--out", default="artifacts/scorecard.html", metavar="PATH",
+                             help="Page to write (default: artifacts/scorecard.html).")
+    view_parser.add_argument("--no-open", action="store_true",
+                             help="Write the page without opening a browser.")
+
     ratings_parser = subparsers.add_parser(
         "convert-ratings",
         help="Write a ratings CSV from captain-ratings.json (never overwrites a file).",
@@ -346,6 +357,23 @@ def cmd_report(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_view(args: argparse.Namespace) -> int:
+    try:
+        results_file = _results_path(args)
+        named = args.results is not None or settings.load_settings().results_file is not None
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if args.results is not None and not results_file.is_file():
+        print(f"error: no results file at {results_file}", file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    return viewer.write(
+        REPO_ROOT, results_file, out if out.is_absolute() else REPO_ROOT / out,
+        all_mine=named, only=args.results is not None, show=not args.no_open,
+    )
+
+
 def cmd_convert_ratings(args: argparse.Namespace) -> int:
     out = Path(args.out)
     if not out.is_absolute():
@@ -388,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         return publish_results.publish(REPO_ROOT, args.results)
     if args.command == "recheck":
         return recheck.recheck(_results_path(args), args.pack, reason=args.reason, dry_run=args.dry_run)
+    if args.command == "view":
+        return cmd_view(args)
     if args.command == "convert-ratings":
         return cmd_convert_ratings(args)
     if args.command == "run":

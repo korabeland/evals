@@ -195,6 +195,10 @@ def build_parser() -> argparse.ArgumentParser:
                                help="Local Ollama model registry name.")
     answer_parser.add_argument("--pack", required=True, choices=ANSWER_PACKS,
                                help="Answer pack to run.")
+    answer_parser.add_argument("--thinking", metavar="LEVEL",
+                               help="Thinking level for this run: off, on, or a level the model "
+                                    "lists, such as low or high. Default: the model entry's "
+                                    "setting, if it has one.")
 
     report_parser = subparsers.add_parser(
         "report", help="Print a comparison table from the results log."
@@ -429,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_bench(args)
     if args.command == "answer-pack":
         from answer_packs import runner as answer_runner
-        return answer_runner.run(args.model, args.pack)
+        return answer_runner.run(args.model, args.pack, args.thinking)
     return cmd_report(args)
 
 

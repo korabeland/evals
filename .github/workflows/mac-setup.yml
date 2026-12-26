@@ -1,19 +1,9 @@
 name: Mac Setup
 
+# Runs after a merge, not on pull requests. When GitHub has no Mac free, a
+# waiting job fails after 15 minutes without starting, and that would hold a
+# change whose own checks passed. mac-setup-retry.yml starts such a job again.
 on:
-  pull_request:
-    paths:
-      - README.md
-      - pyproject.toml
-      - cli.py
-      - config.py
-      - runner.py
-      - settings.py
-      - setup_check.py
-      - grading.py
-      - ollamaapi.py
-      - harnesses/**
-      - .github/workflows/mac-setup.yml
   push:
     branches: [main]
     paths:
@@ -38,10 +28,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   setup-standin:

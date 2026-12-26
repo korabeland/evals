@@ -32,8 +32,15 @@ jobs:
           python-version: '3.13'
       - name: Install pytest
         run: python -m pip install pytest -r requirements-browser.txt -r requirements-answer-packs.txt -r requirements-test.txt
+      # GitHub's file server refuses some downloads for short periods. Each new
+      # try fetches only the lists that have not arrived yet.
       - name: Install NLTK data
-        run: python -m nltk.downloader punkt_tab stopwords averaged_perceptron_tagger_eng
+        run: |
+          for wait in 0 15 30 60 120; do
+            sleep "$wait"
+            python -m nltk.downloader punkt_tab stopwords averaged_perceptron_tagger_eng && exit 0
+          done
+          exit 1
       - name: Install headless Chromium
         run: python -m playwright install --with-deps chromium
       - name: Check Python syntax

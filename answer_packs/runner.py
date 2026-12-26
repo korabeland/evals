@@ -11,6 +11,7 @@ from pathlib import Path
 
 import config
 import ollamaapi
+import request_settings
 import resultslog
 import settings
 from benches import DEFAULT_UPSTREAM
@@ -30,7 +31,9 @@ def grade(pack: str, expected: dict, response: str) -> dict | bool:
     return natural_plan_grade(expected, response)
 
 
-def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | None, int | None]:
+def _response(
+    entry: config.ModelEntry, prompt: str, think: bool | str | None
+) -> tuple[str, float, int | None, int | None]:
     payload = {
         "model": entry.tag,
         "messages": [{"role": "user", "content": prompt}],
@@ -39,6 +42,7 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
             "temperature": 0,
             **({"num_predict": entry.max_tokens} if entry.max_tokens is not None else {}),
         },
+        **({"think": think} if think is not None else {}),
     }
     started = time.monotonic()
     result = ollamaapi.post_json_direct(f"{DEFAULT_UPSTREAM}/api/chat", payload, timeout=600)
@@ -49,7 +53,7 @@ def _response(entry: config.ModelEntry, prompt: str) -> tuple[str, float, int | 
     return content, elapsed, result.get("prompt_eval_count"), result.get("eval_count")
 
 
-def run(model: str, pack: str) -> int:
+def run(model: str, pack: str, thinking: str | None = None) -> int:
     version, folder, results_name = PACKS[pack]
     pack_path = ROOT / "tasks" / folder
     cases = _jsonl(pack_path / "data" / "cases.jsonl")
@@ -66,6 +70,21 @@ def run(model: str, pack: str) -> int:
     if entry.backend != "local":
         print("error: answer packs require a local Ollama model", file=sys.stderr)
         return 1
+    level = entry.thinking if thinking is None else thinking
+    think = None
+    if level is not None:
+        try:
+            info = ollamaapi.post_json_direct(
+                f"{DEFAULT_UPSTREAM}/api/show", {"model": entry.tag}, timeout=10
+            )
+        except (OSError, ValueError) as error:
+            print(f"error: {entry.tag}: cannot confirm thinking level {level!r}: {error}", file=sys.stderr)
+            return 1
+        think = request_settings.resolve_thinking(info, level)
+        if think is None:
+            print(f"error: {entry.tag}: unsupported thinking setting {level!r}", file=sys.stderr)
+            return 1
+    applied = {} if think is None else {"thinking": think}
     try:
         catalog = ollamaapi.fetch_json_direct(
             f"{DEFAULT_UPSTREAM}/api/tags", timeout=3
@@ -109,12 +128,13 @@ def run(model: str, pack: str) -> int:
             "repetition_index": 0,
             "context_length": "",
             "temperature": 0,
-            "thinking": "",
+            "thinking": "" if think is None else think,
             "sampling_params": json.dumps(
                 {
                     "effective": {
                         "temperature": 0,
                         "max_tokens": entry.max_tokens,
+                        **applied,
                     }
                 },
                 sort_keys=True,
@@ -123,7 +143,7 @@ def run(model: str, pack: str) -> int:
             "condition": "sampled-answer-task",
         }
         try:
-            response, elapsed, prompt_tokens, completion_tokens = _response(entry, case["prompt"])
+            response, elapsed, prompt_tokens, completion_tokens = _response(entry, case["prompt"], think)
             row.update({"wall_time_s": round(elapsed, 3), "prompt_tokens": prompt_tokens,
                         "completion_tokens": completion_tokens})
             result = grade(pack, expected[case["id"]], response)

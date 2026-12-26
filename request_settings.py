@@ -3,6 +3,25 @@
 import json
 
 
+def resolve_thinking(info, requested):
+    """Turn a requested thinking level into the value Ollama takes.
+
+    `info` is the model's /api/show reply. None means the model does not
+    support the request.
+    """
+    values = (info.get("thinking") or {}).get("values")
+    if values is None:
+        values = [False, True] if "thinking" in (info.get("capabilities") or []) else []
+    if requested in ("off", "none"):
+        return False if False in values else None
+    if True in values and all(type(v) is bool for v in values):
+        return True if requested in ("on", "low", "medium", "high") else None
+    # Mixed lists (false, true, none, minimal ... max): "on" is plain true.
+    if requested == "on" and True in values:
+        return True
+    return requested if requested in values else None
+
+
 def native_request(obj, settings):
     messages = []
     tool_names = {}

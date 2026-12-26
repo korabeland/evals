@@ -19,7 +19,7 @@ def test_ifbench_generation_timeout_is_failed_and_counts_in_prompt_denominator(
         "models": [{"name": "fixture", "digest": "build-sha"}]
     })
 
-    def timeout(_entry, _prompt):
+    def timeout(_entry, _prompt, _think):
         raise socket.timeout()
 
     monkeypatch.setattr(runner, "_response", timeout)

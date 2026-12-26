@@ -37,6 +37,7 @@ import aid as aid_mod
 import config
 import grading
 import ollamaapi
+import request_settings
 import resultslog
 import settings as user_settings
 import setup_check
@@ -876,21 +877,8 @@ def _runtime_settings(entry, upstream):
         raise RuntimeError(
             f"{entry.tag}: requested context cannot be confirmed: unknown engine"
         )
-    values = (info.get("thinking") or {}).get("values")
-    if values is None:
-        values = [False, True] if "thinking" in (info.get("capabilities") or []) else []
     if entry.thinking is not None:
-        if entry.thinking in ("off", "none"):
-            settings["thinking"] = False if False in values else None
-        elif True in values and all(type(v) is bool for v in values):
-            settings["thinking"] = (
-                True if entry.thinking in ("on", "low", "medium", "high") else None
-            )
-        elif entry.thinking == "on" and True in values:
-            # Mixed lists (false, true, none, minimal ... max): "on" is plain true.
-            settings["thinking"] = True
-        elif entry.thinking not in values:
-            settings["thinking"] = None
+        settings["thinking"] = request_settings.resolve_thinking(info, entry.thinking)
         if settings["thinking"] is None:
             raise RuntimeError(
                 f"{entry.tag}: unsupported thinking setting {entry.thinking!r}"

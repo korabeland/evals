@@ -111,7 +111,17 @@ def stub_upstream(responder):
         do_POST = _serve
         do_HEAD = _serve
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
+    class StubServer(ThreadingHTTPServer):
+        # A cancelled proxy resets its upstream connection on purpose. The reset
+        # reaches this server whenever its handler is still reading or writing,
+        # and is not an error that escaped the proxy.
+        def handle_error(self, request, client_address):
+            if not isinstance(
+                sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)
+            ):
+                super().handle_error(request, client_address)
+
+    server = StubServer(("127.0.0.1", 0), StubHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

@@ -1,0 +1,33 @@
+name: Mac Setup Retry
+
+on:
+  workflow_run:
+    workflows: [Mac Setup]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: retry a Mac job that never started
+    # Each try waits up to 15 minutes for a Mac, so 20 tries cover about 5 hours.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      # A job that never got a Mac has no steps. A job that ran and failed has
+      # them, and its failure must stand.
+      - name: Start the run again if no Mac was free
+        run: |
+          unstarted=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          echo "Jobs that never started: $unstarted"
+          if [ "$unstarted" -gt 0 ]; then
+            gh run rerun "$RUN_ID" --failed
+          fi

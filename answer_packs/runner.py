@@ -70,7 +70,7 @@ def run(model: str, pack: str, thinking: str | None = None) -> int:
     if entry.backend != "local":
         print("error: answer packs require a local Ollama model", file=sys.stderr)
         return 1
-    level = thinking or entry.thinking
+    level = entry.thinking if thinking is None else thinking
     think = None
     if level is not None:
         try:

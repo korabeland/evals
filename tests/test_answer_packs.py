@@ -310,8 +310,9 @@ def test_answer_pack_job_sets_the_thinking_level(monkeypatch, tmp_path, entry_th
     assert json.loads(rows[0]["sampling_params"])["effective"]["thinking"] == sent
 
 
-def test_answer_pack_refuses_a_level_the_model_lacks_before_any_prompt(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("level", ["off", ""])
+def test_answer_pack_refuses_a_level_the_model_lacks_before_any_prompt(monkeypatch, tmp_path, capsys, level):
     """Intent: a job never records a thinking level that the model did not run at."""
-    code, chats, rows = _run_answer_pack(monkeypatch, tmp_path, "low", "--thinking", "off")
+    code, chats, rows = _run_answer_pack(monkeypatch, tmp_path, "low", "--thinking", level)
     assert (code, chats, rows) == (1, [], [])
-    assert "unsupported thinking setting 'off'" in capsys.readouterr().err
+    assert f"unsupported thinking setting {level!r}" in capsys.readouterr().err

@@ -46,7 +46,7 @@ The [ladder guide](ladder-build.md#coding-ladder-build) defines which settings m
 
 ## Answer pack thinking level
 
-The answer packs (`cli.py answer-pack`) call Ollama directly. A run's thinking level is `--thinking <level>` when given, otherwise the model entry's `thinking`. The level is checked against what the model lists before any prompt is sent, and an unsupported one stops the run. Each row records the level that was sent. With neither set, no level is sent, the row's `thinking` stays blank and the model runs at its own default. Models' defaults differ, so compare packs across models with the level set.
+The answer packs (`cli.py answer-pack`) call Ollama directly. A run's thinking level is `--thinking <level>` when given, otherwise the model entry's `thinking`. The level is resolved against what the model lists, by the same rule as agent runs, before any prompt is sent, and an unsupported one stops the run. So on a model that only turns thinking on or off, `low`, `medium` and `high` all mean on. Each row records the value that was sent. With neither set, no level is sent, the row's `thinking` stays blank and the model runs at its own default. Models' defaults differ, so compare packs across models with the level set.
 
 ## Grading mechanism
 

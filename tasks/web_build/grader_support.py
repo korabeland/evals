@@ -91,7 +91,10 @@ class _BlockRemoteProxy:
         self.thread.join(timeout=2)
 
 
-GRADER_TIMEOUT_SECONDS = 30
+# Unattended runs can execute at background priority, where grading a good page takes several times as long
+# as in a terminal; a limit near the terminal time scores good pages as failed. Each web-build
+# task.toml timeout_s must stay above this, or the outer kill orphans the browser.
+GRADER_TIMEOUT_SECONDS = 120
 # Share of drawn pixels that must change during the animation check. web-build keeps 5%;
 # playground-build-v4 passes 1% because its prompts allow a small animated region.
 DEFAULT_ANIMATION_MIN_FRACTION = 0.05

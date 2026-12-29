@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 import config
 import runner
+import jobnames
 import ollamaapi
 import resultslog
 import settings
@@ -24,7 +25,8 @@ def main():
     except config.ConfigError as error:
         parser.error(str(error))
     if args.model not in models:parser.error(f'unknown model: {args.model}')
-    ps=ollamaapi.fetch_json(runner.PROXY_UPSTREAM+'/api/ps')
+    with jobnames.running('coding-python'):
+        ps=ollamaapi.fetch_json(runner.PROXY_UPSTREAM+'/api/ps')
     if not any(ollamaapi.tag_matches(m['name'],models[args.model].tag,exact=True) for m in ps.get('models',[])):
         print(f'skip: {args.model} is not already loaded; this screen will not load a model')
         return 0

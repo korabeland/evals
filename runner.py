@@ -36,6 +36,7 @@ from pathlib import Path
 import aid as aid_mod
 import config
 import grading
+import jobnames
 import ollamaapi
 import request_settings
 import resultslog
@@ -886,6 +887,7 @@ def _runtime_settings(entry, upstream):
     return settings, defaults, notes
 
 
+@jobnames.for_pack
 def run(
     models: list[str],
     harnesses: list[str],

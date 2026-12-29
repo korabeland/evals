@@ -29,6 +29,7 @@ import sys
 import urllib.error
 
 import config
+import jobnames
 import ollamaapi
 import resultslog
 from benches import base_row, execution_route, native_speed_fields
@@ -281,6 +282,7 @@ def _token_fields(resp: dict, entry) -> dict:
     return fields
 
 
+@jobnames.running("tool")
 def run(entry, results_path) -> int:
     """Run the tool-reasoning bench for one model across TOOL_ITEMS.
 

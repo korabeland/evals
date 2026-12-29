@@ -21,11 +21,12 @@ A command-line suite that benchmarks local (Ollama) and cloud models on coding-a
 - **Report**: `python3 cli.py report [--pack ID] [--since DATE] [--until DATE] [--format table|json]`.
 - **Scorecard page**: `python3 cli.py view [--results PATH] [--out PATH] [--no-open]` writes `artifacts/scorecard.html` and opens it. Runs committed to the repository are the published results; every other saved run is the person's own, and the two are never added together. Which runs share a score is decided in one place, `report.group_by_setup`, for the page and the report.
 - **Results files**: runs save to `my-results.csv`, which Git ignores, unless `results_file` in the settings file or `--results` names another file. Runs with an aid save beside it with `aid-` in front of the name ([aid guide](docs/aids.md)). `results.csv` and the other committed CSV files are the published results, and `results-archive-v1.csv` is frozen.
-- **Layout**: flat modules at the root (`cli.py`, `runner.py`, `proxy.py`, `grading.py`, `resultslog.py`, `report.py`, `viewer.py` with `viewer.html`, `config.py`, `settings.py`, `ollamaapi.py`, `workspace.py`, `publish_results.py`, `night_results.py`), plus `harnesses/` (adapters), `tasks/<pack>/<task>/` (`task.toml`, `prompt.md` and `grade.py`), `benches/` and `tests/`.
+- **Layout**: flat modules at the root (`cli.py`, `runner.py`, `proxy.py`, `grading.py`, `resultslog.py`, `report.py`, `viewer.py` with `viewer.html`, `config.py`, `settings.py`, `jobnames.py`, `ollamaapi.py`, `workspace.py`, `publish_results.py`, `night_results.py`), plus `harnesses/` (adapters), `tasks/<pack>/<task>/` (`task.toml`, `prompt.md` and `grade.py`), `benches/` and `tests/`.
 - **Harnesses**: pi, qwen-code, goose, claude-code, opencode and mini-swe-agent. [docs/ladder-build.md](docs/ladder-build.md) covers how each one is started and isolated.
 - **Aids**: the files under `aids/`, `AGENTS.md` and `SKILL.md` files included, are test material given to the models being tested. They are not instructions for work on this repository.
 - **Adding a model**: one table in `models.toml` when anyone can download it, or in your settings file when it exists only on your computer. Quote keys that contain dots.
 - **Adding a harness**: an adapter module in `harnesses/` and one entry in `config.HARNESSES`.
+- **Job names**: a new pack or bench sends no job name until Switchboard's registry holds one and `jobnames.py` copies it.
 - **Adding a task**: a new self-contained folder under its pack. Never name a harness inside `tasks/`. Write tasks and graders from scratch: the project that inspired their structure, rasbt/local-coding-agent-evals, has no license, so nothing may be copied from it.
 
 ## Test series

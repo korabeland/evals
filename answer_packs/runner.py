@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import config
+import jobnames
 import ollamaapi
 import request_settings
 import resultslog
@@ -53,6 +54,7 @@ def _response(
     return content, elapsed, result.get("prompt_eval_count"), result.get("eval_count")
 
 
+@jobnames.for_pack
 def run(model: str, pack: str, thinking: str | None = None) -> int:
     version, folder, results_name = PACKS[pack]
     pack_path = ROOT / "tasks" / folder

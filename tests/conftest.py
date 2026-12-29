@@ -1,5 +1,6 @@
 import pytest
 
+import jobnames
 import runner
 import settings
 
@@ -8,6 +9,11 @@ import settings
 def ignore_user_settings(monkeypatch, tmp_path_factory):
     missing = tmp_path_factory.mktemp("no-settings") / "settings.toml"
     monkeypatch.setattr(settings, "DEFAULT_PATH", missing)
+
+
+@pytest.fixture(autouse=True)
+def ignore_night_job_name(monkeypatch):
+    monkeypatch.delenv(jobnames.ENV, raising=False)
 
 
 @pytest.fixture(autouse=True)

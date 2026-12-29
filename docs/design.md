@@ -84,6 +84,8 @@ A model service that failed before it accepted any reply is an error, even when 
 - `decode_tokens_per_sec` is measured at the proxy, end to end, in the same way for every harness.
 - `ollama_tokens_per_sec` is Ollama's own measurement. It is blank when a reply does not include it, and it is never mixed with the first number.
 
+**Job names.** Switchboard, a small program that can sit in front of Ollama, records who sends each request. Every request the suite sends to Ollama on this computer carries an `X-Switchboard-Caller` header with the name registered for its pack or bench, so nobody has to guess whose work loaded a model. The names are copied from Switchboard's registry into `jobnames.py`. They are never built from a pack id, because a built name that the registry lacks counts as unknown. A pack without a registered name sends none and still runs. When `SWITCHBOARD_CALLER` is set, as Nightshift does for a night job with its own name, it wins. A hosted service never gets the header.
+
 ## Cloud backends and cost
 
 Each model names its own backend, local or cloud. Cloud memory is not measured, and cloud speed includes the network.

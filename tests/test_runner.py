@@ -2448,3 +2448,76 @@ def test_context_aid_refused_when_other_context_file_in_reach(rig, monkeypatch):
     row = resultslog.read(rig.tmp_path / "aid-results.csv")[0]
     assert row["status"] == "error"
     assert "aid_not_isolated" in row["failure_reason"]
+
+
+@pytest.mark.parametrize(
+    "pack, night_name, sent",
+    [
+        ("coding-python", None, "evals-coding-python/runner"),
+        ("coding-python", "", "evals-coding-python/runner"),
+        (
+            "coding-python",
+            "nightshift-evals-nightly-manifest/runner",
+            "nightshift-evals-nightly-manifest/runner",
+        ),
+        ("toy-pack", None, None),
+    ],
+)
+def test_every_request_of_a_run_carries_the_job_name(
+    rig, monkeypatch, pack, night_name, sent
+):
+    """Intent: Switchboard can tell who is asking, on the runner's own checks
+    and on the harness's model calls; a pack with no registered name is still
+    sent. Names are copied from Switchboard's registry, and SWITCHBOARD_CALLER
+    is what Nightshift hands a night job."""
+    from proxy import LoggingProxy
+    from test_proxy import free_port, stub_upstream
+
+    def respond(handler):
+        body = json.dumps(
+            {
+                "models": [],
+                "details": {"format": "gguf"},
+                "message": {"role": "assistant", "content": "ok"},
+                "done": True,
+            }
+        ).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    if night_name is not None:
+        monkeypatch.setenv("SWITCHBOARD_CALLER", night_name)
+    (rig.tasks_dir / "toy_pack" / "pack.toml").write_text(
+        f'id = "{pack}"\nversion = "1"\n'
+    )
+    monkeypatch.setattr(runner, "LoggingProxy", LoggingProxy)
+    monkeypatch.setattr(runner, "PROXY_PORT", free_port())
+    script = write_script(
+        rig.tmp_path,
+        "one_call.py",
+        f"""
+import json,urllib.request
+urllib.request.urlopen(urllib.request.Request(
+    'http://127.0.0.1:{runner.PROXY_PORT}/v1/chat/completions',
+    json.dumps({{'model':'toy-model:latest','messages':[{{'role':'user','content':'hi'}}]}}).encode(),
+    {{'Content-Type':'application/json'}}),timeout=10).read()
+open('output.txt','w').write('READY')
+""",
+    )
+    rig.adapters["fake"] = fake_adapter(script)
+    with stub_upstream(respond) as (port, seen):
+        monkeypatch.setattr(runner, "PROXY_UPSTREAM", f"http://127.0.0.1:{port}")
+        assert runner.run(
+            ["toy-model"],
+            ["fake"],
+            pack,
+            models_toml=rig.models_toml,
+            tasks_dir=rig.tasks_dir,
+            results_path=rig.results_path,
+        ) == 0
+
+    assert resultslog.read(rig.results_path)[0]["status"] == "pass"
+    assert {"/api/tags", "/api/show", "/api/chat"} <= {r["path"] for r in seen}
+    assert {r["headers"].get("X-Switchboard-Caller") for r in seen} == {sent}

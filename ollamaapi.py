@@ -14,16 +14,18 @@ from __future__ import annotations
 import json
 import urllib.request
 
+import jobnames
+
 
 def fetch_json(url: str, timeout: float = 3.0, headers: dict | None = None):
     """GET `url` and parse the response body as JSON."""
-    req = urllib.request.Request(url, headers=headers or {})
+    req = urllib.request.Request(url, headers={**jobnames.headers(url), **(headers or {})})
     return _open_json(req, timeout, urllib.request.urlopen)
 
 
 def fetch_json_direct(url: str, timeout: float = 3.0):
     """GET `url` without consulting configured HTTP proxies."""
-    req = urllib.request.Request(url)
+    req = urllib.request.Request(url, headers=jobnames.headers(url))
     return _open_json(req, timeout, _direct_open)
 
 
@@ -50,7 +52,9 @@ def _open_json(req, timeout: float, open_request):
 def _post_json(url: str, payload: dict, timeout: float, open_request, headers: dict | None = None):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
+        url,
+        data=data,
+        headers={"Content-Type": "application/json", **jobnames.headers(url), **(headers or {})},
     )
     return _open_json(req, timeout, open_request)
 

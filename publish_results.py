@@ -130,12 +130,16 @@ def _publish(repo: Path, results_file: str | Path, night: Path) -> int:
         if not is_append_only:
             log(f"failed: {results_name} is not an append-only change")
             return 1
-        held = []
-        source = night_results.night_source(night, results_name)
-        if source:
+        held, incoming = [], []
+        sources = night_results.night_sources(night, results_name)
+        if sources:
             published = _published(repo, (head, remote))
             published.update(map(night_results.identity, _rows(current)))
-            incoming, held = night_results.new_rows(source, published)
+            for source in sources:
+                rows, reasons = night_results.new_rows(source, published)
+                published.update(map(night_results.identity, rows))
+                incoming += rows
+                held += reasons
             for reason in held:
                 log(f"failed: held back: {reason}")
             if incoming:

@@ -1,4 +1,4 @@
-"""v4 checker headroom: limit reaches the grader, duration is recorded, recheck corrects rows."""
+"""Page checker headroom: limit reaches the grader, duration is recorded, recheck corrects rows."""
 
 import json
 import shutil
@@ -9,29 +9,32 @@ from pathlib import Path
 import grading
 import recheck
 import resultslog
+from tasks.web_build import grader_support
 
 ROOT = Path(__file__).resolve().parents[1]
 V4 = ROOT / "tasks" / "playground_build_v4"
 FIXTURE = ROOT / "tests" / "fixtures" / "playground_build_v4" / "bay_bottle"
-V4_TASKS = sorted(p.name for p in V4.iterdir() if (p / "grade.py").is_file())
+PAGE_TASKS = sorted(
+    p.parent for pack in ("v4", "v5", "v5_1") for p in (ROOT / "tasks" / f"playground_build_{pack}").glob("*/grade.py")
+)
 
 
-def test_every_v4_grader_passes_120s_and_outer_limit_leaves_room():
+def test_every_page_grader_passes_the_playground_limit_and_outer_limit_leaves_room():
     stub = (
         "import json, runpy, sys\n"
         "import web_build.grader_support as gs\n"
         "gs.grade = lambda ws, **kw: {'seen': kw['timeout_s']}\n"
         "runpy.run_path(sys.argv[1], run_name='__main__')\n"
     )
-    for task_id in V4_TASKS:
+    for task in PAGE_TASKS:
         out = subprocess.run(
-            [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'tasks')!r}); sys.argv = ['x', '.'];" + stub.replace("sys.argv[1]", repr(str(V4 / task_id / "grade.py")))],
+            [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'tasks')!r}); sys.argv = ['x', '.'];" + stub.replace("sys.argv[1]", repr(str(task / "grade.py")))],
             capture_output=True, text=True, timeout=60,
         )
         assert out.returncode == 0, out.stderr
-        assert json.loads(out.stdout)["seen"] == 120, task_id
-        assert grading.load_task(V4 / task_id).timeout_s >= 120 + 10, task_id
-    assert V4_TASKS
+        assert json.loads(out.stdout)["seen"] == grader_support.PLAYGROUND_GRADER_TIMEOUT_SECONDS, task
+        assert grading.load_task(task).timeout_s >= grader_support.PLAYGROUND_GRADER_TIMEOUT_SECONDS + 10, task
+    assert PAGE_TASKS
 
 
 def test_grade_records_duration(tmp_path):

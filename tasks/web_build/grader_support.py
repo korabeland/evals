@@ -95,6 +95,9 @@ class _BlockRemoteProxy:
 # as in a terminal; a limit near the terminal time scores good pages as failed. Each web-build
 # task.toml timeout_s must stay above this, or the outer kill orphans the browser.
 GRADER_TIMEOUT_SECONDS = 120
+# A playground page is reloaded and dragged three times; a good one can take 120 s at background
+# priority. Each playground-build task.toml timeout_s must stay above this, as above.
+PLAYGROUND_GRADER_TIMEOUT_SECONDS = 300
 # Share of drawn pixels that must change during the animation check. web-build keeps 5%;
 # playground-build-v4 passes 1% because its prompts allow a small animated region.
 DEFAULT_ANIMATION_MIN_FRACTION = 0.05

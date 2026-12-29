@@ -68,7 +68,7 @@ python3 cli.py convert-ratings --ratings-json my-ratings.json --page-map page-ma
 
 ## Page check limit, duration, and re-check
 
-The v4 page check gets 120 s (the web-build and v3 packs keep their own limits). Each v4 task's outer grading limit (`timeout_s` in task.toml) is 150 s so it never cuts the check short. The 300 s agent build limit is unchanged. On the night of 2026-11-20 the old 40 s limit produced 41 `grader_timeout` rows out of 54, while the same pages checked by day took 12 to 18 s. The cause of the slow night checks is unknown.
+The v4, v5 and v5.1 page check gets 300 s (the web-build and v3 packs keep their own limits). Each of their tasks' outer grading limit (`timeout_s` in task.toml) is 330 s so it never cuts the check short. The 300 s agent build limit is unchanged. On the night of 2026-11-20 the old 40 s limit produced 41 `grader_timeout` rows out of 54, while the same pages checked by day took 12 to 18 s. Unattended runs execute at background priority, where a page check takes four to six times as long: a known-good page took 118.8 s, against 20 s in a terminal. That is why the later 120 s limit became 300 s. Rows saved with `grader_timeout` under an earlier limit stay as they are.
 
 Every graded run records how long its check took, as `grade_duration_s` (seconds) inside the `sampling_params` JSON cell. No CSV column was added, and older rows load unchanged.
 

@@ -278,11 +278,16 @@ def test_application_animation_pause_and_rewind_survive_input_sampling(tmp_path,
         "function draw(){ctx.fillStyle='#888';ctx.fillRect(0,0,800,600);ctx.fillStyle='white';"
         "for(let y=0;y<10;y++)for(let x=0;x<10;x++)ctx.fillRect(12+x*18+offset,12+y*18,6,6);"
         "requestAnimationFrame(draw)}draw();"
-        "setTimeout(()=>{animation=wrapper.animate([{opacity:1},{opacity:0}],"
-        "{duration:400,easing:'steps(1,end)',fill:'forwards'});animation.currentTime=200},700);"
-        "canvas.addEventListener('pointerdown',()=>{dragging=true;if(animation){animation.pause();"
+        # The animation runs in real time until the grader first looks, so its length is far beyond
+        # any machine's delay. The grader must sample the input response where it held the animation
+        # before the drag, so the hiding point is just past the position the page finds at pointerdown.
+        "setTimeout(()=>{animation=wrapper.animate([{opacity:1},{opacity:1}],"
+        "{duration:600000,fill:'forwards'});animation.currentTime=100000},700);"
+        "canvas.addEventListener('pointerdown',()=>{dragging=true;if(animation){"
+        "const edge=(animation.currentTime+500)/600000;animation.pause();"
         + ("animation.currentTime=0;" if rewind else "")
-        + "}});"
+        + "animation.effect.setKeyframes([{opacity:1,offset:0},{opacity:1,offset:edge},"
+        "{opacity:0,offset:edge},{opacity:0,offset:1}]);}});"
         "canvas.addEventListener('pointermove',()=>{if(dragging)offset=300});"
         "canvas.addEventListener('pointerup',()=>dragging=false);"
     )
@@ -459,6 +464,7 @@ def test_v4_grade_scripts_pass_the_one_percent_bar(monkeypatch):
 
     seen = {}
     fake = types.ModuleType("web_build.grader_support")
+    fake.PLAYGROUND_GRADER_TIMEOUT_SECONDS = grader_support.PLAYGROUND_GRADER_TIMEOUT_SECONDS
     fake.grade = lambda workspace, **kwargs: seen.setdefault(kwargs["require_animation"], kwargs) or {}
     monkeypatch.setitem(sys.modules, "web_build.grader_support", fake)
     monkeypatch.setattr(sys, "argv", ["grade.py", "unused"])

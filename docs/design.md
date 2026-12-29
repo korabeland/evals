@@ -86,6 +86,8 @@ A model service that failed before it accepted any reply is an error, even when 
 
 **Job names.** Switchboard, a small program that can sit in front of Ollama, records who sends each request. Every request the suite sends to Ollama on this computer carries an `X-Switchboard-Caller` header with the name registered for its pack or bench, so nobody has to guess whose work loaded a model. The names are copied from Switchboard's registry into `jobnames.py`. They are never built from a pack id, because a built name that the registry lacks counts as unknown. A pack without a registered name sends none and still runs. When `SWITCHBOARD_CALLER` is set, as Nightshift does for a night job with its own name, it wins. A hosted service never gets the header.
 
+**Night folder.** Night jobs can run in a second copy of the suite, `lab-nights/evals` beside the live one, which cannot push. `publish-results` collects its new rows into the matching published file. Night runs save to their own file, `--results night-results.csv`, which Git does not track, so the copy can still take a plain fast-forward after its rows are published. Rows for `playground-results.csv` or `playground-v5-results.csv` go to `playground-night-results.csv` or `playground-v5-night-results.csv`, and an aided run with `--results night-results.csv` saves to `aid-night-results.csv` by itself. Publish each of those with `--results` naming the published file.
+
 ## Cloud backends and cost
 
 Each model names its own backend, local or cloud. Cloud memory is not measured, and cloud speed includes the network.

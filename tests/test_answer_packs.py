@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from answer_packs.grading import ifbench_grade, natural_plan_grade
+from answer_packs.grading import ifbench_grade, natural_plan_grade, natural_plan_parse
 from answer_packs import PACKS, runner
 from answer_packs.vendor.ifbench.instructions_registry import INSTRUCTION_DICT
 import cli
@@ -124,6 +124,18 @@ def test_natural_plan_sample_loads_and_grades_perfect_wrong_and_time_spellings()
         "num_days=5": 50,
     }
     assert all(answers[case["id"]]["golden_plan"] not in case["prompt"] for case in cases)
+
+
+def test_every_natural_plan_prompt_states_the_answer_layout_without_an_answer():
+    """Intent: version 2 prompts show the layout the grader needs, never a time."""
+    cases, _ = _rows("natural_plan_calendar_scheduling")
+    layout = "Here is the proposed time: Weekday, HH:MM - HH:MM"
+    for case in cases:
+        assert layout in case["prompt"], case["id"]
+        # A reply that only echoes the layout must not pass as a time.
+        assert natural_plan_parse(case["prompt"].splitlines()[-2]) == ("", -1, -1), case["id"]
+    filled = layout.replace("Weekday", "Friday").replace("HH:MM - HH:MM", "09:30 - 10:00")
+    assert natural_plan_grade({"golden_plan": "Friday, 09:30 - 10:00"}, filled)
 
 
 def test_every_sampled_ifbench_constraint_has_a_pinned_verifier():
@@ -257,6 +269,10 @@ def test_direct_pack_runs_write_distinct_pack_identity_rows(monkeypatch, tmp_pat
             {"temperature": 0, "max_tokens": None, "thinking": "low"},
             {"temperature": 0, "max_tokens": 49152, "thinking": "low"},
         ]
+        # Intent: every saved row holds the reply, for both packs.
+        assert [json.loads(row["notes"])["response"] for row in rows] == ["stub", "stub"]
+        if pack == "ifbench":
+            assert json.loads(rows[0]["notes"])["loose_prompt_pass"] is True
         report_output = io.StringIO()
         assert report.run(path=output, out=report_output, fmt="json") == 0
         benches = json.loads(report_output.getvalue())["benches"]

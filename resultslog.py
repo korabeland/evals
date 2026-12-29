@@ -94,6 +94,11 @@ _FLOAT_COLUMNS = {
 }
 
 
+# An answer pack row holds the model's whole reply, which can pass the csv
+# module's default limit of 131072 characters and make the file unreadable.
+csv.field_size_limit(2**31 - 1)
+
+
 def _row_to_csv_line(values: list[str]) -> str:
     """Render one CSV line (header or data), quoting handled by the csv module.
 

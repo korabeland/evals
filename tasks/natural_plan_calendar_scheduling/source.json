@@ -8,6 +8,11 @@
   "licence": "CC BY 4.0",
   "local_patches": [
     {
+      "name": "stated-answer-layout",
+      "base_revision": "ca76db336072ff8931db43bc1ca8d381038cf073",
+      "description": "Pack version 2 adds one line before SOLUTION: in each prompt that states the answer layout with a placeholder."
+    },
+    {
       "name": "exact-minute-comparison",
       "base_revision": "ca76db336072ff8931db43bc1ca8d381038cf073",
       "description": "Parse the first weekday-time proposal, reject AM/PM endpoint suffixes, and compare exact minutes."

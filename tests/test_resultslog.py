@@ -221,3 +221,10 @@ def test_new_run_id_is_short_and_unique():
     b = resultslog.new_run_id()
     assert isinstance(a, str)
     assert a != b
+
+
+def test_a_reply_longer_than_the_csv_default_limit_reads_back(tmp_path):
+    """Intent: a saved runaway reply never makes the results file unreadable."""
+    reply = "Monday, " * 20_000
+    resultslog.append(tmp_path / "r.csv", {"notes": reply})
+    assert resultslog.read(tmp_path / "r.csv")[0]["notes"] == reply

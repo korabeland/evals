@@ -387,3 +387,26 @@ def test_night_rows_join_a_live_folder_that_is_behind(night):
 
     assert runs(remote_rows(remote, "results.csv")) == runs([OLD, OTHER, NEW])
     assert git(live, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("name,own", [("results.csv", "night-results.csv"),
+                                      ("aid-results.csv", "aid-night-results.csv")])
+def test_night_folder_fast_forwards_after_its_rows_are_published(night, name, own):
+    """Intent (EVAL-53): rows from night runs reach the published log and leave
+    the night folder able to take a plain fast-forward."""
+    live, _, remote, folder = night
+    if name != "results.csv":
+        write_rows(live / name, OLD)
+        git(live, "add", name)
+        git(live, "commit", "-m", "published aid results")
+        git(live, "push", "origin", "main")
+    subprocess.run(["git", "clone", str(remote), str(folder)], check=True, capture_output=True)
+    denial = "sandbox denied write: Operation not permitted: '/Users/someone/.cache'"
+    write_rows(folder / own, dict(NEW, notes=denial))
+
+    assert publish_results.publish(live, name) == 0
+
+    git(folder, "pull", "--ff-only")
+    assert git(folder, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    assert runs(remote_rows(remote, name)) == runs([OLD, NEW])
+    assert not git(remote, "ls-tree", "-r", "--name-only", "main", "night-results")

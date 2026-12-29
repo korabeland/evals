@@ -18,6 +18,8 @@ artifacts/
 # Your own results; results.csv holds the published ones
 my-results.csv
 aid-my-results.csv
+# A night folder's own runs, published from there into the files above
+/*night-results.csv
 
 # Private task files and local-only records
 tasks/private/

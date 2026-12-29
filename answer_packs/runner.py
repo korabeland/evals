@@ -148,6 +148,8 @@ def run(model: str, pack: str, thinking: str | None = None) -> int:
             response, elapsed, prompt_tokens, completion_tokens = _response(entry, case["prompt"], think)
             row.update({"wall_time_s": round(elapsed, 3), "prompt_tokens": prompt_tokens,
                         "completion_tokens": completion_tokens})
+            # Set before grading, so a surprising or failed grade can still be read.
+            row["notes"] = json.dumps({"response": response})
             result = grade(pack, expected[case["id"]], response)
             if pack == "ifbench":
                 passed = result["strict_prompt_pass"]
@@ -165,7 +167,9 @@ def run(model: str, pack: str, thinking: str | None = None) -> int:
                     totals[0] += int(strict_followed)
                     totals[1] += int(loose_followed)
                     totals[2] += 1
-                row["notes"] = json.dumps(result, separators=(",", ":"), sort_keys=True)
+                row["notes"] = json.dumps(
+                    {**result, "response": response}, separators=(",", ":"), sort_keys=True
+                )
             else:
                 passed = result
             row["status"] = "pass" if passed else "fail"

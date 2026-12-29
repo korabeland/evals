@@ -14,6 +14,7 @@ import urllib.error
 from pathlib import Path
 
 import config
+import jobnames
 import ollamaapi
 import resultslog
 from benches import base_row, execution_route, native_speed_fields
@@ -289,6 +290,7 @@ def _record_summary(stats: list[dict], label: str) -> None:
         print(f"{label}: accuracy={accuracy:.1%}; no confidence values ({len(scored)} items)")
 
 
+@jobnames.running("classify")
 def run(entry, results_path, mode: str) -> int:
     if mode not in {"router", "judge"}:
         print("error: mode must be router or judge", file=sys.stderr)

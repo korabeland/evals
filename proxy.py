@@ -22,6 +22,7 @@ Stdlib only. Runs execute sequentially (an origin decision), so per-run
 attribution is just "reset the accumulator at run start, snapshot at run end".
 """
 
+import jobnames
 from request_settings import (
     native_request,
     openai_response,
@@ -1168,7 +1169,11 @@ class LoggingProxy:
             else http.client.HTTPConnection
         )
         self.extra_headers = {
-            name.title(): value for name, value in (extra_headers or {}).items()
+            name.title(): value
+            for name, value in {
+                **jobnames.headers(upstream_base_url),
+                **(extra_headers or {}),
+            }.items()
         }
         self.request_settings = {}
         self.applied_settings = set()

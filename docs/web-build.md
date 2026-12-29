@@ -10,7 +10,12 @@ The graders open each page in headless Chromium. They check that the page
 loads, the canvas has visible pixel variation, browser errors are absent, and
 no HTTP(S) or WebSocket request leaves localhost. The animated orbit task
 requires observable animation, and the last two tasks require a scripted
-mouse drag to change the rendered pixels. Each grader has a 45-second timeout.
+mouse drag to change the rendered pixels. The browser check stops after 120
+seconds and the grader as a whole after 150. The limit is generous because
+unattended runs can execute at background priority, where a good page can take more than
+30 seconds to check. Rows saved with `grader_timeout` under the earlier
+30-second limit stay as they are; `cli.py recheck` can regrade one whose
+workspace still exists.
 
 Install the optional pinned browser dependency and its Chromium build once:
 

@@ -66,6 +66,8 @@ A grader looks at the files in the workspace, never at what the model said it di
 | `fail` | The model did not deliver | `wrong_answer`, `no_artifact`, `no_tool_calls`, `timeout`, `crash`, and the more specific ones in the [ladder guide](ladder-build.md) |
 | `error` | The suite or its services broke, so the row is not a measurement and should be run again | The recorded cause |
 
+Browser checks have their own time limit, set for a machine running at background priority, where a good page takes several times as long as in a terminal. A shorter limit scores slow grading as a model failure.
+
 `no_tool_calls` means a finished Pi run whose transcript holds no structured tool call, even if the right file exists. Text that only looks like a command is not tool use. Missing or incomplete transcripts keep the original verdict, and other harnesses do not use this reason.
 
 A model service that failed before it accepted any reply is an error, even when the time limit was reached. Any other timeout or early stop is a scored failure, because leaving it out would flatter a model that hangs.

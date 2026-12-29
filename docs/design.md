@@ -44,6 +44,10 @@ The [ladder guide](ladder-build.md#coding-ladder-build) defines which settings m
 - `temperature` holds only a value that was applied. Less common sampling settings go in `sampling_params`.
 - **Your rows stay apart from the published ones.** Runs save to `my-results.csv`, which Git ignores, unless your settings file or `--results` names another file. Runs with an aid save beside it, in a file whose name starts with `aid-`.
 
+## Answer pack replies
+
+Each answer pack row keeps the model's reply in `notes`, as JSON under `response` (IFBench grades sit beside it), so a surprising score can be read without running the model again. A request that got no reply leaves `notes` blank. Publishing a results file publishes its replies, and the publish check holds back a row whose reply looks like it holds private content.
+
 ## Answer pack thinking level
 
 The answer packs (`cli.py answer-pack`) call Ollama directly. A run's thinking level is `--thinking <level>` when given, otherwise the model entry's `thinking`. The level is resolved against what the model lists, by the same rule as agent runs, before any prompt is sent, and an unsupported one stops the run. So on a model that only turns thinking on or off, `low`, `medium` and `high` all mean on. Each row records the value that was sent. With neither set, no level is sent, the row's `thinking` stays blank and the model runs at its own default. Models' defaults differ, so compare packs across models with the level set.

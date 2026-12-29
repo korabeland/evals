@@ -14,8 +14,11 @@ import pytest
 
 import answer_packs.runner
 import cli
+import config
 import jobnames
+import ollamaapi
 import resultslog
+import runner
 
 
 @contextmanager
@@ -83,6 +86,18 @@ def test_answer_pack_requests_carry_the_night_only_name(monkeypatch, tmp_path):
         assert answer_packs.runner.run("toy", "natural-plan-calendar-scheduling") == 0
     assert seen == [("/api/tags", "evals-answer-pack/runner"),
                     ("/api/chat", "evals-answer-pack/runner")]
+
+
+def test_playground_v5_1_requests_carry_its_name():
+    packs = config.discover_packs(runner.TASKS_DIR)
+
+    @jobnames.for_pack
+    def ask(pack, url):
+        ollamaapi.fetch_json(url + "/api/ps")
+
+    with ollama() as (url, seen):
+        ask(packs["playground-build-v5.1"].id, url)
+    assert seen == [("/api/ps", "evals-playground-build-v5.1/runner")]
 
 
 def test_hosted_services_get_no_job_name(monkeypatch):

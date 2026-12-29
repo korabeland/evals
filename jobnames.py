@@ -24,6 +24,7 @@ NAMES = {
     "playground-build": "evals-playground-build/runner",
     "playground-build-v4": "evals-playground-build-v4/runner",
     "playground-build-v5": "evals-playground-build-v5/runner",
+    "playground-build-v5.1": "evals-playground-build-v5.1/runner",
     "web-build": "evals-web-build/runner",
     "classify": "evals-classify/runner",
     "speed": "evals-speed/runner",

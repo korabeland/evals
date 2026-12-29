@@ -32,6 +32,10 @@ def test_pack_is_discovered_with_four_tasks():
         "t3_mouse_orbit",
         "t4_ascii_pyramid",
     ]
+    # An outer limit at or under the browser limit would cut a slow page off early and leave
+    # Chromium running, because the browser worker has its own process group.
+    for task in runner._load_pack_tasks(pack, None):
+        assert task.timeout_s > grader_support.GRADER_TIMEOUT_SECONDS, task.id
 
 
 @pytest.mark.parametrize(
